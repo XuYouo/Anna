@@ -16,6 +16,8 @@
     <!-- User-supplied provider credentials are device-bound and must not be backed up. -->
     <exclude domain="sharedpref" path="omni_model_provider_secrets.xml" />
     <exclude domain="sharedpref" path="omni_chatgpt_oauth_secrets.xml" />
+    <!-- Remote PC Bridge token is device-specific; never back it up. -->
+    <exclude domain="sharedpref" path="codex_remote_bridge_config.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

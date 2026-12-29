@@ -1,7 +1,5 @@
 package cn.com.omnimind.bot.mcp
 
-import cn.com.omnimind.bot.update.ApkDownloadSource
-import cn.com.omnimind.bot.update.AppUpdateManager
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -58,22 +56,13 @@ internal data class WebChatProgress(
 private data class BundleDescriptor(
     val tag: String,
     val githubUrl: String,
-    val websiteUrl: String?,
     val hash: String,
     val size: Long,
 ) {
     init {
         require(tag.isNotBlank() && tag != "." && tag != ".." && tag.none(Char::isISOControl))
         require(httpsUri(githubUrl).host == "github.com")
-        websiteUrl?.let { httpsUri(it) }
         require(hash.matches(DIGEST) && size in 1..MAX_ZIP)
-    }
-
-    fun urlFor(source: ApkDownloadSource): String = when (source) {
-        ApkDownloadSource.GITHUB -> githubUrl
-        ApkDownloadSource.WORKER -> websiteUrl ?: httpsUri(
-            requireNotNull(AppUpdateManager.websiteReleaseAssetUrl(tag, "webchat.zip"))
-        ).toString()
     }
 
     companion object {
@@ -86,7 +75,6 @@ private data class BundleDescriptor(
             return BundleDescriptor(
                 fields.getValue("tag").jsonPrimitive.content,
                 fields.getValue("githubUrl").jsonPrimitive.content,
-                fields["websiteUrl"]?.jsonPrimitive?.content,
                 fields.getValue("sha256").jsonPrimitive.content.lowercase(),
                 fields.getValue("size").jsonPrimitive.long,
             )
@@ -119,11 +107,10 @@ internal class WebChatBundle(
 }
 
 /** Startup and browser visits share one attempt. A failed download can be
- * retried explicitly or by selecting another source on the phone. */
+ * retried explicitly. */
 internal class WebChatBundleStore(
     private val root: File,
     private val manifest: () -> String,
-    private val downloadSource: () -> ApkDownloadSource,
     private val openAsset: (String) -> InputStream,
     private val download: (String) -> InputStream,
     private val onFailure: (Exception) -> Unit = {},
@@ -134,16 +121,13 @@ internal class WebChatBundleStore(
         private set
     val failed: Boolean get() = progress.phase == WebChatPhase.FAILED
     private var attempt: Job? = null
-    @Volatile private var attemptedSource: ApkDownloadSource? = null
 
     @Synchronized
     fun prepare(scope: CoroutineScope, retry: Boolean = false): Job {
         attempt?.let {
-            if (!it.isCompleted || !failed) return it
-            if (!retry && (attemptedSource == null || attemptedSource == downloadSource())) return it
+            if (!it.isCompleted || !failed || !retry) return it
         }
         progress = WebChatProgress(WebChatPhase.PREPARING, available = current != null)
-        attemptedSource = null
         val job = scope.launch(Dispatchers.IO) {
             try {
                 prepareOnDisk()
@@ -200,10 +184,8 @@ internal class WebChatBundleStore(
         check(staging.mkdirs())
         val destination = File(root, requested.hash)
         try {
-            val selected = downloadSource()
-            attemptedSource = selected
             progress = progress.copy(phase = WebChatPhase.DOWNLOADING)
-            download(requested.urlFor(selected)).use { source ->
+            download(requested.githubUrl).use { source ->
                 File(staging, ZIP_NAME).outputStream().use { output ->
                     val written = source.consumeBounded(requested.size, output) { bytes ->
                         progress = progress.copy(downloadedBytes = bytes)

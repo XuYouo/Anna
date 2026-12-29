@@ -1,7 +1,6 @@
 package cn.com.omnimind.bot.agent.runtime
 
 import cn.com.omnimind.baselib.llm.ModelProviderProfile
-import cn.com.omnimind.baselib.llm.OmniOfficialProvider
 import cn.com.omnimind.baselib.llm.ProviderModelOption
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
@@ -26,19 +25,24 @@ class AgentRuntimeManagerConfigTest {
     }
 
     @Test
-    fun `official provider binding resolves when it is absent from persisted profiles`() {
-        val officialProfile = ModelProviderProfile(
-            id = OmniOfficialProvider.PROFILE_ID,
-            name = OmniOfficialProvider.PROFILE_NAME,
+    fun `configured provider binding resolves only matching profile`() {
+        val configured = ModelProviderProfile(
+            id = "byok-provider",
+            name = "BYOK Provider",
             baseUrl = "https://gateway.example",
         )
-
         assertEquals(
-            officialProfile,
+            configured,
             resolveAgentProviderProfile(
-                boundProviderProfileId = OmniOfficialProvider.PROFILE_ID,
-                configuredProfile = null,
-                officialProfile = officialProfile,
+                boundProviderProfileId = "byok-provider",
+                configuredProfile = configured,
+            ),
+        )
+        assertEquals(
+            null,
+            resolveAgentProviderProfile(
+                boundProviderProfileId = "missing-provider",
+                configuredProfile = configured,
             ),
         )
     }
@@ -57,7 +61,6 @@ class AgentRuntimeManagerConfigTest {
                 boundProviderProfileId = null,
                 configuredProfile = null,
                 editingProfile = editingProfile,
-                officialProfile = null,
             ),
         )
     }
@@ -81,21 +84,7 @@ class AgentRuntimeManagerConfigTest {
     }
 
     @Test
-    fun `official provider uses the account bearer token as harness credential`() {
-        val officialProfile = ModelProviderProfile(
-            id = OmniOfficialProvider.PROFILE_ID,
-            name = OmniOfficialProvider.PROFILE_NAME,
-            baseUrl = "https://gateway.example",
-        )
-
-        assertEquals(
-            "account-token",
-            resolveAgentProviderApiKey(officialProfile, " account-token "),
-        )
-    }
-
-    @Test
-    fun `custom provider keeps its configured api key`() {
+    fun `provider keeps its configured api key`() {
         val customProfile = ModelProviderProfile(
             id = "custom-provider",
             name = "Custom",
@@ -103,9 +92,10 @@ class AgentRuntimeManagerConfigTest {
             apiKey = "configured-key",
         )
 
+        assertEquals("configured-key", resolveAgentProviderApiKey(customProfile))
         assertEquals(
-            "configured-key",
-            resolveAgentProviderApiKey(customProfile, "account-token"),
+            null,
+            resolveAgentProviderApiKey(customProfile.copy(apiKey = " ")),
         )
     }
 

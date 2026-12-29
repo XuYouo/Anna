@@ -41,7 +41,6 @@ class WebConversations extends ChangeNotifier {
   int _listRevision = 0;
   int _readRevision = 0;
   int _selection = 0;
-  int _account = 0;
   final List<int> _navigation = [];
   int _position = -1;
   final Set<int> _pending = {};
@@ -153,7 +152,6 @@ class WebConversations extends ChangeNotifier {
     error = null;
     loading = item != null && runtime == null;
     if (item != null) {
-      _coordinator.restoreNaHistoryView(item);
       if (record && (_position < 0 || _navigation[_position] != item.id)) {
         _navigation.removeRange(_position + 1, _navigation.length);
         _navigation.add(item.id);
@@ -250,19 +248,6 @@ class WebConversations extends ChangeNotifier {
 
   void event(String name, Map<String, dynamic> data) {
     if (_disposed) return;
-    if (name == 'conversation_updated' &&
-        data['reason'] == 'na_history_owner_changed') {
-      _account++;
-      _coordinator.discardNaHistoryViews();
-      conversations.removeWhere((c) => c.agentId == 'na-cloud');
-      if (selected?.agentId == 'na-cloud' ||
-          selected == null && draftAgent == 'na-cloud') {
-        select(null);
-      }
-      notifyListeners();
-      unawaited(refresh(reload: true, selectFirst: _selection == 0));
-      return;
-    }
     if (name.startsWith('conversation_')) {
       unawaited(refresh(selectFirst: _selection == 0));
       return;
@@ -312,14 +297,10 @@ class WebConversations extends ChangeNotifier {
     var target = selected;
     final original = _requestKey;
     final selection = _selection;
-    final account = _account;
     final owner = agent;
     final pure = owner == kNewConversationPureChatModeId;
     final agentId = pure ? 'xiaowan-acp' : owner;
-    bool current() =>
-        !_disposed &&
-        _selection == selection &&
-        (owner != 'na-cloud' || account == _account);
+    bool current() => !_disposed && _selection == selection;
     _pending.add(original);
     error = null;
     notifyListeners();
@@ -343,7 +324,6 @@ class WebConversations extends ChangeNotifier {
           target,
           ...conversations.where((c) => c.id != target!.id),
         ];
-        _coordinator.restoreNaHistoryView(target);
         _navigation.removeRange(_position + 1, _navigation.length);
         _navigation.add(target.id);
         _position++;

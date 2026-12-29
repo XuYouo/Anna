@@ -4,8 +4,6 @@ import 'package:ui/features/my/pages/theme_color/theme_color_page.dart';
 import 'package:ui/features/my/pages/about/about_page.dart';
 import 'package:ui/features/my/pages/about/ai_request_logs_page.dart';
 import 'package:ui/features/my/pages/about/runtime_logs_page.dart';
-import 'package:ui/features/my/pages/account/account_page.dart';
-import 'package:ui/features/my/pages/feedback/feedback_page.dart';
 
 /// My模块路由配置
 List<GoRoute> myRoutes = [
@@ -21,18 +19,6 @@ List<GoRoute> myRoutes = [
     path: '/my/theme',
     name: 'my/theme',
     builder: (context, state) => const ThemeColorPage(),
-  ),
-
-  GoRoute(
-    path: '/my/account',
-    name: 'my/account',
-    builder: (context, state) => const AccountPage(),
-  ),
-
-  GoRoute(
-    path: '/my/feedback',
-    name: 'my/feedback',
-    builder: (context, state) => const FeedbackPage(),
   ),
 
   // 关于我们页面

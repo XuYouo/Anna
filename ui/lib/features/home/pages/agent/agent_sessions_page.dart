@@ -267,6 +267,7 @@ class _AgentSessionsPageState extends State<AgentSessionsPage> {
         context: context,
         remoteBridgeUrl: config.remoteBridgeUrl,
         remoteBridgeToken: config.remoteBridgeToken,
+        tailnetEnabled: config.tailnetEnabled,
         initialPath: config.remoteCwd,
       );
       if (!mounted || selected == null || selected.trim().isEmpty) {
@@ -527,6 +528,7 @@ class _AgentSessionsPageState extends State<AgentSessionsPage> {
             workspacePath: workspacePath,
             remoteBridgeUrl: config.remoteBridgeUrl,
             remoteBridgeToken: config.remoteBridgeToken,
+            tailnetEnabled: config.tailnetEnabled,
           ),
         ),
       );
@@ -1281,12 +1283,14 @@ class _AgentSessionWorkspacePage extends StatelessWidget {
     required this.workspacePath,
     required this.remoteBridgeUrl,
     required this.remoteBridgeToken,
+    required this.tailnetEnabled,
   });
 
   final String title;
   final String workspacePath;
   final String remoteBridgeUrl;
   final String remoteBridgeToken;
+  final bool tailnetEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -1302,6 +1306,7 @@ class _AgentSessionWorkspacePage extends StatelessWidget {
             workspacePath: workspacePath,
             remoteBridgeUrl: remoteBridgeUrl,
             remoteBridgeToken: remoteBridgeToken,
+            tailnetEnabled: tailnetEnabled,
           ),
         ),
       ),

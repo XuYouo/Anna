@@ -85,7 +85,6 @@ void main() {
       updateChannel,
       (call) async => switch (call.method) {
         'getBetaOptIn' => false,
-        'getApkDownloadSource' => 'worker',
         _ => null,
       },
     );

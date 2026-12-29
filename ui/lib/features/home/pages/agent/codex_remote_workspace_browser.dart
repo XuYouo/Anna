@@ -33,6 +33,7 @@ class CodexRemoteWorkspaceBrowser extends StatefulWidget {
     this.allowFileMutations = true,
     this.remoteBridgeUrl = '',
     this.remoteBridgeToken = '',
+    this.tailnetEnabled,
     this.enableSystemBackHandler = true,
     this.translucentSurfaces = false,
     this.onCanGoUpChanged,
@@ -45,6 +46,7 @@ class CodexRemoteWorkspaceBrowser extends StatefulWidget {
   final bool allowFileMutations;
   final String remoteBridgeUrl;
   final String remoteBridgeToken;
+  final bool? tailnetEnabled;
   final bool enableSystemBackHandler;
   final bool translucentSurfaces;
   final ValueChanged<bool>? onCanGoUpChanged;
@@ -95,7 +97,8 @@ class CodexRemoteWorkspaceBrowserState
     if (oldWidget.workspacePath == widget.workspacePath &&
         oldWidget.agentId == widget.agentId &&
         oldWidget.remoteBridgeUrl == widget.remoteBridgeUrl &&
-        oldWidget.remoteBridgeToken == widget.remoteBridgeToken) {
+        oldWidget.remoteBridgeToken == widget.remoteBridgeToken &&
+        oldWidget.tailnetEnabled == widget.tailnetEnabled) {
       return;
     }
     _rootPath = _normalizePath(widget.workspacePath.trim());
@@ -135,6 +138,7 @@ class CodexRemoteWorkspaceBrowserState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: _rootPath,
+        tailnetEnabled: widget.tailnetEnabled,
         path: path.trim().isEmpty ? null : path,
       );
       if (!mounted || requestId != _requestSerial) return;
@@ -220,6 +224,7 @@ class CodexRemoteWorkspaceBrowserState
           remoteBridgeUrl: widget.remoteBridgeUrl,
           remoteBridgeToken: widget.remoteBridgeToken,
           remoteCwd: _rootPath,
+          tailnetEnabled: widget.tailnetEnabled,
           startInEditMode: startInEditMode,
         ),
       ),
@@ -281,8 +286,7 @@ class CodexRemoteWorkspaceBrowserState
                           action: _RemoteWorkspaceEntryAction.edit,
                         ),
                       ],
-                      if (widget.allowFileMutations &&
-                          !(widget.agentId == 'na-cloud' && isDirectory))
+                      if (widget.allowFileMutations)
                         _buildActionTile(
                           context: sheetContext,
                           icon: Icons.drive_file_rename_outline_rounded,
@@ -295,8 +299,7 @@ class CodexRemoteWorkspaceBrowserState
                         label: _isEnglish ? 'Copy path' : '复制路径',
                         action: _RemoteWorkspaceEntryAction.copyPath,
                       ),
-                      if (widget.allowFileMutations &&
-                          !(widget.agentId == 'na-cloud' && isDirectory))
+                      if (widget.allowFileMutations)
                         _buildActionTile(
                           context: sheetContext,
                           icon: Icons.delete_outline_rounded,
@@ -385,6 +388,7 @@ class CodexRemoteWorkspaceBrowserState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: _rootPath,
+        tailnetEnabled: widget.tailnetEnabled,
         path: entry.path,
         destinationPath: destinationPath,
       );
@@ -410,8 +414,8 @@ class CodexRemoteWorkspaceBrowserState
           ? (_isEnglish ? 'Delete folder' : '删除文件夹')
           : (_isEnglish ? 'Delete file' : '删除文件'),
       content: _isEnglish
-          ? 'Delete "${entry.name}" from ${widget.agentId == 'na-cloud' ? 'cloud storage' : 'the remote PC'}? This cannot be undone.'
-          : '确认从${widget.agentId == 'na-cloud' ? '云端空间' : '远程 PC'}删除“${entry.name}”？删除后不可恢复。',
+          ? 'Delete "${entry.name}" from the remote PC? This cannot be undone.'
+          : '确认从远程 PC 删除“${entry.name}”？删除后不可恢复。',
       cancelText: _isEnglish ? 'Cancel' : '取消',
       confirmText: _isEnglish ? 'Delete' : '删除',
       confirmButtonColor: const Color(0xFFE53935),
@@ -424,6 +428,7 @@ class CodexRemoteWorkspaceBrowserState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: _rootPath,
+        tailnetEnabled: widget.tailnetEnabled,
         path: entry.path,
         recursive: entry.isDirectory,
       );

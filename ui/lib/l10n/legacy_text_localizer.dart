@@ -361,12 +361,6 @@ class LegacyTextLocalizer {
     '恢复默认': 'Restore default',
     '点击右侧按钮选择模型，也可按模型名称、ID 或服务商搜索。':
         'Tap the button on the right to select a model, or search by model name, ID, or provider.',
-    '使用内置模型服务': 'Use Built-in Model Service',
-    '内置模型服务': 'Built-in Model Service',
-    '内置模型服务已启用': 'Built-in model service enabled',
-    '自定义模型已启用': 'Custom model enabled',
-    '已启用内置模型服务': 'Built-in model service enabled',
-    '已切换为自定义模型': 'Switched to custom model',
     '没有匹配的模型': 'No matching models',
     '没有匹配的选项': 'No matching options',
     '搜索模型 ID': 'Search model ID',
@@ -440,14 +434,6 @@ class LegacyTextLocalizer {
     // Onboarding
     '配置你的 AI 助手': 'Configure Your AI Assistant',
     '选择一种方式开始使用小万': 'Choose a way to start using the assistant',
-    '云 AI 服务': 'Cloud AI Service',
-    '连接 OpenAI、Anthropic 或兼容的 API 服务':
-        'Connect to OpenAI, Anthropic, or compatible APIs',
-    '继续': 'Continue',
-    '跳过，稍后在设置中配置': 'Skip, configure later in Settings',
-    '云 AI 服务配置': 'Cloud AI Setup',
-    '配置云端 AI 服务商，使用更强大的模型能力':
-        'Configure a cloud AI provider for more powerful models',
     '协议类型': 'Protocol Type',
     '名称': 'Name',
     '例如：我的 OpenAI': 'e.g., My OpenAI',

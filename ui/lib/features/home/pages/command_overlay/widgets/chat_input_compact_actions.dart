@@ -23,16 +23,19 @@ extension _CompactComposerActions on _ChatInputAreaStateBase {
 
   Widget _buildCompactAddButton() {
     final english = Localizations.localeOf(context).languageCode == 'en';
-    final canOpen =
-        widget.onPickImages != null ||
-        widget.onPickAttachment != null ||
-        _shouldShowAgentPermissionSelector;
+    final canOpen = widget.compactAddDirectlyPicks
+        ? widget.onPickAttachment != null
+        : widget.onPickImages != null ||
+              widget.onPickAttachment != null ||
+              _shouldShowAgentPermissionSelector;
     return FlClashPopupSource(
       glass: false,
       color: Colors.transparent,
       shape: const CircleBorder(),
       builder: (anchor) => IconButton(
-        key: const ValueKey('chat-input-add-or-cancel-edit-button'),
+        key:
+            widget.addButtonKey ??
+            const ValueKey('chat-input-add-or-cancel-edit-button'),
         padding: EdgeInsets.zero,
         tooltip: widget.isEditingUserMessage
             ? (english ? 'Exit editing' : '退出编辑')
@@ -50,6 +53,12 @@ extension _CompactComposerActions on _ChatInputAreaStateBase {
         ),
         onPressed: widget.isEditingUserMessage
             ? widget.onCancelUserMessageEditing
+            : widget.compactAddDirectlyPicks
+            ? (widget.onPickAttachment == null
+                  ? null
+                  : () {
+                      unawaited(widget.onPickAttachment!());
+                    })
             : canOpen
             ? () => _openCompactActions(anchor)
             : null,

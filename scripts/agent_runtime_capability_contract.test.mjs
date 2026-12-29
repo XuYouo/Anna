@@ -48,7 +48,6 @@ test("Xiaowan session startup uses the Provider cache and restores session-owned
   const manager = await source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt");
   const fetch = manager.slice(manager.indexOf("internal suspend fun fetchAgentProviderModels("),
     manager.indexOf("internal fun shouldRouteLocalAcpRequest("));
-  assert.match(fetch, /if \(forceRefresh\) PlatformAiProvisioner\.refreshAndGetModels\(\)/);
   assert.match(fetch, /HttpController\.fetchProviderModels\(/);
   assert.match(refresh, /sessionConfig\.replaceModels/);
   assert.match(content, /profileStore\.sessionConfiguration\(sessionId\.value\)/);
@@ -157,16 +156,14 @@ test("image generation leaves prompt and image capacity to the configured provid
   assert.match(handler, /it\.body\?\.bytes\(\) \?: ByteArray\(0\)/);
 });
 
-test("platform routes do not add a second request-size policy before the provider", async () => {
-  const [mediaProtocol, llmClient, embeddingGateway] = await Promise.all([
-    source("app/src/main/java/cn/com/omnimind/bot/media/PlatformMediaGateway.kt"),
+test("LLM and media routes do not add a second request-size policy before the provider", async () => {
+  const [mediaHttp, llmClient] = await Promise.all([
+    source("app/src/main/java/cn/com/omnimind/bot/media/MediaHttp.kt"),
     source("app/src/main/java/cn/com/omnimind/bot/agent/llm/AgentLlmClient.kt"),
-    source("app/src/main/java/cn/com/omnimind/bot/agent/workspace/memory/PlatformEmbeddingGateway.kt"),
   ]);
 
-  assert.doesNotMatch(mediaProtocol, /MAX_PLATFORM_JSON_UTF8_BYTES|request_too_large|发送上限 15/);
+  assert.doesNotMatch(mediaHttp, /MAX_PLATFORM_JSON_UTF8_BYTES|request_too_large|发送上限 15/);
   assert.doesNotMatch(llmClient, /requirePlatformJsonRequestWithinLimit/);
-  assert.doesNotMatch(embeddingGateway, /requirePlatformJsonRequestWithinLimit/);
 });
 
 test("provider diagnostics preserve the complete response after credential redaction", async () => {

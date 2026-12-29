@@ -23,6 +23,7 @@ import 'package:ui/widgets/text_input_context_menu.dart';
 
 import 'chat_composer_surface.dart';
 
+part 'chat_input_models.dart';
 part 'chat_input_area_composer.dart';
 part 'chat_input_compact_composer.dart';
 part 'chat_input_area_popup.dart';
@@ -54,90 +55,6 @@ const String _kAgentPermissionAutoReviewIconAsset =
     'assets/home/chat/agent.svg';
 const String _kAgentPermissionFullAccessIconAsset =
     'assets/home/chat/permission_shield_alert.svg';
-
-enum AgentPermissionMode { readOnly, defaultMode, autoReview, fullAccess }
-
-typedef AgentRunSettingsChanged = FutureOr<void> Function({
-  String? modelId,
-  String? reasoningEffort,
-});
-
-class AgentRunSettings {
-  const AgentRunSettings({
-    required this.modelId,
-    required this.reasoningEffort,
-    this.agentName = '',
-    this.modelOptions = const <String>[],
-    this.reasoningEffortOptions = const <String>[],
-    this.isLoadingModels = false,
-    this.modelListError,
-  });
-
-  final String modelId;
-  final String reasoningEffort;
-  final String agentName;
-  final List<String> modelOptions;
-  final List<String> reasoningEffortOptions;
-  final bool isLoadingModels;
-  final String? modelListError;
-}
-
-class ChatModelPickerSettings {
-  const ChatModelPickerSettings({
-    required this.modelId,
-    required this.hasSelectableModels,
-    required this.onOpen,
-    this.onPointerDown,
-    this.anchorKey,
-  });
-
-  final String modelId;
-  final bool hasSelectableModels;
-  final FutureOr<void> Function(BuildContext anchorContext) onOpen;
-  final VoidCallback? onPointerDown;
-
-  /// Optional key attached to the model-picker button so callers (e.g. the
-  /// first-use spotlight tour) can locate the model icon precisely.
-  final GlobalKey? anchorKey;
-}
-
-class ChatInputAttachment {
-  final String id;
-  final String name;
-  final String path;
-  final int? size;
-  final String? mimeType;
-  final bool isImage;
-  final Uint8List? previewBytes;
-  final String? promptPath;
-  final bool sendToModel;
-
-  const ChatInputAttachment({
-    required this.id,
-    required this.name,
-    required this.path,
-    this.size,
-    this.mimeType,
-    this.isImage = false,
-    this.previewBytes,
-    this.promptPath,
-    this.sendToModel = true,
-  });
-
-  Map<String, dynamic> toMap() {
-    return {
-      'id': id,
-      'name': name,
-      'path': path,
-      if (size != null) 'size': size,
-      if (mimeType != null) 'mimeType': mimeType,
-      'isImage': isImage,
-      if ((promptPath ?? '').trim().isNotEmpty)
-        'promptPath': promptPath!.trim(),
-      if (!sendToModel) 'sendToModel': false,
-    };
-  }
-}
 
 class ChatInputArea extends StatefulWidget {
   final TextEditingController controller;
@@ -186,6 +103,18 @@ class ChatInputArea extends StatefulWidget {
   final FutureOr<void> Function(AgentPermissionMode)?
   onAgentPermissionModeChanged;
   final bool useIndependentSendButton;
+  final bool enabled;
+  final String? hintText;
+  final bool? useKeyboardNewlineOverride;
+  final Key? textFieldKey;
+  final Key? addButtonKey;
+  final bool compactAddDirectlyPicks;
+  final Key? sendButtonKey;
+  final Key? stopButtonKey;
+  final bool sendEnabled;
+  final double? attachmentPreviewHeight;
+  final ChatInputAttachmentTileBuilder? attachmentTileBuilder;
+  final bool expandMinimalComposer;
 
   const ChatInputArea({
     super.key,
@@ -232,6 +161,18 @@ class ChatInputArea extends StatefulWidget {
     this.agentPermissionModes = AgentPermissionMode.values,
     this.onAgentPermissionModeChanged,
     this.useIndependentSendButton = true,
+    this.enabled = true,
+    this.hintText,
+    this.useKeyboardNewlineOverride,
+    this.textFieldKey,
+    this.addButtonKey,
+    this.compactAddDirectlyPicks = false,
+    this.sendButtonKey,
+    this.stopButtonKey,
+    this.sendEnabled = true,
+    this.attachmentPreviewHeight,
+    this.attachmentTileBuilder,
+    this.expandMinimalComposer = false,
   });
 
   @override
@@ -385,10 +326,7 @@ abstract class _ChatInputAreaStateBase extends State<ChatInputArea>
       _kLucideCommandSvg,
       width: 20,
       height: 20,
-      colorFilter: ColorFilter.mode(
-        palette.accentPrimary,
-        BlendMode.srcIn,
-      ),
+      colorFilter: ColorFilter.mode(palette.accentPrimary, BlendMode.srcIn),
     );
   }
 

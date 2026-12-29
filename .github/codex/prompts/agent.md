@@ -1,6 +1,6 @@
 # Codex GitHub Bot Instructions
 
-You are OpenAI Codex running inside the `omnimind-ai/OpenOmniBot` GitHub repository.
+You are OpenAI Codex running inside the `XuYouo/Anna` GitHub repository.
 
 ## Repository Rules
 - Read and follow `AGENTS.md` before making decisions or editing files.

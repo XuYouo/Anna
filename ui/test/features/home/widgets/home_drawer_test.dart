@@ -96,8 +96,6 @@ void main() {
     await StorageService.init();
     AppUpdateService.statusNotifier.value = null;
     AppUpdateService.betaOptInNotifier.value = false;
-    AppUpdateService.downloadSourceNotifier.value =
-        AppUpdateDownloadSource.worker;
     nativeUpdateStatus = null;
     updateCalls = [];
     petShowing = false;
@@ -132,8 +130,6 @@ void main() {
               return nativeUpdateStatus;
             case 'getBetaOptIn':
               return false;
-            case 'getApkDownloadSource':
-              return 'worker';
             default:
               return null;
           }
@@ -143,13 +139,6 @@ void main() {
       {
         'id': 'xiaowan-acp',
         'name': '小万',
-        'enabled': true,
-        'installed': true,
-        'status': 'online',
-      },
-      {
-        'id': 'na-cloud',
-        'name': 'Na',
         'enabled': true,
         'installed': true,
         'status': 'online',
@@ -1569,79 +1558,6 @@ void main() {
     },
   );
 
-  for (final duringConfirmation in [true, false]) {
-    testWidgets(
-      'home batch skips old Na owner after ${duringConfirmation ? 'confirmation' : 'pending operation'}',
-      (tester) async {
-        AssistsMessageService.initialize();
-        addTearDown(() {
-          AssistsMessageService.hasNaHistoryOwnerSnapshot = false;
-          AssistsMessageService.visibleNaOwnerPrefix = null;
-        });
-        nativeConversations = [
-          selectionRow(1, '本地项'),
-          {...selectionRow(2, '旧Na项'), 'agentId': 'na-cloud'},
-        ];
-        final calls = <Map<String, dynamic>>[];
-        final pending = Completer<bool>();
-        installSelectionMutations(
-          calls,
-          respond: (_) =>
-              duringConfirmation ? Future.value(true) : pending.future,
-        );
-        await pumpSelectionHome(tester, initialCategory: 'all');
-        await startSelection(tester, '本地项');
-        await tester.tap(find.byKey(const ValueKey('home-selection-all')));
-        await tester.tap(
-          find.byKey(
-            ValueKey(
-              duringConfirmation
-                  ? 'home-selection-delete'
-                  : 'home-selection-archive',
-            ),
-          ),
-        );
-        if (duringConfirmation) {
-          // Let the sheet finish entering before interacting with its action;
-          // the owner change still happens while confirmation is pending.
-          await tester.pumpAndSettle();
-        } else {
-          await tester.pump(const Duration(milliseconds: 400));
-        }
-        nativeConversations.removeWhere((row) => row['agentId'] == 'na-cloud');
-        final handled = Completer<void>();
-        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          assistCoreChannel.name,
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('onConversationListChanged', {
-              'reason': 'na_history_owner_changed',
-              'naOwnerPrefix': 'new-account',
-            }),
-          ),
-          (_) => handled.complete(),
-        );
-        await handled.future;
-        await tester.pump();
-        if (duringConfirmation) {
-          await tester.tap(
-            find.byKey(const ValueKey('home-selection-delete-confirm')),
-          );
-        } else {
-          expect(calls, hasLength(1));
-          pending.complete(true);
-        }
-        await tester.pumpAndSettle();
-        expect(calls.map((args) => args['conversationId']), [1]);
-        expect(find.textContaining('1 个对话已不可用，未操作'), findsOneWidget);
-        expect(find.text('已选择 0 项'), findsOneWidget);
-        expect(
-          agentMethods.where((method) => method.startsWith('session/')),
-          isEmpty,
-        );
-      },
-    );
-  }
-
   testWidgets(
     'home selection controls fit a narrow screen with enlarged text',
     (tester) async {
@@ -1689,7 +1605,6 @@ void main() {
       nativeConversations = [
         row(1, '旧版小万对话', 'normal'),
         row(2, '空绑定小万对话', 'agent', ''),
-        row(3, 'Na 对话', 'agent', 'na-cloud'),
         row(4, 'Codex 对话', 'agent', 'codex-acp'),
         row(5, '纯聊天记录', 'chat_only'),
         row(6, 'OpenClaw 对话', 'openclaw'),
@@ -1716,7 +1631,6 @@ void main() {
       // The global ACP selection must not override Home's initial Xiaowan.
       expect(find.text('旧版小万对话'), findsOneWidget);
       expect(find.text('空绑定小万对话'), findsOneWidget);
-      expect(find.text('Na 对话'), findsNothing);
       expect(find.text('Codex 对话'), findsNothing);
       expect(find.text('纯聊天记录'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
@@ -1731,7 +1645,6 @@ void main() {
       expect(selected?.agentId, 'xiaowan-acp');
 
       for (final entry in {
-        'na-cloud': 'Na 对话',
         'codex-acp': 'Codex 对话',
       }.entries) {
         await selectHomeCategory(tester, entry.key);
@@ -1754,7 +1667,6 @@ void main() {
       for (final title in [
         '旧版小万对话',
         '空绑定小万对话',
-        'Na 对话',
         'Codex 对话',
         '纯聊天记录',
         'OpenClaw 对话',
@@ -1790,10 +1702,10 @@ void main() {
         await preparation.refresh();
         expect(preparation.snapshot?.running, isTrue);
         expect(preparation.ready, isFalse);
-        // A fresh catalog can list Na first while Xiaowan has no probe result.
+        // A fresh catalog can list Codex first while Xiaowan has no probe result.
         // Catalog order and installation progress must not select the mode.
         nativeAgents = [
-          nativeAgents.firstWhere((agent) => agent['id'] == 'na-cloud'),
+          nativeAgents.firstWhere((agent) => agent['id'] == 'codex-acp'),
           {
             ...nativeAgents.firstWhere((agent) => agent['id'] == 'xiaowan-acp'),
             ...health,
@@ -1816,66 +1728,6 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
-  }
-
-  testWidgets(
-    'explicit Na filter survives a refreshed unprepared Xiaowan catalog',
-    (tester) async {
-      nativeAgents.firstWhere((agent) => agent['id'] == 'xiaowan-acp').addAll({
-        'installed': null,
-        'status': 'unchecked',
-      });
-      ConversationThreadTarget? opened;
-      await pumpSelectionHome(tester, onOpen: (target) => opened = target);
-      await selectHomeCategory(tester, 'na-cloud');
-      final context = tester.element(find.byType(HomeDrawer));
-      unawaited(
-        Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => const Scaffold(body: Text('配置'))),
-        ),
-      );
-      await tester.pumpAndSettle();
-      nativeAgents = [
-        for (final agent in nativeAgents)
-          if (agent['id'] == 'xiaowan-acp')
-            {...agent, 'installed': false, 'status': 'missing'}
-          else
-            agent,
-      ];
-      Navigator.of(context).pop();
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('home-agent-name'))).data,
-        'Na',
-      );
-      await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
-      expect(opened?.agentId, 'na-cloud');
-      expect(agentMethods, isNot(contains('agent/select')));
-    },
-  );
-
-  for (final status in ['unchecked', 'offline']) {
-    testWidgets('production Na remains selectable on home: $status', (
-      tester,
-    ) async {
-      nativeAgents.firstWhere((agent) => agent['id'] == 'na-cloud').addAll({
-        'status': status,
-        'configurationAvailable': false,
-      });
-      ConversationThreadTarget? created;
-      await pumpSelectionHome(tester, onOpen: (target) => created = target);
-      await selectHomeCategory(tester, 'na-cloud');
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('home-agent-name'))).data,
-        'Na',
-      );
-      await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
-      expect(created?.agentId, 'na-cloud');
-      expect(created?.mode, ConversationMode.agent);
-      expect(created?.conversationId, isNull);
-      expect(agentMethods, isNot(contains('agent/select')));
-      expect(tester.takeException(), isNull);
-    });
   }
 
   testWidgets(
@@ -1926,7 +1778,6 @@ void main() {
       }
       for (final available in [
         'xiaowan-acp',
-        'na-cloud',
         'codex-acp',
         'all',
         'chat',
@@ -2062,12 +1913,11 @@ void main() {
     (tester) async {
       nativeConversations = [
         {...selectionRow(1, 'Codex对话'), 'agentId': 'codex-acp'},
-        {...selectionRow(2, 'Na对话'), 'agentId': 'na-cloud'},
         selectionRow(3, '小万对话'),
       ];
       ConversationThreadTarget? created;
       await pumpSelectionHome(tester, onOpen: (target) => created = target);
-      for (final agentId in ['codex-acp', 'na-cloud']) {
+      for (final agentId in ['codex-acp']) {
         await selectHomeCategory(tester, agentId);
         await tester.tap(find.byKey(const ValueKey('home-search-button')));
         await tester.pumpAndSettle();
@@ -2108,8 +1958,6 @@ void main() {
                 return refreshedStatus.future;
               case 'getBetaOptIn':
                 return false;
-              case 'getApkDownloadSource':
-                return 'worker';
               default:
                 return null;
             }

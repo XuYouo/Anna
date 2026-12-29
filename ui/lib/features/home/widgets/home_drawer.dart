@@ -282,25 +282,6 @@ class HomeDrawerState extends ConsumerState<HomeDrawer>
     _conversationListChangedSubscription = AssistsMessageService
         .conversationListChangedStream
         .listen((event) {
-          if (event['reason'] == 'na_history_owner_changed') {
-            setState(() {
-              _selectedConversationKeys.removeAll(
-                _allConversations
-                    .where((row) => row.agentId == 'na-cloud')
-                    .map((row) => row.threadKey),
-              );
-              _allConversations = _allConversations
-                  .where((row) => row.agentId != 'na-cloud')
-                  .toList();
-              _searchGeneration++;
-              _searchResults = _searchResults
-                  .where((result) => result.conversation.agentId != 'na-cloud')
-                  .toList();
-              _conversationSearchCache.clear();
-              _reconcileConversationSelection();
-            });
-            _syncConversationSnapshotCache();
-          }
           unawaited(_loadConversations());
         });
     _sidebarPolicyChangedSubscription = ConversationService

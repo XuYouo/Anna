@@ -243,7 +243,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsWebUiFailed => 'WebUI 下载或校验失败';
 
   @override
-  String get settingsWebUiRetryHint => '请检查网络和存储空间，或切换安装包下载源。';
+  String get settingsWebUiRetryHint => '请检查网络和存储空间后重试。';
 
   @override
   String get settingsWebUiPrevious => '仍可使用已缓存的版本。';
@@ -1404,31 +1404,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get aboutPreferencesSectionTitle => '更新与测试';
-
-  @override
-  String get aboutApkSourceTitle => '安装包下载源';
-
-  @override
-  String get aboutApkSourceDescription => '用于下载应用更新和本机服务 WebUI。';
-
-  @override
-  String get aboutApkSourceDisclaimer =>
-      '使用本软件即表示您同意我们的隐私政策，并同意我们通过开源的网站后端收集匿名使用信息，以持续改进软件。因使用本软件产生的任何损失或后果由您自行承担。';
-
-  @override
-  String get aboutApkSourceOptionCnb => '小万官网';
-
-  @override
-  String get aboutApkSourceOptionCnbDescription => '通过小万官网分发';
-
-  @override
-  String get aboutApkSourceOptionGithub => 'GitHub';
-
-  @override
-  String get aboutApkSourceOptionGithubDescription => '官方 Release';
-
-  @override
-  String get aboutApkSourceSwitchFailed => '安装包下载源切换失败';
 
   @override
   String get aboutUpdateHintDefault => '检查更新获取最新版本';

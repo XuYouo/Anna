@@ -43,7 +43,7 @@ internal data class AcpAgentProfile(
             "enabled" to enabled,
             "builtIn" to builtIn,
             "source" to if (builtIn) "official" else "custom",
-            "configurationAvailable" to (id != NA_AGENT_ID || NaCloudEnvironment.developmentAvailable),
+            "configurationAvailable" to true,
             "installed" to agentHealth.installed,
             "status" to agentHealth.status,
             "lastCheckError" to agentHealth.error,
@@ -100,7 +100,7 @@ internal data class AcpAgentHealth(
 ) {
     /** In-app ACP implementations are present before environment/cloud preparation. */
     fun forAgent(agentId: String): AcpAgentHealth {
-        if (agentId != NA_AGENT_ID && agentId != AcpAgentProfileStore.XIAOWAN_AGENT_ID) return this
+        if (agentId != AcpAgentProfileStore.XIAOWAN_AGENT_ID) return this
         return if (status == STATUS_MISSING) {
             // External command discovery cannot describe bundled ACP code.
             // Correct presence without claiming its dependencies are ready or
@@ -359,24 +359,10 @@ internal class AcpAgentProfileStore(context: Context) {
             ?.takeIf(String::isNotBlank)
     }
 
-    fun naOwnerForConversation(conversationId: Long): String? =
-        preferences.getString("na_owner:$conversationId", null)
-
-    @Synchronized
-    fun bindNaConversationOwner(conversationId: Long, prefix: String) {
-        require(NaConversationAccess.sessionOwner(prefix) == prefix)
-        val existing = naOwnerForConversation(conversationId)
-        check(existing == null || existing == prefix) { "Cloud conversation ownership cannot change." }
-        check(preferences.edit().putString("na_owner:$conversationId", prefix).commit()) {
-            "Unable to persist Cloud conversation ownership."
-        }
-    }
-
     @Synchronized
     fun unbindConversation(conversationId: Long) {
         if (conversationId <= 0L) return
         val bindings = conversationBindings().toMutableMap()
-        preferences.edit().remove("na_owner:$conversationId").apply()
         if (bindings.remove(conversationId.toString()) != null) {
             preferences.edit()
                 .putString(KEY_CONVERSATION_BINDINGS, gson.toJson(bindings))

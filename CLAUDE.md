@@ -122,12 +122,10 @@ Directory structure:
 The project uses product flavors for different environments:
 
 **develop**: Development environment
-- Optional backend via `OMNIBOT_BASE_URL` (empty by default in open-source mode)
 - Includes testbot module
 - Debug signing config (Android default debug keystore)
 
 **production**: Production environment
-- Optional backend via `OMNIBOT_BASE_URL` (empty by default in open-source mode)
 - Excludes testbot module
 - Release signing config with V2/V3 signatures
 
@@ -136,14 +134,11 @@ The project uses product flavors for different environments:
 Optional/required properties in `gradle.properties` or `~/.gradle/gradle.properties`:
 
 ```properties
-# Optional backend endpoint for self-hosted deployments
-OMNIBOT_BASE_URL=
-
 # Required only for release signing
-OMNI_RELEASE_STORE_FILE=/abs/path/release.jks
-OMNI_RELEASE_STORE_PWD=***
-OMNI_RELEASE_KEY_ALIAS=***
-OMNI_RELEASE_KEY_PWD=***
+ANNA_RELEASE_STORE_FILE=/abs/path/anna-release.jks
+ANNA_RELEASE_STORE_PWD=***
+ANNA_RELEASE_KEY_ALIAS=***
+ANNA_RELEASE_KEY_PWD=***
 ```
 
 ## Development Notes
@@ -178,18 +173,13 @@ OMNI_RELEASE_KEY_PWD=***
 - `assists/src/main/java/cn/com/omnimind/assists/AssistsCore.kt`: Task SDK interface
 - `baselib/src/main/java/cn/com/omnimind/baselib/database/`: Database layer
 
-### Na Personal Page UI
-- `NaPersonalPage` (`ui/lib/features/home/pages/agent/na_personal_page.dart`) and its child widgets (`na_composio_settings.dart`, `na_connector_grants.dart`, `na_notification_settings.dart`) use the app's shared liquid-glass components: `OmniSegmentedSlider` for the tab row, `OmniGlassCard` (`LiquidGlassStyle.regular`) for cards, `OmniSettingsSearchField` for search, and `OmniCircleButton` for header actions. Do not add page-local card, chip, or search styles to these pages.
-- Na page copy stays short and user-facing: no internal identifiers (Composio/toolkit slugs, account ids, tool versions, revisions, IANA) in the primary UI — collapse them under a 详情/advanced affordance. Prefer one short empty-state line over explanatory paragraphs.
-
 ## Version Management
 
-The app includes automatic version update checking and forced update functionality. Version info is in `app/build.gradle.kts`:
-- `versionCode`: 14
-- `versionName`: "1.6.1"
+The app includes automatic GitHub Release update checking. Version info is in `app/build.gradle.kts`:
+- `versionCode`: 1
+- `versionName`: "0.0.1"
 
 ## External Integrations
 
-- **WeChat Login**: Social authentication
 - **ML Kit**: OCR capabilities
 - **MCP Server**: Model Context Protocol integration (see `McpServerManager`)

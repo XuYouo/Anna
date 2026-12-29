@@ -683,14 +683,6 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
   ) async {
     if (_packageOperations.containsKey(agent.id)) return null;
     final extra = {omniContainerExtraKey: source};
-    if (agent.id == 'na-cloud') {
-      await GoRouterManager.pushForResult<Object?>(
-        '/home/na/personal',
-        extra: extra,
-      );
-      if (mounted) await _load();
-      return null;
-    }
     if (!agent.configurationAvailable) return null;
     final changed = await GoRouterManager.pushForResult<bool>(
       '/home/agent_config/${Uri.encodeComponent(agent.id)}',
@@ -1148,9 +1140,6 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
     if (agent.status != 'unchecked') {
       return tag(OmniStatusTone.neutral, '状态未知', 'Unknown status');
     }
-    if (agent.id == 'na-cloud') {
-      return tag(OmniStatusTone.warning, '连接待检测', 'Connection not checked');
-    }
     if (agent.id == 'xiaowan-acp') {
       return tag(OmniStatusTone.warning, '内置 · 待检测', 'Built-in · Untested');
     }
@@ -1214,15 +1203,12 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
     final menuPrimaryLabel =
         !showInlinePrimaryPill &&
             canTest &&
-            agent.id != 'xiaowan-acp' &&
-            agent.id != 'na-cloud'
+            agent.id != 'xiaowan-acp'
         ? testLabel
         : null;
     final showOverflowMenu =
         !busy && (menuPrimaryLabel != null || canUninstall);
-    final showChevron =
-        !isUninstalled &&
-        (agent.id == 'na-cloud' || agent.configurationAvailable);
+    final showChevron = !isUninstalled && agent.configurationAvailable;
     final versionError = !isUninstalled && agent.packageVersion?.error != null;
     final showVersion =
         !busy && (isUninstalled || updateAvailable || versionError);
@@ -1273,7 +1259,7 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
       busy: busy,
       onTap: onTap,
     );
-    if ((agent.id != 'na-cloud' && !agent.configurationAvailable) || busy) {
+    if (!agent.configurationAvailable || busy) {
       return buildTile(null);
     }
     final rowShape = RoundedRectangleBorder(

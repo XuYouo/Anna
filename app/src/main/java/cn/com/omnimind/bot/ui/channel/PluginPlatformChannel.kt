@@ -2,10 +2,7 @@ package cn.com.omnimind.bot.ui.channel
 
 import android.content.Context
 import cn.com.omnimind.baselib.llm.ModelProviderConfigStore
-import cn.com.omnimind.baselib.llm.OfficialVlmOperationConfigStore
-import cn.com.omnimind.baselib.llm.OfficialVlmOperationRouteResolver
 import cn.com.omnimind.baselib.llm.SceneModelBindingStore
-import cn.com.omnimind.baselib.llm.SceneOperationConfigStore
 import cn.com.omnimind.bot.agent.AgentToolRegistry
 import kotlinx.coroutines.withContext
 import cn.com.omnimind.bot.BuildConfig
@@ -171,26 +168,16 @@ class PluginPlatformChannel {
     }
 
     private fun vlmReadiness(): Map<String, Any?> {
-        val binding = SceneModelBindingStore.getBinding(SceneOperationConfigStore.SCENE_ID)
+        val binding = SceneModelBindingStore.getBinding(VLM_SCENE_ID)
         val boundProfile = binding
             ?.providerProfileId
             ?.let(ModelProviderConfigStore::getProfile)
             ?.takeIf { it.isConfigured() }
-        val officialConfig = OfficialVlmOperationConfigStore.getConfig()
-        val configured = boundProfile != null || officialConfig.isConfigured()
         return mapOf(
             "debugBuild" to BuildConfig.DEBUG,
-            "providerConfigured" to configured,
-            "providerName" to when {
-                boundProfile != null -> boundProfile.name
-                officialConfig.isConfigured() -> OfficialVlmOperationRouteResolver.PROFILE_NAME
-                else -> ""
-            },
-            "model" to when {
-                boundProfile != null -> binding.modelId
-                officialConfig.isConfigured() -> officialConfig.model
-                else -> ""
-            },
+            "providerConfigured" to (boundProfile != null),
+            "providerName" to (boundProfile?.name.orEmpty()),
+            "model" to (if (boundProfile != null) binding?.modelId.orEmpty() else ""),
         )
     }
 
@@ -230,6 +217,7 @@ class PluginPlatformChannel {
     }
 
     private companion object {
+        private const val VLM_SCENE_ID = "scene.vlm.operation.primary"
         const val CHANNEL_NAME = "cn.com.omnimind.bot/PluginPlatform"
     }
 }

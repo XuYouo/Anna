@@ -1,0 +1,279 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:ui/theme/theme_context.dart';
+
+/// Shared desktop integrated titlebar / toolbar height across left sidebar,
+/// main chat header, and right workspace header.
+const double kDesktopTopBarHeight = 44.0;
+
+/// Horizontal space reserved at the top-left of the macOS window for the
+/// native close / minimize / zoom traffic light buttons (`16, 36, 56` + 12pt
+/// diameter + 12pt breathing room).
+const double kDesktopTrafficLightInset = 80.0;
+
+/// Bridges the Flutter desktop shell with the native macOS window chrome
+/// (`MainFlutterWindow.swift`): integrated traffic-light fullscreen state,
+/// empty-header window dragging, double-click zoom, and NSWindow appearance
+/// synchronization.
+class DesktopWindowChrome extends ChangeNotifier {
+  DesktopWindowChrome._() {
+    _channel.setMethodCallHandler(_handleNativeCall);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      unawaited(_syncInitialFullScreenState());
+    }
+  }
+
+  static final DesktopWindowChrome instance = DesktopWindowChrome._();
+
+  static const MethodChannel _channel = MethodChannel(
+    'com.omnimind.omnibot.macos/window',
+  );
+
+  bool _isFullScreen = false;
+  Brightness? _lastSyncedBrightness;
+
+  /// Optional test hook to simulate integrated macOS traffic lights on any host
+  /// platform in widget tests.
+  bool? _debugHasTrafficLightsOverride;
+
+  bool get isFullScreen => _isFullScreen;
+
+  /// Whether the native macOS traffic lights currently occupy the top-left
+  /// corner of the integrated window titlebar.
+  bool get hasIntegratedTrafficLights {
+    final override = _debugHasTrafficLightsOverride;
+    if (override != null) return override && !_isFullScreen;
+    return !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        !_isFullScreen;
+  }
+
+  @visibleForTesting
+  void setDebugOverrides({bool? hasTrafficLights, bool? isFullScreen}) {
+    var changed = false;
+    if (_debugHasTrafficLightsOverride != hasTrafficLights) {
+      _debugHasTrafficLightsOverride = hasTrafficLights;
+      changed = true;
+    }
+    if (isFullScreen != null && _isFullScreen != isFullScreen) {
+      _isFullScreen = isFullScreen;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  @visibleForTesting
+  void resetDebugOverrides() {
+    final changed = _debugHasTrafficLightsOverride != null || _isFullScreen;
+    _debugHasTrafficLightsOverride = null;
+    _isFullScreen = false;
+    if (changed) notifyListeners();
+  }
+
+  Future<void> _syncInitialFullScreenState() async {
+    try {
+      final value = await _channel.invokeMethod<bool>('isFullScreen');
+      if (value != null && value != _isFullScreen) {
+        _isFullScreen = value;
+        notifyListeners();
+      }
+    } on MissingPluginException {
+      // Non-macOS or widget-test hosts do not register the native channel.
+    } catch (_) {}
+  }
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (call.method == 'onFullScreenChanged') {
+      final next = call.arguments == true;
+      if (next != _isFullScreen) {
+        _isFullScreen = next;
+        notifyListeners();
+      }
+    }
+    return null;
+  }
+
+  Future<void> startDragging() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await _channel.invokeMethod<void>('startDragging');
+    } on MissingPluginException {
+      // Ignore in widget tests / non-native hosts.
+    } catch (_) {}
+  }
+
+  Future<void> toggleZoom() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await _channel.invokeMethod<void>('toggleZoom');
+    } on MissingPluginException {
+      // Ignore in widget tests / non-native hosts.
+    } catch (_) {}
+  }
+
+  Future<void> syncBrightness(Brightness brightness) async {
+    if (_lastSyncedBrightness == brightness) return;
+    _lastSyncedBrightness = brightness;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'setBrightness',
+        brightness == Brightness.dark ? 'dark' : 'light',
+      );
+    } on MissingPluginException {
+      // Ignore in widget tests / non-native hosts.
+    } catch (_) {}
+  }
+}
+
+/// Gives empty space inside an integrated desktop header window-dragging and
+/// double-click zoom behavior while keeping interactive controls in [child]
+/// fully responsive above it.
+class DesktopWindowDragArea extends StatelessWidget {
+  const DesktopWindowDragArea({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) {
+      return child;
+    }
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            excludeFromSemantics: true,
+            onPanStart: (_) => unawaited(DesktopWindowChrome.instance.startDragging()),
+            onDoubleTap: () => unawaited(DesktopWindowChrome.instance.toggleZoom()),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// Compact desktop pointer-proportioned icon button (rounded-rectangle hover
+/// highlight, subtle active tint, zero touch-sized floating shadow circles).
+class DesktopToolbarIconButton extends StatefulWidget {
+  const DesktopToolbarIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.size = 30,
+    this.iconSize = 16,
+    this.borderRadius = 8,
+    this.active = false,
+    this.foregroundColor,
+    this.activeForegroundColor,
+    this.semanticToggled,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double size;
+  final double iconSize;
+  final double borderRadius;
+  final bool active;
+  final Color? foregroundColor;
+  final Color? activeForegroundColor;
+  final bool? semanticToggled;
+
+  @override
+  State<DesktopToolbarIconButton> createState() =>
+      _DesktopToolbarIconButtonState();
+}
+
+class _DesktopToolbarIconButtonState extends State<DesktopToolbarIconButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final enabled = widget.onPressed != null;
+    final isDark = context.isDarkTheme;
+    final activeFg = widget.activeForegroundColor ?? palette.accentPrimary;
+    final baseFg = widget.foregroundColor ?? palette.textSecondary;
+    final resolvedFg = !enabled
+        ? palette.textTertiary.withValues(alpha: 0.45)
+        : widget.active
+        ? activeFg
+        : (_hovered || _pressed)
+        ? palette.textPrimary
+        : baseFg;
+
+    final Color bg;
+    if (!enabled) {
+      bg = Colors.transparent;
+    } else if (widget.active) {
+      bg = activeFg.withValues(
+        alpha: _pressed ? 0.2 : (_hovered ? 0.16 : 0.11),
+      );
+    } else if (_pressed) {
+      bg = palette.textPrimary.withValues(alpha: isDark ? 0.12 : 0.08);
+    } else if (_hovered) {
+      bg = palette.textPrimary.withValues(alpha: isDark ? 0.08 : 0.055);
+    } else {
+      bg = Colors.transparent;
+    }
+
+    Widget button = MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+        onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+        onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+        onTap: widget.onPressed,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          width: widget.size,
+          height: widget.size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+          ),
+          child: Icon(widget.icon, size: widget.iconSize, color: resolvedFg),
+        ),
+      ),
+    );
+
+    if (widget.semanticToggled != null) {
+      button = MergeSemantics(
+        child: Semantics(
+          button: true,
+          enabled: enabled,
+          toggled: widget.semanticToggled,
+          label: widget.tooltip,
+          child: button,
+        ),
+      );
+    } else {
+      button = Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.tooltip,
+        child: button,
+      );
+    }
+
+    return Tooltip(message: widget.tooltip, child: button);
+  }
+}

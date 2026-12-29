@@ -96,24 +96,4 @@ class AgentSessionBindingOwnershipTest {
         assertEquals(AcpAgentProfileStore.XIAOWAN_AGENT_ID, domain.getConversationPayload(id)?.get("agentId"))
     }
 
-    @Test
-    fun aReservedNaSessionCannotCreateHistoryUnderANewAccount() = runBlocking {
-        val context = context()
-        val before = DatabaseHelper.getConversationCount()
-        Mockito.mockConstruction(NaConversationAccess::class.java) { access, _ ->
-            Mockito.`when`(access.captureOwner()).thenReturn("na:2222222222222222:")
-        }.use {
-            val failure = runCatching {
-                AgentSessionBindingRepository(context).ensureBinding(
-                    threadId = "na:1111111111111111:reserved-session",
-                    agentId = NA_AGENT_ID,
-                    title = "Private old-account title",
-                )
-            }.exceptionOrNull()
-            assertTrue(failure is IllegalArgumentException)
-            assertTrue(failure?.message.orEmpty().startsWith("agent_owner_conflict:"))
-        }
-        assertEquals(before, DatabaseHelper.getConversationCount())
-        assertNull(DatabaseHelper.getAgentSessionBindingByThreadId("na:1111111111111111:reserved-session"))
-    }
 }

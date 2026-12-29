@@ -18,15 +18,7 @@ fun buildConfigString(value: String): String {
     return "\"$escaped\""
 }
 
-val omnibotImageBaseUrl = prop("OMNIBOT_IMAGE_BASE_URL")
-    .ifBlank { "https://cloud.omnimind.com.cn" }
-val omnibotImageModel = prop("OMNIBOT_IMAGE_MODEL")
-    .ifBlank { "gpt-image-2" }
-val omnibotImageApiKey = prop("OMNIBOT_IMAGE_API_KEY")
-val omnibotBaseUrl = prop("OMNIBOT_BASE_URL")
-val omnibotCloudUrl = prop("OMNIBOT_CLOUD_URL").ifBlank { "https://na.omnimind.com.cn" }
-val appUpdateWorkerUrl = prop("OMNIBOT_UPDATE_WORKER_URL")
-    .ifBlank { "https://omnibot.omnimind.com.cn" }
+val githubUpdateRepo = prop("OMNIBOT_GITHUB_REPO").ifBlank { "XuYouo/Anna" }
 val llmThuApiBase = prop("LLMTHU_API_BASE")
     .ifBlank { "https://llmapi.paratera.com" }
 val llmThuApiKey = prop("LLMTHU_API_KEY")
@@ -40,11 +32,6 @@ require(omnibotProfile in setOf("main", "investor")) {
 val isInvestorProfile = omnibotProfile == "investor"
 val preferPackagedOmniFlowRuntime =
     prop("OOB_PREFER_PACKAGED_OMNIFLOW_RUNTIME") == "1"
-val omnibotAiGatewayUrl = prop("OMNIBOT_AI_GATEWAY_URL")
-val resolvedOmnibotBaseUrl = omnibotBaseUrl
-    .ifBlank { "https://account.omnimind.com.cn" }
-val resolvedOmnibotAiGatewayUrl = omnibotAiGatewayUrl
-    .ifBlank { "https://model-api.omnimind.com.cn" }
 
 val webChatSourceDir = rootProject.file("webchat")
 val webChatDescriptor = File(webChatSourceDir, "bundle/webchat-bundle.json")
@@ -53,6 +40,12 @@ val webChatPrebuilt = prop("OOB_WEBCHAT_PREBUILT").toBoolean()
 val webChatAssetsRootDir = layout.buildDirectory.dir("generated/webchat_descriptor").get().asFile
 val pluginSourceDir = rootProject.file("plugins")
 val pluginCatalogFile = File(pluginSourceDir, "catalog.v1.json")
+val omniTailnetSourceDir = rootProject.file("tools/omni-tailnet")
+val omniTailnetBuildScript = File(omniTailnetSourceDir, "build.sh")
+val omniTailnetRawJniLibsDir =
+    layout.buildDirectory.dir("generated/omniTailnet/rawJniLibs").get().asFile
+val omniTailnetJniLibsDir =
+    layout.buildDirectory.dir("generated/omniTailnet/jniLibs").get().asFile
 @Suppress("UNCHECKED_CAST")
 val pluginCatalog = JsonSlurper().parse(pluginCatalogFile) as Map<String, Any?>
 @Suppress("UNCHECKED_CAST")
@@ -91,7 +84,7 @@ val prepareWebChatBundle = tasks.register<Exec>("prepareWebChatBundle") {
     inputs.files(fileTree(webChatSourceDir) {
         include("scripts/*.mjs", "package.json", "pnpm-lock.yaml")
     }, project.buildFile)
-    for (key in listOf("WEBCHAT_BUNDLE_URL", "WEBCHAT_RELEASE_TAG", "GITHUB_REPOSITORY")) {
+    for (key in listOf("WEBCHAT_RELEASE_TAG", "GITHUB_REPOSITORY")) {
         inputs.property(key, System.getenv(key).orEmpty())
     }
     outputs.files(webChatDescriptor, webChatArchive)
@@ -146,6 +139,42 @@ val verifyPiAcpBundle = tasks.register<Exec>("verifyPiAcpBundle") {
     doLast { marker.parentFile.mkdirs(); marker.writeText("verified\n") }
 }
 
+val buildOmniTailnet = tasks.register<Exec>("buildOmniTailnet") {
+    group = "agent runtime"
+    description = "Build bundled Tailscale dialer for Android arm64-v8a/armeabi-v7a."
+    workingDir(rootProject.projectDir)
+    commandLine(
+        "bash",
+        omniTailnetBuildScript.absolutePath,
+        "android",
+        omniTailnetRawJniLibsDir.absolutePath,
+    )
+    inputs.files(rootProject.fileTree(omniTailnetSourceDir) {
+        include("build.sh", "go.mod", "go.sum", "**/*.go")
+        exclude("**/*_test.go")
+    })
+    outputs.dir(omniTailnetRawJniLibsDir)
+    doFirst {
+        omniTailnetRawJniLibsDir.deleteRecursively()
+        omniTailnetRawJniLibsDir.mkdirs()
+    }
+}
+val syncOmniTailnetJniLibs = tasks.register<Sync>("syncOmniTailnetJniLibs") {
+    group = "agent runtime"
+    description = "Stage only arm64-v8a/armeabi-v7a libomni_tailnet.so executables."
+    dependsOn(buildOmniTailnet)
+    from(omniTailnetRawJniLibsDir) {
+        include("arm64-v8a/libomni_tailnet.so", "armeabi-v7a/libomni_tailnet.so")
+    }
+    into(omniTailnetJniLibsDir)
+}
+tasks.matching { task ->
+    task.name.startsWith("merge") &&
+        (task.name.endsWith("JniLibFolders") || task.name.endsWith("NativeLibs"))
+}.configureEach {
+    dependsOn(syncOmniTailnetJniLibs)
+}
+
 val syncPluginAssets = tasks.register<Sync>("syncPluginAssets") {
     group = "plugin packaging"
     description = "Generate the packaged plugin catalog for the selected build profile."
@@ -190,19 +219,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "cn.com.omnimind.bot"
+        applicationId = "com.xuyouo.anna"
         minSdk = 29
         targetSdk = 37
         // Keep the Android version code monotonic for installable updates.
-        versionCode = 23
-        versionName = "0.7.0.9.1"
-        buildConfigField("String", "IMAGE_BASE_URL", buildConfigString(omnibotImageBaseUrl))
-        buildConfigField("String", "CLOUD_URL", buildConfigString(omnibotCloudUrl))
-        buildConfigField("String", "IMAGE_MODEL", buildConfigString(omnibotImageModel))
-        buildConfigField("String", "IMAGE_API_KEY", buildConfigString(omnibotImageApiKey))
-        buildConfigField("String", "DEBUG_OMNIMIND_API_BASE", buildConfigString(""))
-        buildConfigField("String", "DEBUG_OMNIMIND_API_KEY", buildConfigString(""))
-        buildConfigField("String", "DEBUG_OMNIMIND_MODEL", buildConfigString(""))
+        versionCode = 1
+        versionName = "0.0.1"
+        buildConfigField("String", "GITHUB_UPDATE_REPO", buildConfigString(githubUpdateRepo))
         buildConfigField("String", "DEBUG_LLMTHU_API_BASE", buildConfigString(""))
         buildConfigField("String", "DEBUG_LLMTHU_API_KEY", buildConfigString(""))
         buildConfigField("String", "DEBUG_LLMTHU_MODEL", buildConfigString(""))
@@ -225,16 +248,10 @@ android {
     productFlavors {
         create("develop") {
             dimension = "version"
-            buildConfigField("String", "BASE_URL", buildConfigString(resolvedOmnibotBaseUrl))
-            buildConfigField("String", "AI_GATEWAY_URL", buildConfigString(resolvedOmnibotAiGatewayUrl))
-            buildConfigField("String", "APP_UPDATE_WORKER_URL", buildConfigString(appUpdateWorkerUrl))
         }
 
         create("production") {
             dimension = "version"
-            buildConfigField("String", "BASE_URL", buildConfigString(resolvedOmnibotBaseUrl))
-            buildConfigField("String", "AI_GATEWAY_URL", buildConfigString(resolvedOmnibotAiGatewayUrl))
-            buildConfigField("String", "APP_UPDATE_WORKER_URL", buildConfigString(appUpdateWorkerUrl))
         }
 
         create("standard") {
@@ -244,11 +261,11 @@ android {
     }
     signingConfigs {
         create("release") {
-            // 引用全局gradle.properties中的变量
-            storeFile = project.findProperty("OMNI_RELEASE_STORE_FILE")?.let { file(it) }
-            storePassword = project.findProperty("OMNI_RELEASE_STORE_PWD") as String?
-            keyAlias = project.findProperty("OMNI_RELEASE_KEY_ALIAS") as String?
-            keyPassword = project.findProperty("OMNI_RELEASE_KEY_PWD") as String?
+            // 引用全局gradle.properties或环境变量中的签名配置
+            storeFile = prop("ANNA_RELEASE_STORE_FILE").takeIf { it.isNotBlank() }?.let { file(it) }
+            storePassword = prop("ANNA_RELEASE_STORE_PWD").takeIf { it.isNotBlank() }
+            keyAlias = prop("ANNA_RELEASE_KEY_ALIAS").takeIf { it.isNotBlank() }
+            keyPassword = prop("ANNA_RELEASE_KEY_PWD").takeIf { it.isNotBlank() }
 
             // V2/V3签名配置（minSdk=30）
             enableV1Signing = false
@@ -367,6 +384,8 @@ android {
             assets.directories.addAll(
                 listOf("../skills", pluginAssetsRootDir.path, webChatAssetsRootDir.path)
             )
+            // libomni_tailnet.so is a PIE executable extracted to nativeLibraryDir.
+            jniLibs.directories.add(omniTailnetJniLibsDir.path)
         }
     }
 

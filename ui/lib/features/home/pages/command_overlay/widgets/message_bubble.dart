@@ -1,5 +1,3 @@
-import 'package:ui/widgets/navigation/page_route.dart';
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
@@ -9,7 +7,6 @@ import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:ui/features/home/pages/omnibot_workspace/omnibot_artifact_preview_page.dart';
-import 'package:ui/features/home/pages/agent/codex_remote_file_preview_page.dart';
 import 'package:ui/l10n/l10n.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_link_preview.dart';
@@ -24,7 +21,6 @@ import '../../../../../services/voice_playback_channel_service.dart';
 import '../../../../../theme/theme_context.dart';
 import '../../../../../widgets/streaming_text.dart';
 import 'thinking_dots_indicator.dart';
-import 'na_attachment_preview.dart';
 import 'history_payload_attachments.dart';
 import 'cards/card_widget_factory.dart';
 
@@ -350,36 +346,11 @@ class MessageBubble extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: attachments.map((item) {
-        if (kIsWeb &&
-            (item['source'] == 'na-cloud' ||
-                item['historyPayloadOffloaded'] == true)) {
+        if (kIsWeb && item['historyPayloadOffloaded'] == true) {
           return _buildFileAttachmentChip(context, item);
         }
         if (item['historyPayloadOffloaded'] == true) {
           return HistoryPayloadAttachment(attachment: item);
-        }
-        if (item['source'] == 'na-cloud') {
-          return GestureDetector(
-            onTap: item['deleted'] == true
-                ? null
-                : () {
-                    Navigator.of(context).push(
-                      OmniPageRoute<void>(
-                        builder: (_) => CodexRemoteFilePreviewPage(
-                          agentId: 'na-cloud',
-                          sessionId: item['sessionId'] as String?,
-                          path: item['path'] as String,
-                          title: item['name'] as String?,
-                          remoteCwd: '/workspace',
-                        ),
-                      ),
-                    );
-                  },
-            child: NaAttachmentPreview(
-              attachment: item,
-              child: _buildFileAttachmentChip(context, item),
-            ),
-          );
         }
         if (previews.containsKey(item)) {
           final imageIndex = imageAttachments.indexOf(item);
@@ -445,7 +416,7 @@ class MessageBubble extends StatelessWidget {
   }
 
   String? _workspaceAttachment(Map<String, dynamic> item) {
-    if (item['deleted'] == true || item['source'] == 'na-cloud') return null;
+    if (item['deleted'] == true) return null;
     for (final key in ['path', 'url', 'uri']) {
       final value = item[key]?.toString().trim();
       if (value != null &&

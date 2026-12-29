@@ -7,7 +7,6 @@ cd "$ROOT_DIR"
 NDK_VERSION="${NDK_VERSION:-28.2.13676358}"
 FLUTTER_DIR="$ROOT_DIR/ui"
 ARTIFACT_DIR="$ROOT_DIR/app/build/outputs/release-artifacts"
-DEFAULT_WORKER_URL="https://omnibot.omnimind.com.cn"
 
 INSTALL_APK=0
 SKIP_FLUTTER=0
@@ -18,10 +17,8 @@ REF_NAME=""
 SAFE_REF_NAME=""
 OUT_DIR=""
 PUBLISH_GITHUB=0
-PUBLISH_WORKER=0
 GITHUB_REPO="${GITHUB_REPOSITORY:-}"
 GITHUB_TARGET=""
-WORKER_URL="${OMNIBOT_BACKEND_URL:-${APP_UPDATE_WORKER_URL:-$DEFAULT_WORKER_URL}}"
 RELEASE_TRACK=""
 RELEASE_DRAFT=""
 RELEASE_PRERELEASE=""
@@ -42,37 +39,29 @@ Options:
   --ref-name NAME     Alias for --tag.
   --out-dir DIR       Defaults to app/build/outputs/release-artifacts/manual/<tag>.
   --publish-github    Create/update a GitHub release and upload the APK and WebUI.
-  --publish-worker    Upload the WebUI, APK assets and release metadata to the update Worker.
-  --publish-all       Run both publishing steps.
   --github-repo OWNER/REPO
                       Defaults to GITHUB_REPOSITORY or the origin GitHub remote.
   --github-target COMMIT
                       Target commitish when creating a new GitHub release.
                       Defaults to HEAD.
-  --worker-url URL    Override the built-in app update Worker URL.
   --non-interactive   Do not prompt for missing signing values.
   --help              Show this help text.
 
 Required signing values (environment, ~/.gradle/gradle.properties, or prompt):
-  OMNI_RELEASE_STORE_PWD
-  OMNI_RELEASE_KEY_ALIAS
+  ANNA_RELEASE_STORE_PWD
+  ANNA_RELEASE_KEY_ALIAS
 
 Optional environment variables:
-  OMNI_RELEASE_STORE_FILE   Defaults to ./release.jks when present.
-  OMNI_RELEASE_KEY_PWD      Defaults to OMNI_RELEASE_STORE_PWD.
-  OMNI_RELEASE_*            May also be set in ~/.gradle/gradle.properties.
+  ANNA_RELEASE_STORE_FILE   Defaults to ./anna-release.jks when present.
+  ANNA_RELEASE_KEY_PWD      Defaults to ANNA_RELEASE_STORE_PWD.
+  ANNA_RELEASE_*            May also be set in ~/.gradle/gradle.properties.
   ANDROID_SDK_ROOT          Auto-detected from local.properties when absent.
   ANDROID_NDK_HOME          Auto-detected as $ANDROID_SDK_ROOT/ndk/28.2.13676358 when absent.
   GRADLE_OPTS              Defaults to the same memory settings used in CI.
-  WEBCHAT_BUNDLE_URL       Optional website mirror URL for webchat.zip (HTTPS).
-                           GitHub downloads always use this tag's Release.
 
 Publishing credentials are read from environment variables only, to avoid
 leaking tokens through shell history or process listings:
   GH_TOKEN or GITHUB_TOKEN
-  APP_UPDATE_WORKER_TOKEN
-  OMNIBOT_BACKEND_URL      Optional override for the website backend URL.
-  APP_UPDATE_WORKER_URL    Legacy override; --worker-url is also supported.
 EOF
 }
 
@@ -223,7 +212,7 @@ python_bin() {
 # Check the descriptor and all shared images in the actual APK. A previous
 # release may be staged in OUT_DIR while the checkout has a newer web build.
 verify_webchat_pair() {
-  "$WEBCHAT_PYTHON" - "$1" "$2" "$REF_NAME" "$WEBCHAT_REPO" "${WEBCHAT_BUNDLE_URL:-}" <<'PY'
+  "$WEBCHAT_PYTHON" - "$1" "$2" "$REF_NAME" "$WEBCHAT_REPO" <<'PY'
 import hashlib
 import json
 import sys
@@ -231,7 +220,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZipFile
 
-apk, archive, tag, repo, website = sys.argv[1:]
+apk, archive, tag, repo = sys.argv[1:]
 github = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/webchat.zip"
 if not Path(apk).is_file() or not Path(archive).is_file():
     raise SystemExit(f"Expected the staged APK and webchat.zip together: {apk}, {archive}")
@@ -239,8 +228,9 @@ with ZipFile(apk) as app:
     if "assets/webchat-bundle.json" not in app.namelist():
         raise SystemExit("APK has no WebUI descriptor. Rebuild without --skip-build.")
     data = json.loads(app.read("assets/webchat-bundle.json"))
-    if (data.get("tag") != tag or data.get("githubUrl") != github or
-            data.get("websiteUrl", "") != website or data.get("size") != Path(archive).stat().st_size or
+    if (set(data) != {"tag", "githubUrl", "size", "sha256"} or
+            data.get("tag") != tag or data.get("githubUrl") != github or
+            data.get("size") != Path(archive).stat().st_size or
             data.get("sha256") != hashlib.sha256(Path(archive).read_bytes()).hexdigest()):
         raise SystemExit("WebUI tag, source, size or digest does not match the APK. Rebuild without --skip-build.")
     with ZipFile(archive) as web:
@@ -353,8 +343,6 @@ publish_github_release() {
 }
 
 preflight_publish_settings() {
-  local py_bin=""
-
   if [[ "$PUBLISH_GITHUB" -eq 1 ]]; then
     require_command gh
     if [[ -n "${GITHUB_TOKEN:-}" && -z "${GH_TOKEN:-}" ]]; then
@@ -365,146 +353,6 @@ preflight_publish_settings() {
       exit 1
     fi
   fi
-
-  if [[ "$PUBLISH_WORKER" -eq 1 ]]; then
-    require_command curl
-    py_bin="$(python_bin)"
-    require_command "$py_bin"
-
-    if [[ -n "$WORKER_URL" ]]; then
-      export APP_UPDATE_WORKER_URL="$WORKER_URL"
-    fi
-
-    prompt_if_empty APP_UPDATE_WORKER_URL "App update Worker URL" 0
-    prompt_if_empty APP_UPDATE_WORKER_TOKEN "App update Worker token" 1
-
-    if [[ -z "${APP_UPDATE_WORKER_URL:-}" ]]; then
-      echo "Missing APP_UPDATE_WORKER_URL or --worker-url" >&2
-      exit 1
-    fi
-
-    if [[ -z "${APP_UPDATE_WORKER_TOKEN:-}" ]]; then
-      echo "Missing APP_UPDATE_WORKER_TOKEN" >&2
-      exit 1
-    fi
-  fi
-}
-
-publish_worker_release() {
-  local repo="$1"
-  local py_bin=""
-  local edition=""
-  local apk_path=""
-  local sha_path=""
-  local apk_sha256=""
-  local sha_file_sha256=""
-  local payload_file=""
-  local api_url=""
-
-  require_command curl
-  py_bin="$(python_bin)"
-  require_command "$py_bin"
-
-  if [[ -n "$WORKER_URL" ]]; then
-    export APP_UPDATE_WORKER_URL="$WORKER_URL"
-  fi
-
-  prompt_if_empty APP_UPDATE_WORKER_URL "App update Worker URL" 0
-  prompt_if_empty APP_UPDATE_WORKER_TOKEN "App update Worker token" 1
-
-  if [[ -z "${APP_UPDATE_WORKER_URL:-}" ]]; then
-    echo "Missing APP_UPDATE_WORKER_URL or --worker-url" >&2
-    exit 1
-  fi
-
-  if [[ -z "${APP_UPDATE_WORKER_TOKEN:-}" ]]; then
-    echo "Missing APP_UPDATE_WORKER_TOKEN" >&2
-    exit 1
-  fi
-
-  for edition in "${EDITIONS[@]}"; do
-    apk_path="$OUT_DIR/OpenOmniBot-${SAFE_REF_NAME}-${edition}.apk"
-    sha_path="${apk_path}.sha256"
-    apk_sha256="$(awk '{print $1}' "$sha_path")"
-    sha_file_sha256="$(sha256_of "$sha_path")"
-
-    "$py_bin" "$ROOT_DIR/scripts/upload_release_asset_to_worker.py" \
-      --worker-url "$APP_UPDATE_WORKER_URL" \
-      --token "$APP_UPDATE_WORKER_TOKEN" \
-      --tag "$REF_NAME" \
-      --file "$apk_path" \
-      --content-type "application/vnd.android.package-archive" \
-      --sha256 "$apk_sha256"
-
-    "$py_bin" "$ROOT_DIR/scripts/upload_release_asset_to_worker.py" \
-      --worker-url "$APP_UPDATE_WORKER_URL" \
-      --token "$APP_UPDATE_WORKER_TOKEN" \
-      --tag "$REF_NAME" \
-      --file "$sha_path" \
-      --content-type "text/plain; charset=utf-8" \
-      --sha256 "$sha_file_sha256"
-  done
-
-  payload_file="$OUT_DIR/worker-release-payload.json"
-  LOCAL_RELEASE_REF_NAME="$REF_NAME" \
-  LOCAL_RELEASE_SAFE_REF_NAME="$SAFE_REF_NAME" \
-  LOCAL_RELEASE_GITHUB_REPO="$repo" \
-  LOCAL_RELEASE_ASSET_DIR="$OUT_DIR" \
-  LOCAL_RELEASE_EDITIONS="${EDITIONS[*]}" \
-  LOCAL_RELEASE_TRACK="$RELEASE_TRACK" \
-  LOCAL_RELEASE_DRAFT="$RELEASE_DRAFT" \
-  LOCAL_RELEASE_PRERELEASE="$RELEASE_PRERELEASE" \
-  LOCAL_RELEASE_COMMIT="$(git rev-parse HEAD 2>/dev/null || printf unknown)" \
-    "$py_bin" - <<'PY' > "$payload_file"
-import json
-import os
-import time
-from pathlib import Path
-
-tag = os.environ["LOCAL_RELEASE_REF_NAME"]
-safe_ref = os.environ["LOCAL_RELEASE_SAFE_REF_NAME"]
-github_repo = os.environ["LOCAL_RELEASE_GITHUB_REPO"]
-asset_dir = Path(os.environ["LOCAL_RELEASE_ASSET_DIR"])
-editions = os.environ["LOCAL_RELEASE_EDITIONS"].split()
-
-def env_bool(name: str) -> bool:
-    return os.environ.get(name, "").lower() == "true"
-
-def apk_asset(edition: str) -> dict:
-    name = f"OpenOmniBot-{safe_ref}-{edition}.apk"
-    apk_path = asset_dir / name
-    sha256 = (asset_dir / f"{name}.sha256").read_text(encoding="utf-8").split()[0]
-    return {
-        "name": name,
-        "githubDownloadUrl": f"https://github.com/{github_repo}/releases/download/{tag}/{name}",
-        "sha256": sha256,
-        "size": apk_path.stat().st_size,
-    }
-
-payload = {
-    "tag": tag,
-    "track": os.environ["LOCAL_RELEASE_TRACK"],
-    "draft": env_bool("LOCAL_RELEASE_DRAFT"),
-    "prerelease": env_bool("LOCAL_RELEASE_PRERELEASE"),
-    "publishedAt": int(time.time() * 1000),
-    "releaseUrl": f"https://github.com/{github_repo}/releases/tag/{tag}",
-    "releaseNotes": f"Published from commit {os.environ['LOCAL_RELEASE_COMMIT']}.",
-    "assets": [apk_asset(edition) for edition in editions],
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-
-  api_url="${APP_UPDATE_WORKER_URL%/}"
-  api_url="${api_url%/updates}"
-  api_url="${api_url%/admin/releases}/admin/releases"
-
-  echo "Publishing update metadata to Worker..."
-  curl --fail --show-error --silent --location \
-    --request POST "$api_url" \
-    --header "Authorization: Bearer ${APP_UPDATE_WORKER_TOKEN}" \
-    --header "Content-Type: application/json" \
-    --data-binary @"$payload_file"
-  printf '\n'
 }
 
 task_for_edition() {
@@ -594,13 +442,6 @@ while [[ $# -gt 0 ]]; do
     --publish-github)
       PUBLISH_GITHUB=1
       ;;
-    --publish-worker)
-      PUBLISH_WORKER=1
-      ;;
-    --publish-all)
-      PUBLISH_GITHUB=1
-      PUBLISH_WORKER=1
-      ;;
     --github-repo)
       if [[ $# -lt 2 ]]; then
         echo "--github-repo requires a value" >&2
@@ -622,17 +463,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --github-target=*)
       GITHUB_TARGET="${1#--github-target=}"
-      ;;
-    --worker-url)
-      if [[ $# -lt 2 ]]; then
-        echo "--worker-url requires a value" >&2
-        exit 1
-      fi
-      WORKER_URL="$2"
-      shift
-      ;;
-    --worker-url=*)
-      WORKER_URL="${1#--worker-url=}"
       ;;
     --non-interactive)
       NON_INTERACTIVE=1
@@ -671,7 +501,7 @@ if [[ -z "$SAFE_REF_NAME" ]]; then
   exit 1
 fi
 
-if [[ "$PUBLISH_GITHUB" -eq 1 || "$PUBLISH_WORKER" -eq 1 ]]; then
+if [[ "$PUBLISH_GITHUB" -eq 1 ]]; then
   if [[ "$REF_NAME" =~ [[:space:]] ]]; then
     echo "Release tag/ref must not contain whitespace when publishing: $REF_NAME" >&2
     exit 1
@@ -685,7 +515,7 @@ elif [[ "$OUT_DIR" != /* ]]; then
 fi
 
 determine_release_mode
-if [[ "$PUBLISH_GITHUB" -eq 1 || "$PUBLISH_WORKER" -eq 1 ]]; then
+if [[ "$PUBLISH_GITHUB" -eq 1 ]]; then
   GITHUB_REPO="$(detect_github_repo)"
 fi
 if [[ "$PUBLISH_GITHUB" -eq 1 && -z "$GITHUB_TARGET" ]]; then
@@ -694,59 +524,59 @@ fi
 preflight_publish_settings
 WEBCHAT_PYTHON="$(python_bin)"
 require_command "$WEBCHAT_PYTHON"
-WEBCHAT_REPO="${GITHUB_REPO:-omnimind-ai/OpenOmniBot}"
+WEBCHAT_REPO="${GITHUB_REPO:-XuYouo/Anna}"
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-load_gradle_property_if_empty OMNI_RELEASE_STORE_FILE
-load_gradle_property_if_empty OMNI_RELEASE_STORE_PWD
-load_gradle_property_if_empty OMNI_RELEASE_KEY_ALIAS
-load_gradle_property_if_empty OMNI_RELEASE_KEY_PWD
+load_gradle_property_if_empty ANNA_RELEASE_STORE_FILE
+load_gradle_property_if_empty ANNA_RELEASE_STORE_PWD
+load_gradle_property_if_empty ANNA_RELEASE_KEY_ALIAS
+load_gradle_property_if_empty ANNA_RELEASE_KEY_PWD
 
-if [[ -z "${OMNI_RELEASE_STORE_FILE:-}" && -f "$ROOT_DIR/release.jks" ]]; then
-  export OMNI_RELEASE_STORE_FILE="$ROOT_DIR/release.jks"
+if [[ -z "${ANNA_RELEASE_STORE_FILE:-}" && -f "$ROOT_DIR/anna-release.jks" ]]; then
+  export ANNA_RELEASE_STORE_FILE="$ROOT_DIR/anna-release.jks"
 fi
 
-if [[ -n "${OMNI_RELEASE_STORE_FILE:-}" ]]; then
-  case "$OMNI_RELEASE_STORE_FILE" in
-    "~/"*) export OMNI_RELEASE_STORE_FILE="${HOME}/${OMNI_RELEASE_STORE_FILE#~/}" ;;
+if [[ -n "${ANNA_RELEASE_STORE_FILE:-}" ]]; then
+  case "$ANNA_RELEASE_STORE_FILE" in
+    "~/"*) export ANNA_RELEASE_STORE_FILE="${HOME}/${ANNA_RELEASE_STORE_FILE#~/}" ;;
     /*) ;;
-    *) export OMNI_RELEASE_STORE_FILE="$ROOT_DIR/$OMNI_RELEASE_STORE_FILE" ;;
+    *) export ANNA_RELEASE_STORE_FILE="$ROOT_DIR/$ANNA_RELEASE_STORE_FILE" ;;
   esac
 fi
 
-prompt_if_empty OMNI_RELEASE_STORE_PWD "Release keystore password" 1
-prompt_if_empty OMNI_RELEASE_KEY_ALIAS "Release key alias" 0
+prompt_if_empty ANNA_RELEASE_STORE_PWD "Release keystore password" 1
+prompt_if_empty ANNA_RELEASE_KEY_ALIAS "Release key alias" 0
 
-if [[ -z "${OMNI_RELEASE_STORE_PWD:-}" ]]; then
-  echo "Missing OMNI_RELEASE_STORE_PWD" >&2
+if [[ -z "${ANNA_RELEASE_STORE_PWD:-}" ]]; then
+  echo "Missing ANNA_RELEASE_STORE_PWD" >&2
   echo "Set it in the environment, ~/.gradle/gradle.properties, or rerun without --non-interactive to enter it." >&2
   exit 1
 fi
 
-if [[ -z "${OMNI_RELEASE_KEY_ALIAS:-}" ]]; then
-  echo "Missing OMNI_RELEASE_KEY_ALIAS" >&2
+if [[ -z "${ANNA_RELEASE_KEY_ALIAS:-}" ]]; then
+  echo "Missing ANNA_RELEASE_KEY_ALIAS" >&2
   echo "Set it in the environment, ~/.gradle/gradle.properties, or rerun without --non-interactive to enter it." >&2
   exit 1
 fi
 
-if [[ -z "${OMNI_RELEASE_STORE_FILE:-}" ]]; then
-  echo "Missing OMNI_RELEASE_STORE_FILE and default ./release.jks was not found" >&2
+if [[ -z "${ANNA_RELEASE_STORE_FILE:-}" ]]; then
+  echo "Missing ANNA_RELEASE_STORE_FILE and default ./anna-release.jks was not found" >&2
   exit 1
 fi
 
-if [[ ! -f "$OMNI_RELEASE_STORE_FILE" ]]; then
-  echo "Keystore not found: $OMNI_RELEASE_STORE_FILE" >&2
+if [[ ! -f "$ANNA_RELEASE_STORE_FILE" ]]; then
+  echo "Keystore not found: $ANNA_RELEASE_STORE_FILE" >&2
   exit 1
 fi
 
-if [[ -z "${OMNI_RELEASE_KEY_PWD:-}" ]]; then
-  export OMNI_RELEASE_KEY_PWD="$OMNI_RELEASE_STORE_PWD"
+if [[ -z "${ANNA_RELEASE_KEY_PWD:-}" ]]; then
+  export ANNA_RELEASE_KEY_PWD="$ANNA_RELEASE_STORE_PWD"
 fi
 
-export ORG_GRADLE_PROJECT_OMNI_RELEASE_STORE_FILE="$OMNI_RELEASE_STORE_FILE"
-export ORG_GRADLE_PROJECT_OMNI_RELEASE_STORE_PWD="$OMNI_RELEASE_STORE_PWD"
-export ORG_GRADLE_PROJECT_OMNI_RELEASE_KEY_ALIAS="$OMNI_RELEASE_KEY_ALIAS"
-export ORG_GRADLE_PROJECT_OMNI_RELEASE_KEY_PWD="$OMNI_RELEASE_KEY_PWD"
+export ORG_GRADLE_PROJECT_ANNA_RELEASE_STORE_FILE="$ANNA_RELEASE_STORE_FILE"
+export ORG_GRADLE_PROJECT_ANNA_RELEASE_STORE_PWD="$ANNA_RELEASE_STORE_PWD"
+export ORG_GRADLE_PROJECT_ANNA_RELEASE_KEY_ALIAS="$ANNA_RELEASE_KEY_ALIAS"
+export ORG_GRADLE_PROJECT_ANNA_RELEASE_KEY_PWD="$ANNA_RELEASE_KEY_PWD"
 
 if [[ -z "${ANDROID_SDK_ROOT:-}" && -f "$ROOT_DIR/local.properties" ]]; then
   sdk_dir="$(sed -n 's/^sdk\.dir=//p' "$ROOT_DIR/local.properties" | tail -n 1)"
@@ -801,7 +631,7 @@ echo "Edition(s): ${EDITIONS[*]}"
 echo "Release ref: $REF_NAME"
 echo "Release track: $RELEASE_TRACK"
 echo "Staging dir: $OUT_DIR"
-echo "Keystore: $OMNI_RELEASE_STORE_FILE"
+echo "Keystore: $ANNA_RELEASE_STORE_FILE"
 echo "Android SDK: $ANDROID_SDK_ROOT"
 echo "Android NDK: $ANDROID_NDK_HOME"
 echo "Gradle max workers: $max_workers"
@@ -897,21 +727,6 @@ fi
 printf '\nManual upload artifacts are ready in:\n  %s\n\n' "$OUT_DIR"
 find "$OUT_DIR" -maxdepth 1 -type f \( -name '*.apk' -o -name 'webchat.zip' -o -name '*.sha256' -o -name 'manifest.txt' \) -print | sort | sed 's#^#  #'
 
-if [[ "$PUBLISH_WORKER" -eq 1 ]]; then
-  # Upload the companion bundle before either channel advertises the APK.
-  "$WEBCHAT_PYTHON" "$ROOT_DIR/scripts/upload_release_asset_to_worker.py" \
-    --worker-url "$APP_UPDATE_WORKER_URL" \
-    --token "$APP_UPDATE_WORKER_TOKEN" \
-    --tag "$REF_NAME" \
-    --file "$OUT_DIR/webchat.zip" \
-    --content-type "application/zip" \
-    --sha256 "$(awk '{print $1}' "$OUT_DIR/webchat.zip.sha256")"
-fi
-
 if [[ "$PUBLISH_GITHUB" -eq 1 ]]; then
   publish_github_release "$GITHUB_REPO" "$GITHUB_TARGET"
-fi
-
-if [[ "$PUBLISH_WORKER" -eq 1 ]]; then
-  publish_worker_release "$GITHUB_REPO"
 fi

@@ -6,7 +6,6 @@ import cn.com.omnimind.bot.agent.ConversationUiActions
 import cn.com.omnimind.bot.agent.visibleConversationPage
 import cn.com.omnimind.bot.agent.runtime.AgentRuntimeManager
 import cn.com.omnimind.baselib.database.Conversation
-import cn.com.omnimind.baselib.database.ConversationActivityRow
 import cn.com.omnimind.baselib.database.DatabaseHelper
 import cn.com.omnimind.bot.agent.AgentConversationContextCompactor
 import cn.com.omnimind.bot.agent.AgentConversationHistoryRepository
@@ -15,15 +14,13 @@ import cn.com.omnimind.bot.agent.AgentConversationModePolicy
 import cn.com.omnimind.bot.agent.AgentModelOverride
 import cn.com.omnimind.bot.agent.AgentTextSanitizer
 import cn.com.omnimind.bot.agent.runtime.AcpAgentProfileStore
-import cn.com.omnimind.bot.agent.runtime.NaConversationAccess
-import cn.com.omnimind.bot.agent.runtime.NA_AGENT_ID
 import cn.com.omnimind.bot.agent.runtime.REMOTE_CODEX_AGENT_ID
 
 private const val WEB_CONVERSATION_TITLE_LIMIT = 20
 
 internal data class VisibleConversationActivity(
     val createdAt: Long,
-    val isNa: Boolean,
+    val isNa: Boolean = false,
 )
 
 /**
@@ -72,10 +69,6 @@ class ConversationDomainService(
     private val acpAgentProfileStore by lazy {
         AcpAgentProfileStore(context)
     }
-    private val naAccess by lazy { NaConversationAccess(context) }
-
-    internal suspend fun canReadConversation(conversationId: Long): Boolean =
-        naAccess.canRead(conversationId)
 
     private companion object {
         const val AGENT_MODE_STORAGE_VALUE = "agent"
@@ -113,12 +106,10 @@ class ConversationDomainService(
         excludeHidden: Boolean = false,
     ): List<Map<String, Any?>> {
         val hidden = if (excludeHidden) ChatConversationPreferences(context).hiddenIds() else emptySet()
-        val owner = naAccess.captureOwner()
         val agentBindingByConversationId = mutableMapOf<Long, cn.com.omnimind.baselib.database.AgentSessionBinding>()
         val conversations = visibleConversationPage(
             offset, limit, true,
-            visible = { row: Conversation -> (!isAgentMode(row.mode) || row.id !in hidden) &&
-                naAccess.canReadStored(row.id, agentBindingByConversationId[row.id]?.threadId, owner) },
+            visible = { row: Conversation -> !isAgentMode(row.mode) || row.id !in hidden },
             readPage = { start, count ->
                 val rows = DatabaseHelper.getConversationDisplayPage(
                     start, count, includeArchived, archivedOnly, mode?.let(::normalizeConversationMode),
@@ -148,43 +139,20 @@ class ConversationDomainService(
                 agentId = agentId
             )
         }
-        // Room page reads suspend. A switch while a later page is loaded
-        // must also fence the Na rows already projected earlier in this page.
-        return if (owner == naAccess.captureOwner()) payloads else payloads.filter { payload ->
-            val id = (payload["id"] as Number).toLong()
-            payload["agentId"] != NA_AGENT_ID &&
-                NaConversationAccess.sessionOwner(agentBindingByConversationId[id]?.threadId) == null &&
-                acpAgentProfileStore.naOwnerForConversation(id) == null
-        }
+        return payloads
     }
 
-    /** Same hidden/account policy as history, without constructing history payloads. */
+    /** Same hidden-conversation policy as history, without constructing history payloads. */
     internal suspend fun listConversationActivity(
         since: Long,
         until: Long,
     ): List<VisibleConversationActivity> {
         val hidden = ChatConversationPreferences(context).hiddenIds()
-        val owner = naAccess.captureOwner()
         val rows = DatabaseHelper.getConversationActivityRows(since, until)
-        val visible = rows.mapNotNull { row ->
-            val threadId = row.threadId.takeIf { isAgentMode(row.mode) }
-            if ((isAgentMode(row.mode) && row.id in hidden) ||
-                !naAccess.canReadStored(row.id, threadId, owner)) return@mapNotNull null
-            VisibleConversationActivity(row.createdAt, isNaActivity(row, threadId))
+        return rows.mapNotNull { row ->
+            if (isAgentMode(row.mode) && row.id in hidden) return@mapNotNull null
+            VisibleConversationActivity(row.createdAt)
         }
-        // A suspended Room read must not publish a previous account's counts.
-        return if (owner == naAccess.captureOwner()) visible else visible.filterNot { it.isNa }
-    }
-
-    private fun isNaActivity(row: ConversationActivityRow, threadId: String?): Boolean {
-        val agentId = if (isAgentMode(row.mode)) resolveConversationHarnessOwner(
-            storedMode = row.mode,
-            sessionAgentId = threadId?.let(acpAgentProfileStore::agentIdForSession),
-            conversationAgentId = acpAgentProfileStore.agentIdForConversation(row.id),
-        ) else null
-        return agentId == NA_AGENT_ID ||
-            NaConversationAccess.sessionOwner(threadId) != null ||
-            acpAgentProfileStore.naOwnerForConversation(row.id) != null
     }
 
     suspend fun archiveConversationsUpdatedBefore(cutoff: Long): Int {
@@ -199,8 +167,6 @@ class ConversationDomainService(
     }
 
     suspend fun getConversationPayload(conversationId: Long): Map<String, Any?>? {
-        val owner = naAccess.captureOwner()
-        if (!naAccess.canRead(conversationId, owner)) return null
         val conversation = DatabaseHelper.getConversationById(conversationId) ?: return null
         val agentBinding = if (hasAcpOwner(conversation.mode)) {
             DatabaseHelper.getAgentSessionBindingByConversationId(conversation.id)
@@ -219,7 +185,6 @@ class ConversationDomainService(
         } else {
             null
         }
-        if (!naAccess.canRead(conversationId, owner)) return null
         return conversationToPayload(
             conversation,
             agentCwd = agentBinding?.cwd,
@@ -236,7 +201,6 @@ class ConversationDomainService(
         scheduledTaskId: String? = null,
         agentId: String? = null,
         archived: Boolean = false,
-        expectedNaOwner: String? = null,
     ): Map<String, Any?> {
         val now = System.currentTimeMillis()
         val normalizedMode = normalizeConversationMode(mode)
@@ -244,16 +208,6 @@ class ConversationDomainService(
             conversationMode = mode,
             requestedAgentId = agentId
         )
-        val naOwner = if (resolvedAgentId == NA_AGENT_ID) {
-            val owner = requireNotNull(naAccess.captureOwner()) { "请先登录账号再创建云端会话。" }
-            require(expectedNaOwner == null || expectedNaOwner == owner) {
-                "agent_owner_conflict: Cloud account changed before creating the conversation."
-            }
-            owner
-        } else {
-            require(expectedNaOwner == null) { "A cloud account owner is only valid for Na conversations." }
-            null
-        }
         val conversation = Conversation(
             id = 0,
             title = title.ifBlank { "新对话" },
@@ -276,8 +230,6 @@ class ConversationDomainService(
         resolvedAgentId?.let {
             acpAgentProfileStore.bindConversation(inserted.id, it)
         }
-        naOwner?.let { acpAgentProfileStore.bindNaConversationOwner(inserted.id, it) }
-        check(naAccess.canRead(inserted.id, naOwner)) { "账号已切换，请重新创建会话。" }
         val payload = conversationToPayload(inserted, agentId = resolvedAgentId)
         publishConversationEvent("conversation_created", inserted, resolvedAgentId)
         return payload
@@ -289,7 +241,6 @@ class ConversationDomainService(
     ): Map<String, Any?> {
         val conversationId = conversationMap.readLong("id")
             ?: throw IllegalArgumentException("conversation.id is invalid")
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
         val incomingContextSummary = conversationMap["contextSummary"]?.toString()?.trim()
@@ -366,7 +317,6 @@ class ConversationDomainService(
         conversationId: Long,
         newTitle: String
     ): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
         DatabaseHelper.setConversationTitle(conversationId, newTitle.ifBlank { existing.title }, "manual")
@@ -379,7 +329,6 @@ class ConversationDomainService(
         conversationId: Long,
         firstUserMessage: String?
     ): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
         val nextTitle = deriveWebConversationTitle(firstUserMessage)
@@ -403,7 +352,6 @@ class ConversationDomainService(
         conversationId: Long,
         promptTokenThreshold: Int
     ): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         DatabaseHelper.updateConversationPromptThreshold(conversationId, promptTokenThreshold)
         val updated = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
@@ -415,7 +363,6 @@ class ConversationDomainService(
         conversationId: Long,
         archived: Boolean
     ): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
         val updated = existing.copy(
@@ -428,7 +375,6 @@ class ConversationDomainService(
     }
 
     suspend fun completeConversation(conversationId: Long): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: throw IllegalArgumentException("Conversation not found")
         val updated = existing.copy(
@@ -441,7 +387,6 @@ class ConversationDomainService(
     }
 
     suspend fun deleteConversation(conversationId: Long) {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val existing = DatabaseHelper.getConversationById(conversationId)
             ?: return
         historyRepository.deleteConversation(conversationId)
@@ -478,11 +423,11 @@ class ConversationDomainService(
         conversationMode: String,
         finalizeInterruptedEntries: Boolean = true
     ): List<Map<String, Any?>> {
-        return naAccess.read(conversationId) { historyRepository.listConversationMessages(
+        return historyRepository.listConversationMessages(
             conversationId = conversationId,
             conversationMode = normalizeConversationMode(conversationMode),
             finalizeInterruptedEntries = finalizeInterruptedEntries
-        ) }
+        )
     }
 
     suspend fun listConversationMessagesPaged(
@@ -491,12 +436,12 @@ class ConversationDomainService(
         limit: Int,
         offset: Int
     ): Map<String, Any?> {
-        val page = naAccess.read(conversationId) { historyRepository.listConversationMessagesPaged(
+        val page = historyRepository.listConversationMessagesPaged(
             conversationId = conversationId,
             conversationMode = normalizeConversationMode(conversationMode),
             limit = limit,
             offset = offset
-        ) }
+        )
         return mapOf("messages" to page.messages, "hasMore" to page.hasMore, "nextOffset" to page.nextOffset)
     }
 
@@ -507,7 +452,6 @@ class ConversationDomainService(
         allowHistoryRemoval: Boolean = false,
         removedMessageIds: List<String>? = null,
     ) {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val normalizedMode = normalizeConversationMode(conversationMode)
         historyRepository.replaceThreadMessagesFromUiSnapshot(
             conversationId = conversationId,
@@ -527,7 +471,6 @@ class ConversationDomainService(
         attachments: List<Map<String, Any?>> = emptyList(),
         createdAt: Long = System.currentTimeMillis()
     ) {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val normalizedMode = normalizeConversationMode(conversationMode)
         historyRepository.upsertUserMessage(
             conversationId = conversationId,
@@ -559,7 +502,6 @@ class ConversationDomainService(
         cardData: Map<String, Any?>,
         createdAt: Long
     ) {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val normalizedMode = normalizeConversationMode(conversationMode)
         historyRepository.upsertUiCard(
             conversationId = conversationId,
@@ -577,7 +519,6 @@ class ConversationDomainService(
         modelOverride: AgentModelOverride?,
         reasoningEffort: String? = null
     ): Map<String, Any?> {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val normalizedMode = normalizeConversationMode(conversationMode)
         val compactor = AgentConversationContextCompactor(
             historyRepository = historyRepository,
@@ -605,7 +546,6 @@ class ConversationDomainService(
         conversationId: Long,
         conversationMode: String
     ) {
-        check(naAccess.canRead(conversationId)) { "请登录此云端会话所属的账号。" }
         val normalizedMode = normalizeConversationMode(conversationMode)
         historyRepository.clearConversationMessages(
             conversationId = conversationId,
@@ -709,10 +649,8 @@ class ConversationDomainService(
         conversationMode: String,
         reason: String = "messages_replaced"
     ) {
-        val owner = naAccess.captureOwner()
         RealtimeHub.publishSnapshot(
             "messages_replaced",
-            isVisible = { naAccess.canRead(conversationId, owner) },
         ) {
             mapOf(
                 "conversationId" to conversationId,

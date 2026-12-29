@@ -263,7 +263,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsWebUiRetryHint =>
-      'Check your connection and storage, or change the APK download source.';
+      'Check your connection and storage, then try again.';
 
   @override
   String get settingsWebUiPrevious => 'The saved version is still available.';
@@ -1502,34 +1502,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aboutPreferencesSectionTitle => 'Update & Testing';
-
-  @override
-  String get aboutApkSourceTitle => 'APK Download Source';
-
-  @override
-  String get aboutApkSourceDescription =>
-      'Download app updates and the local service WebUI from this source.';
-
-  @override
-  String get aboutApkSourceDisclaimer =>
-      'By using this app, you agree to our Privacy Policy and consent to the collection of anonymous usage information through the open-source website backend to help improve the software. You are solely responsible for any loss or consequence arising from your use of the app.';
-
-  @override
-  String get aboutApkSourceOptionCnb => 'Omnibot website';
-
-  @override
-  String get aboutApkSourceOptionCnbDescription =>
-      'Served by the Omnibot website';
-
-  @override
-  String get aboutApkSourceOptionGithub => 'GitHub';
-
-  @override
-  String get aboutApkSourceOptionGithubDescription => 'Official release source';
-
-  @override
-  String get aboutApkSourceSwitchFailed =>
-      'Failed to switch APK download source';
 
   @override
   String get aboutUpdateHintDefault =>

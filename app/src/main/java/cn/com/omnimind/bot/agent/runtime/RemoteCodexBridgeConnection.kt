@@ -112,9 +112,10 @@ internal class RemoteCodexBridgeConnection(
         onExit: suspend (Int?) -> Unit
     ) {
         check(config.isConfigured) { "Remote Codex bridge URL and cwd are required." }
+        val transportConfig = resolveBridgeTransportConfig(config)
         val request = Request.Builder()
-            .url(normalizeCodexBridgeWebSocketUrl(config.bridgeUrl))
-            .applyBridgeAuth(config.authToken)
+            .url(normalizeCodexBridgeWebSocketUrl(transportConfig.bridgeUrl))
+            .applyBridgeAuth(transportConfig.authToken)
             .build()
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -125,8 +126,8 @@ internal class RemoteCodexBridgeConnection(
                             "type" to "hello",
                             "protocol" to "acp",
                             "client" to "omnibot_android",
-                            "token" to config.authToken,
-                            "cwd" to config.cwd.trim()
+                            "token" to transportConfig.authToken,
+                            "cwd" to transportConfig.cwd.trim()
                         )
                     )
                 )
@@ -387,7 +388,8 @@ internal suspend fun listCodexRemoteBridgeDirectory(
     }
     return withContext(Dispatchers.IO) {
         runCatching {
-            val urlBuilder = normalizeCodexBridgeFsListUrl(config.bridgeUrl)
+            val transportConfig = resolveBridgeTransportConfig(config)
+            val urlBuilder = normalizeCodexBridgeFsListUrl(transportConfig.bridgeUrl)
                 .toHttpUrl()
                 .newBuilder()
             val targetPath = path?.trim()?.takeIf { it.isNotEmpty() }
@@ -397,7 +399,7 @@ internal suspend fun listCodexRemoteBridgeDirectory(
             }
             val request = Request.Builder()
                 .url(urlBuilder.build())
-                .applyBridgeAuth(config.authToken)
+                .applyBridgeAuth(transportConfig.authToken)
                 .build()
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
@@ -448,10 +450,18 @@ internal suspend fun readCodexRemoteBridgeFile(
             "path" to targetPath
         )
     }
+    val transportConfig = runCatching { resolveBridgeTransportConfig(config) }
+        .getOrElse { error ->
+            return linkedMapOf(
+                "ok" to false,
+                "error" to (error.message ?: "Built-in Tailscale is not connected."),
+                "path" to targetPath
+            )
+        }
     return requestRemoteBridgeJson(
-        config = config,
+        config = transportConfig,
         client = client,
-        url = normalizeCodexBridgeFsReadUrl(config.bridgeUrl)
+        url = normalizeCodexBridgeFsReadUrl(transportConfig.bridgeUrl)
             .toHttpUrl()
             .newBuilder()
             .addQueryParameter("path", targetPath)
@@ -475,10 +485,17 @@ internal suspend fun writeCodexRemoteBridgeFile(
             "error" to "Remote Codex bridge URL is required."
         )
     }
+    val transportConfig = runCatching { resolveBridgeTransportConfig(config) }
+        .getOrElse { error ->
+            return linkedMapOf(
+                "ok" to false,
+                "error" to (error.message ?: "Built-in Tailscale is not connected.")
+            )
+        }
     return requestRemoteBridgeJsonPost(
-        config = config,
+        config = transportConfig,
         client = client,
-        url = normalizeCodexBridgeFsWriteUrl(config.bridgeUrl),
+        url = normalizeCodexBridgeFsWriteUrl(transportConfig.bridgeUrl),
         payload = linkedMapOf(
             "path" to path.orEmpty(),
             "content" to content.orEmpty()
@@ -510,10 +527,17 @@ internal suspend fun uploadCodexRemoteBridgeAttachment(
         // local ACP. Do not read an arbitrary picker path into memory.
         Base64.encodeToString(readAgentAttachmentBytes(source), Base64.NO_WRAP)
     }
+    val transportConfig = runCatching { resolveBridgeTransportConfig(config) }
+        .getOrElse { error ->
+            return linkedMapOf(
+                "ok" to false,
+                "error" to (error.message ?: "Built-in Tailscale is not connected.")
+            )
+        }
     return requestRemoteBridgeJsonPost(
-        config = config,
+        config = transportConfig,
         client = client,
-        url = normalizeCodexBridgeFsUploadUrl(config.bridgeUrl),
+        url = normalizeCodexBridgeFsUploadUrl(transportConfig.bridgeUrl),
         payload = linkedMapOf(
             "name" to name.trim().ifEmpty { source.name },
             "dataBase64" to dataBase64
@@ -534,10 +558,17 @@ internal suspend fun deleteCodexRemoteBridgePath(
             "error" to "Remote Codex bridge URL is required."
         )
     }
+    val transportConfig = runCatching { resolveBridgeTransportConfig(config) }
+        .getOrElse { error ->
+            return linkedMapOf(
+                "ok" to false,
+                "error" to (error.message ?: "Built-in Tailscale is not connected.")
+            )
+        }
     return requestRemoteBridgeJsonPost(
-        config = config,
+        config = transportConfig,
         client = client,
-        url = normalizeCodexBridgeFsDeleteUrl(config.bridgeUrl),
+        url = normalizeCodexBridgeFsDeleteUrl(transportConfig.bridgeUrl),
         payload = linkedMapOf(
             "path" to path.orEmpty(),
             "recursive" to recursive
@@ -558,10 +589,17 @@ internal suspend fun moveCodexRemoteBridgePath(
             "error" to "Remote Codex bridge URL is required."
         )
     }
+    val transportConfig = runCatching { resolveBridgeTransportConfig(config) }
+        .getOrElse { error ->
+            return linkedMapOf(
+                "ok" to false,
+                "error" to (error.message ?: "Built-in Tailscale is not connected.")
+            )
+        }
     return requestRemoteBridgeJsonPost(
-        config = config,
+        config = transportConfig,
         client = client,
-        url = normalizeCodexBridgeFsMoveUrl(config.bridgeUrl),
+        url = normalizeCodexBridgeFsMoveUrl(transportConfig.bridgeUrl),
         payload = linkedMapOf(
             "path" to path.orEmpty(),
             "destinationPath" to destinationPath.orEmpty()
@@ -654,9 +692,10 @@ internal suspend fun probeCodexRemoteBridge(
     }
     return withContext(Dispatchers.IO) {
         runCatching {
+            val transportConfig = resolveBridgeTransportConfig(config)
             val request = Request.Builder()
-                .url(normalizeCodexBridgeHealthUrl(config.bridgeUrl))
-                .applyBridgeAuth(config.authToken)
+                .url(normalizeCodexBridgeHealthUrl(transportConfig.bridgeUrl))
+                .applyBridgeAuth(transportConfig.authToken)
                 .build()
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()

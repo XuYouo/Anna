@@ -1524,19 +1524,26 @@ class HdPadPaneLayoutResolver {
     double? preferredRightWidth,
     bool collapseLeftPane = false,
     bool collapseRightPane = false,
+    double dividerWidth = dividerHitWidth,
   }) {
     final width = totalWidth.isFinite ? math.max(0.0, totalWidth) : 0.0;
+    final resolvedDividerWidth = dividerWidth.isFinite
+        ? math.max(0.0, dividerWidth)
+        : dividerHitWidth;
     // Narrow windows keep the transcript usable. The workspace can replace
     // the conversation sidebar explicitly, without changing either owner.
     final showLeftPane =
         !collapseLeftPane &&
-        width >= minLeftWidth + minCenterWidth + dividerHitWidth;
+        width >= minLeftWidth + minCenterWidth + resolvedDividerWidth;
     final showRightPane =
         !collapseRightPane &&
-        width >= minRightWidth + minCenterWidth + dividerHitWidth &&
+        width >= minRightWidth + minCenterWidth + resolvedDividerWidth &&
         (!showLeftPane || width >= threePaneMinWidth);
     final dividerCount = (showLeftPane ? 1 : 0) + (showRightPane ? 1 : 0);
-    final availableWidth = math.max(0, width - dividerHitWidth * dividerCount);
+    final availableWidth = math.max(
+      0,
+      width - resolvedDividerWidth * dividerCount,
+    );
 
     var leftWidth = showLeftPane
         ? (preferredLeftWidth ?? defaultLeftWidth)

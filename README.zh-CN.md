@@ -14,10 +14,8 @@
 </h3>
 
 <div align="center">
-  <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/omnimind-ai/OmniBot">
-  <a href="https://github.com/omnimind-ai/OmniBot/releases/latest"><img alt="GitHub Release" src="https://badgen.net/github/release/omnimind-ai/OmniBot/stable"></a>
-  <br>
-  <a href="https://trendshift.io/repositories/26966?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-26966" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/26966" alt="omnimind-ai%2FOmniBot | Trendshift" width="250" height="55"/></a>
+  <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/XuYouo/Anna">
+  <a href="https://github.com/XuYouo/Anna/releases/latest"><img alt="GitHub Release" src="https://badgen.net/github/release/XuYouo/Anna/stable"></a>
 </div>
 
 <p align="center">
@@ -26,14 +24,13 @@
 |
 <a href="#quick-start"><b>Quick Start</b></a>
 |
-<a href="https://github.com/omnimind-ai/OpenOmniBot/releases"><b>Release</b></a>
+<a href="https://github.com/XuYouo/Anna/releases"><b>Release</b></a>
 |
-<a href="https://github.com/omnimind-ai/OpenOmniBot/issues"><b>Issues</b></a>
+<a href="https://github.com/XuYouo/Anna/issues"><b>Issues</b></a>
 |
 </p>
 
 > OmniBot 直接运行在 Android 设备上，将聊天、Agent 工具、本地工作区与系统级集成整合在一个应用中。
-> 🎉我们的iOS&macOS版本：https://github.com/omnimind-ai/ViaVera
 
 OmniBot 是一个基于 Android 原生 Kotlin 与 Flutter 构建的端侧 AI Agent。与传统 AI Chat 不同，它关注的是 **从理解 -> 决策 -> 执行 -> 反馈的完整闭环**。
 
@@ -155,8 +152,8 @@ npx @thuocean/codex-bridge
 ### 获取代码
 
 ```bash
-git clone https://github.com/omnimind-ai/OpenOmniBot.git
-cd OpenOmniBot
+git clone https://github.com/XuYouo/Anna.git
+cd Anna
 
 cd ui
 flutter pub get
@@ -184,19 +181,16 @@ pnpm run typecheck
 pnpm run build
 ```
 
-`webchat/dist/` 是完整静态目录。`webchat/bundle/` 下的 `webchat.zip` 复用手机已有的相同图片，`webchat-bundle.json` 记录发布标签、下载地址、字节数和 SHA-256。两个目录均为本地构建产物。
+`webchat/dist/` 是完整静态目录。`webchat/bundle/` 下的 `webchat.zip` 复用手机已有的相同图片，`webchat-bundle.json` 记录发布标签、GitHub 下载地址、字节数和 SHA-256。两个目录均为本地构建产物。
 
-手机按 **设置 → 关于小万 → 安装包下载源** 下载 WebUI。默认从小万官网的 `/downloads/<发布标签>/webchat.zip` 获取，选择 GitHub 则从对应 Release 获取。切换来源会在下次下载时生效，已有的同版本缓存继续使用。下载失败后可在手机切换来源并刷新页面。
+WebUI 下载使用 `webchat-bundle.json` 中记录的 `githubUrl`，直接指向 GitHub Releases 上对应标签的 `webchat.zip`。手机会按 APK 内的描述文件校验压缩包的 SHA-256 和大小，并复用已验证的本地资源。
 
-Gradle 按需生成这对文件，只把 JSON 放进 APK。发布前先部署支持 `webchat.zip` 的官网后端。GitHub 发布工作流或 `scripts/build-local-release.sh --publish-all` 会把同一份 ZIP 上传到官网和 GitHub Release。手动发布也要在两边使用同一标签和 ZIP。自托管可在构建前设置 `WEBCHAT_BUNDLE_URL` 覆盖官网的 HTTPS 下载地址，并将这份 ZIP 上传到该地址。GitHub 选项不受此覆盖影响。
+Gradle 按需生成这对文件，只把 JSON 描述文件放进 APK。GitHub 发布工作流或 `scripts/build-local-release.sh --publish-github` 会把 APK 和对应的 `webchat.zip` 上传到同一个 GitHub Release。
 
 ### 构建并安装
 
-安卓版本通过 `OMNIBOT_UPDATE_WORKER_URL` 访问网站后端，统一完成更新检查、
-匿名统计、云服务门禁和官方视觉模型代理配置。默认地址为
-`https://omnibot.omnimind.com.cn`，上游代理 Key 只保存在后端。
-设置 → 关于小万 → 我要反馈使用同一网站表单，支持选择附件和可选联系方式；
-迁移与发布配置见[集成说明](docs/website-backend-migration.md)。
+应用更新直接从 [`XuYouo/Anna` 的 GitHub Releases](https://github.com/XuYouo/Anna/releases)
+检查和下载，不依赖外部更新后端或云端中转。
 Debug APK 统一使用 `LLMTHU_API_BASE`、`LLMTHU_API_KEY` 和
 `LLMTHU_MODEL` 配置的 OpenAI-compatible LLM API，覆盖普通 LLM、上下文压缩
 和 `scene.vlm.operation.primary`。
@@ -243,12 +237,6 @@ OpenOmniBot 采用 [GNU Affero General Public License 第 3 版](LICENSE)（`AGP
 - https://github.com/RohitKushvaha01/ReTerminal
 - https://github.com/OpenMinis
 
-<table align="center">
-  <tr>
-    <td align="center">
-      <img src="https://omnibot.omnimind.com.cn/community/wechat-qr" alt="WeChat Group" width="220"/><br/>
-      <b>WeChat Group</b><br/>
-      <a href="https://discord.gg/WnBvBXgykD">加入 Discord 社区</a>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://discord.gg/WnBvBXgykD">加入 Discord 社区</a>
+</p>

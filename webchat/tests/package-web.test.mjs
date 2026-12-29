@@ -158,17 +158,11 @@ test('default builds use versionName; releases use the exact tag and repository'
   write(gradle, '    versionName = "0.7.0.7"\n');
   assert.deepEqual(bundleSources(gradle, {}), {
     tag: 'v0.7.0.7',
-    githubUrl: 'https://github.com/omnimind-ai/OpenOmniBot/releases/download/v0.7.0.7/webchat.zip',
+    githubUrl: 'https://github.com/XuYouo/Anna/releases/download/v0.7.0.7/webchat.zip',
   });
   const env = { WEBCHAT_RELEASE_TAG: 'v9', GITHUB_REPOSITORY: 'example/project' };
   assert.deepEqual(bundleSources(gradle, env), sources);
-  const websiteUrl = 'https://example.org/releases/v9/webchat.zip';
-  const custom = bundleSources(gradle, { ...env, WEBCHAT_BUNDLE_URL: websiteUrl });
-  assert.deepEqual(custom, { ...sources, websiteUrl });
-  assert.deepEqual(fixture(t, custom).build(), { ...f.build(), websiteUrl });
-  assert.throws(() => bundleSources(gradle, { WEBCHAT_BUNDLE_URL: 'http://example.org/webchat.zip' }), /HTTPS/);
-  assert.throws(() => bundleSources(gradle, { WEBCHAT_BUNDLE_URL: 'https://user:pass@example.org/webchat.zip' }), /HTTPS/);
-  assert.throws(() => bundleSources(gradle, { WEBCHAT_BUNDLE_URL: 'https:///example.org/webchat.zip' }), /HTTPS/);
+  assert.deepEqual(bundleSources(gradle, { ...env, WEBCHAT_BUNDLE_URL: 'https://example.org/mirror.zip' }), sources);
   assert.throws(() => bundleSources(gradle, { GITHUB_REPOSITORY: 'example/..' }), /repository/);
   assert.throws(() => bundleSources(gradle, { WEBCHAT_RELEASE_TAG: '..' }), /tag/);
 });
@@ -198,7 +192,7 @@ test('release --skip-build stages only a matching APK/ZIP pair and retains the l
   assert(valid.includes('asset=OpenOmniBot-ref-v9-standard.apk sha256='));
   assert(readFileSync(f.zip + '.sha256', 'utf8').includes(metadata.sha256));
   assert.throws(() => stage({ GITHUB_REPOSITORY: 'example/other' }), /does not match the APK/);
-  assert.throws(() => stage({ WEBCHAT_BUNDLE_URL: 'https://example.org/mirror.zip' }), /does not match the APK/);
+  stage({ WEBCHAT_BUNDLE_URL: 'https://example.org/mirror.zip' });
   write(f.zip, 'different archive');
   assert.throws(() => stage(), /does not match the APK/);
   rmSync(f.zip);

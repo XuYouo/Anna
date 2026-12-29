@@ -101,6 +101,7 @@
         android:name=".App"
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
+        android:extractNativeLibs="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -312,16 +313,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <service
-            android:name="cn.com.omnimind.bot.notifications.NaMessageService"
-            android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
-        <activity
-            android:name="cn.com.omnimind.bot.notifications.NaNotificationOpenActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@style/Theme.OmnibotApp.Transparent" />
-        <service
             android:name="cn.com.omnimind.bot.task.runtime.TaskRuntimeService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="cn.com.omnimind.bot.agent.runtime.OmniTailnetService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

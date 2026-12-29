@@ -12,6 +12,7 @@ Future<String?> showCodexRemoteDirectoryPicker({
   required BuildContext context,
   required String remoteBridgeUrl,
   required String remoteBridgeToken,
+  bool? tailnetEnabled,
   String initialPath = '',
 }) {
   return showOmniGlassBottomSheet<String>(
@@ -23,6 +24,7 @@ Future<String?> showCodexRemoteDirectoryPicker({
       return _CodexRemoteDirectoryPickerSheet(
         remoteBridgeUrl: remoteBridgeUrl,
         remoteBridgeToken: remoteBridgeToken,
+        tailnetEnabled: tailnetEnabled,
         initialPath: initialPath,
       );
     },
@@ -33,11 +35,13 @@ class _CodexRemoteDirectoryPickerSheet extends StatefulWidget {
   const _CodexRemoteDirectoryPickerSheet({
     required this.remoteBridgeUrl,
     required this.remoteBridgeToken,
+    required this.tailnetEnabled,
     required this.initialPath,
   });
 
   final String remoteBridgeUrl;
   final String remoteBridgeToken;
+  final bool? tailnetEnabled;
   final String initialPath;
 
   @override
@@ -73,6 +77,7 @@ class _CodexRemoteDirectoryPickerSheetState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: widget.initialPath,
+        tailnetEnabled: widget.tailnetEnabled,
         path: path,
       );
       if (!mounted) return;

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
@@ -50,6 +51,23 @@ void main() {
         .setMockMethodCallHandler(assistCoreChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(voiceChannel, null);
+  });
+
+  test('macOS message bubbles skip phone scene and voice plugins', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final sceneCalls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(assistCoreChannel, (call) async {
+          sceneCalls.add(call);
+          return null;
+        });
+    final coordinator = VoicePlaybackCoordinator.instance;
+    await coordinator.ensureInitialized();
+    await coordinator.refreshConfiguration();
+    expect(coordinator.isVoiceSceneBound, isFalse);
+    expect(sceneCalls, isEmpty);
+    expect(voiceCalls, isEmpty);
   });
 
   test('auto play queues sealed segments incrementally', () async {

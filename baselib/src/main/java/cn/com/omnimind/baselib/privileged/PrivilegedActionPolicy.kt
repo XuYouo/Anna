@@ -99,7 +99,7 @@ object PrivilegedActionPolicy {
         ),
         CommandBlockRule(
             Regex(
-                """(^|[;&|()\s])am\s+force-stop\s+cn\.com\.omnimind\.bot(?:\.[A-Za-z0-9._-]+)?(?=($|[;&|()\s]))""",
+                """(^|[;&|()\s])am\s+force-stop\s+(?:com\.xuyouo\.anna|cn\.com\.omnimind\.bot)(?:\.[A-Za-z0-9._-]+)?(?=($|[;&|()\s]))""",
                 RegexOption.IGNORE_CASE
             ),
             "Force-stopping the host app would disable its accessibility service."
@@ -233,7 +233,9 @@ object PrivilegedActionPolicy {
 
     fun isHostPackage(packageName: String?): Boolean {
         val normalized = packageName?.trim().orEmpty()
-        return normalized == "cn.com.omnimind.bot" ||
+        return normalized == "com.xuyouo.anna" ||
+            normalized.startsWith("com.xuyouo.anna.") ||
+            normalized == "cn.com.omnimind.bot" ||
             normalized.startsWith("cn.com.omnimind.bot.")
     }
 }

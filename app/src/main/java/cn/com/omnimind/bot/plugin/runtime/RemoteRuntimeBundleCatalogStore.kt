@@ -135,7 +135,7 @@ internal class RemoteRuntimeBundleCatalogStore(
         const val KEY_LAST_ATTEMPT_MS = "last_attempt_ms"
         const val REFRESH_COOLDOWN_MS = 5 * 60 * 1000L
         const val DEFAULT_ENDPOINT =
-            "https://raw.githubusercontent.com/omnimind-ai/OmniBot/main/plugins/catalog.v1.json"
+            "https://raw.githubusercontent.com/XuYouo/Anna/main/plugins/catalog.v1.json"
         val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(8, TimeUnit.SECONDS)

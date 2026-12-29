@@ -341,12 +341,6 @@ mixin ConversationManager<T extends StatefulWidget> on State<T> {
       } catch (_) {
         conversation = null;
       }
-      // Na history must still be admitted by the native account-aware list.
-      // A stale local cache cannot restore a conversation hidden after logout.
-      if (conversation == null && inMemoryConversation?.agentId == 'na-cloud') {
-        onConversationMissing(operationMode, conversationId);
-        return;
-      }
       final resolvedConversation = inMemoryConversation ?? conversation;
 
       if (resolvedConversation != null) {

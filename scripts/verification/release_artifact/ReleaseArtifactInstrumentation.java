@@ -140,25 +140,11 @@ public final class ReleaseArtifactInstrumentation extends Instrumentation {
             require(field(value, "capabilities") instanceof Map, "Missing capabilities default became null");
             require("online".equals(field(value, "status")), "Status lost");
         });
-        check("official_vlm_missing_field_defaults", () -> {
-            Object value = decode("{\"enabled\":false}", type("cn.com.omnimind.baselib.llm.OfficialVlmOperationConfig"));
-            for (String name : new String[]{"apiBase", "model", "wireApi"}) {
-                require(field(value, name) instanceof String, "Missing " + name + " default became null");
-            }
-        });
         check("skill_registry_missing_field_defaults", () -> {
             Object value = decode("{}", type(AGENT + "SkillRegistryEntry"));
             require(Boolean.TRUE.equals(field(value, "enabled")), "Skill enabled default lost");
             require("user".equals(field(value, "source")), "Skill source default lost");
             require("installed".equals(field(value, "installState")), "Skill installation default lost");
-        });
-        check("memory_embedding_response", () -> {
-            Object value = decode("{\"data\":[{\"embedding\":[0.125,0.25]}]}",
-                    type(AGENT + "PlatformEmbeddingGateway$EmbeddingResponse"));
-            List<?> entries = (List<?>) field(value, "data");
-            List<?> vector = (List<?>) field(entries.get(0), "embedding");
-            require(vector.size() == 2 && Double.valueOf(0.125).equals(vector.get(0))
-                    && Double.valueOf(0.25).equals(vector.get(1)), "Embedding vector lost");
         });
         check("quicklog_widget_missing_field_defaults", () -> {
             Object value = decode("{}", type(TARGET + ".quicklog.QuickLogWidgetSettings"));

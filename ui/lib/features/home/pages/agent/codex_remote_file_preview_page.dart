@@ -25,6 +25,7 @@ class CodexRemoteFilePreviewPage extends StatefulWidget {
     this.remoteBridgeUrl = '',
     this.remoteBridgeToken = '',
     this.remoteCwd = '',
+    this.tailnetEnabled,
     this.startInEditMode = false,
   });
 
@@ -36,6 +37,7 @@ class CodexRemoteFilePreviewPage extends StatefulWidget {
   final String remoteBridgeUrl;
   final String remoteBridgeToken;
   final String remoteCwd;
+  final bool? tailnetEnabled;
   final bool startInEditMode;
 
   @override
@@ -108,6 +110,7 @@ class _CodexRemoteFilePreviewPageState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: widget.remoteCwd,
+        tailnetEnabled: widget.tailnetEnabled,
         path: widget.path,
       );
       String? tempPath;
@@ -253,6 +256,7 @@ class _CodexRemoteFilePreviewPageState
         remoteBridgeUrl: widget.remoteBridgeUrl,
         remoteBridgeToken: widget.remoteBridgeToken,
         remoteCwd: widget.remoteCwd,
+        tailnetEnabled: widget.tailnetEnabled,
         path: widget.path,
         content: savedText,
       );

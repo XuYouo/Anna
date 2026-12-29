@@ -62,7 +62,10 @@ class VoicePlaybackCoordinator extends ChangeNotifier {
   StreamSubscription<VoicePlaybackEvent>? _playbackSubscription;
 
   Future<void> ensureInitialized() async {
-    if (_initialized) {
+    // Shared message bubbles also render on macOS without the Android
+    // scene configuration and playback plugins.
+    if (_initialized ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS)) {
       return;
     }
     _initialized = true;

@@ -1,6 +1,5 @@
 package cn.com.omnimind.bot.mcp
 
-import cn.com.omnimind.bot.update.ApkDownloadSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -42,7 +41,6 @@ class WebChatBundleStoreTest {
         val store = WebChatBundleStore(
             root = temp.root,
             manifest = { pause(); data.descriptor() },
-            downloadSource = { ApkDownloadSource.GITHUB },
             openAsset = { pause(); image.inputStream() },
             download = {
                 pause()
@@ -108,59 +106,47 @@ class WebChatBundleStoreTest {
     }
 
     @Test
-    fun firstDownloadUsesTheSavedApkSourceAndExactTag() = runBlocking {
+    fun firstDownloadUsesGithubUrlAndExactTag() = runBlocking {
         val data = webZip()
-        for ((source, expected) in listOf(
-            ApkDownloadSource.fromValue(null) to "https://omnibot.omnimind.com.cn/downloads/v1.2.3-beta%2B7/webchat.zip",
-            ApkDownloadSource.fromValue("github") to TEST_GITHUB_URL,
-        )) {
-            val requested = mutableListOf<String>()
-            val install = store(data, source = { source }, root = temp.newFolder(), download = { url ->
-                requested += url
-                data.inputStream()
-            })
-            install.prepare(this).join()
-            assertEquals(listOf(expected), requested)
-            assertEquals("home", install.current!!.read("index.html"))
-        }
+        val requested = mutableListOf<String>()
+        val install = store(data, root = temp.newFolder(), download = { url ->
+            requested += url
+            data.inputStream()
+        })
+        install.prepare(this).join()
+        assertEquals(listOf(TEST_GITHUB_URL), requested)
+        assertEquals("home", install.current!!.read("index.html"))
     }
 
     @Test
-    fun switchingSourceAfterFailureUsesTheNewChoiceButNeverRedownloadsVerifiedContent() = runBlocking {
+    fun retryAfterFailureDownloadsFromGithubAndNeverRedownloadsVerifiedContent() = runBlocking {
         val data = webZip()
         val requested = mutableListOf<String>()
-        var selected = ApkDownloadSource.WORKER
-        val descriptor = data.descriptor().dropLast(1) + ""","websiteUrl":"https://site.example/ui.zip"}"""
-        val install = store(data, descriptor, source = { selected }, download = { url ->
+        val install = store(data, download = { url ->
             requested += url
             if (requested.size == 1) throw IOException("offline")
             data.inputStream()
         })
         install.prepare(this).join()
         install.prepare(this).join()
-        assertEquals(listOf("https://site.example/ui.zip"), requested)
-        selected = ApkDownloadSource.GITHUB
-        install.prepare(this).join()
-        assertFalse(install.failed)
-        assertEquals(listOf("https://site.example/ui.zip", TEST_GITHUB_URL), requested)
-        selected = ApkDownloadSource.WORKER
+        assertEquals(listOf(TEST_GITHUB_URL), requested)
         install.prepare(this, retry = true).join()
-        val restarted = store(data, descriptor, source = { error("cache hit needs no source") },
-            download = { error("must stay offline") })
+        assertFalse(install.failed)
+        assertEquals(listOf(TEST_GITHUB_URL, TEST_GITHUB_URL), requested)
+        val restarted = store(data, download = { error("must stay offline") })
         restarted.prepare(this).join()
         assertEquals("home", restarted.current!!.read("index.html"))
         assertEquals(2, requested.size)
     }
 
     @Test
-    fun failedUpdateKeepsOldBundleUntilSelectedSourceDeliversTheVerifiedUpgrade() = runBlocking {
+    fun failedUpdateKeepsOldBundleUntilVerifiedGithubUpgradeArrives() = runBlocking {
         val first = webZip()
         store(first).prepare(this).join()
         val next = webZip(home = "updated")
-        var selected = ApkDownloadSource.GITHUB
         val urls = mutableListOf<String>()
-        val upgraded = store(next, source = { selected }, download = {
-            urls += it
+        val upgraded = store(next, download = { url ->
+            urls += url
             if (urls.size == 1) next.reversedArray().inputStream() else next.inputStream()
         })
         upgraded.prepare(this).join()
@@ -168,11 +154,9 @@ class WebChatBundleStoreTest {
         val total = next.size.toLong()
         assertEquals(WebChatProgress(WebChatPhase.FAILED, total, total, true), upgraded.progress)
         assertEquals("home", upgraded.current!!.read("index.html"))
-        selected = ApkDownloadSource.WORKER
         upgraded.prepare(this, retry = true).join()
         assertEquals("updated", upgraded.current!!.read("index.html"))
-        assertEquals(TEST_GITHUB_URL, urls.first())
-        assertEquals("https://omnibot.omnimind.com.cn/downloads/v1.2.3-beta%2B7/webchat.zip", urls.last())
+        assertEquals(listOf(TEST_GITHUB_URL, TEST_GITHUB_URL), urls)
     }
 
     @Test
@@ -263,7 +247,7 @@ class WebChatBundleStoreTest {
             "{}", descriptor.replace("https://", "http://"),
             descriptor.replace("github.com", "example.net"),
             descriptor.replace("v1.2.3-beta+7", ".."),
-            descriptor.dropLast(1) + ""","websiteUrl":"http://example.com/webchat.zip"}""",
+            descriptor.replace(TEST_GITHUB_URL, "https://github.com:8443@evil.example/webchat.zip"),
             descriptor.replace(data.sha256(), "bad"),
             descriptor.replace("\"size\":${data.size}", "\"size\":67108865"),
         )) {
@@ -313,11 +297,10 @@ class WebChatBundleStoreTest {
     private fun store(
         data: ByteArray,
         descriptor: String = data.descriptor(),
-        source: () -> ApkDownloadSource = { ApkDownloadSource.WORKER },
         root: File = temp.root,
         asset: (String) -> InputStream = { error("unexpected asset") },
         download: (String) -> InputStream = { data.inputStream() },
-    ) = WebChatBundleStore(root, { descriptor }, source, asset, download)
+    ) = WebChatBundleStore(root, { descriptor }, asset, download)
 
     private fun WebChatBundle.read(path: String): String =
         ByteArrayOutputStream().also { write(path, it) }.toString("UTF-8")

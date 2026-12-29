@@ -46,8 +46,6 @@
     <!-- App Update -->
     <string name="update_no_version_available">لا يتوفر إصدار جديد للتثبيت.</string>
     <string name="update_cloud_service_policy_invalid">سياسة إصدار الخدمة السحابية غير صالحة، يرجى المحاولة لاحقاً</string>
-    <string name="update_cloud_service_check_failed">تعذر التحقق من الحد الأدنى لإصدار الخدمة السحابية، يرجى الاتصال بالشبكة والتحقق من التحديثات</string>
-    <string name="update_version_too_old">الإصدار الحالي قديم جداً، يرجى الترقية إلى v%s أو أحدث لاستخدام الحساب والخدمات السحابية الرسمية</string>
     <!-- Permissions -->
     <string name="permission_accessibility">إمكانية الوصول</string>
     <string name="permission_overlay">الظهور فوق التطبيقات</string>

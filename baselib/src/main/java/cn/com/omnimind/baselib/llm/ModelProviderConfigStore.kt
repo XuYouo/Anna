@@ -31,6 +31,11 @@ object ModelProviderConfigStore {
 
     private const val DEFAULT_PROFILE_ID = "profile-1"
     private const val DEFAULT_PROFILE_NAME = "Provider 1"
+    // First-party cloud profiles persisted by older builds. They are dropped on
+    // read; the id and source type stay reserved so stale data can never
+    // resurface as a selectable provider.
+    private const val LEGACY_FIRST_PARTY_OFFICIAL_PROFILE_ID = "omnibot-official-ai"
+    private const val LEGACY_FIRST_PARTY_OFFICIAL_SOURCE_TYPE = "omnibot_official"
     private val canonicalEndpointSuffixes = listOf(
         "/interactions",
         "/v1/chat/completions",
@@ -143,12 +148,12 @@ object ModelProviderConfigStore {
         )
         if (current.isNotEmpty()) {
             ensureEditingProfile(mmkv, current)
-            return appendOfficialPlatformProfile(current)
+            return current
         }
         val created = defaultProfiles(deletedOfficialProfileIds)
         persistProfilesFromReadPath(mmkv, created)
         mmkv.encode(KEY_EDITING_PROFILE_ID, created.first().id)
-        return appendOfficialPlatformProfile(created)
+        return created
     }
 
     /** Read the Provider editor's existing catalog; never refresh on session startup. */
@@ -251,7 +256,7 @@ object ModelProviderConfigStore {
 
         val sanitized = buildList<ModelProviderProfile> {
             profiles
-                .filterNot { OmniOfficialProvider.isOfficialProfile(it.id) }
+                .filterNot { isFirstPartyOfficialProfile(it) }
                 .filterNot { isDeletedOfficialProfile(it.id, deletedOfficialProfileIds) }
                 .forEach { profile ->
                     val existing = toList()
@@ -310,7 +315,7 @@ object ModelProviderConfigStore {
         wireApi: String = OpenAiWireApi.CHAT_COMPLETIONS,
     ): ModelProviderProfile {
         ModelProviderMigration.ensureMigrated()
-        require(!OmniOfficialProvider.isOfficialProfile(id)) {
+        require(!isFirstPartyOfficialProfileId(id)) {
             "official platform provider is read only"
         }
         val normalizedProtocolType = normalizeProtocolType(protocolType)
@@ -384,7 +389,7 @@ object ModelProviderConfigStore {
         ModelProviderMigration.ensureMigrated()
         val mmkv = MMKV.defaultMMKV()
         val normalizedId = profileId.trim()
-        require(!OmniOfficialProvider.isOfficialProfile(normalizedId)) {
+        require(!isFirstPartyOfficialProfileId(normalizedId)) {
             "official platform provider cannot be deleted"
         }
         val deletedOfficialProfileIds = readDeletedOfficialProfileIds(mmkv)
@@ -652,12 +657,12 @@ object ModelProviderConfigStore {
         }
     }
 
-    private fun appendOfficialPlatformProfile(
-        profiles: List<ModelProviderProfile>
-    ): List<ModelProviderProfile> {
-        val official = PlatformAiProvisioner.officialProfileOrNull() ?: return profiles
-        return profiles.filterNot { it.id == official.id } + official
-    }
+    private fun isFirstPartyOfficialProfileId(profileId: String?): Boolean =
+        profileId?.trim() == LEGACY_FIRST_PARTY_OFFICIAL_PROFILE_ID
+
+    private fun isFirstPartyOfficialProfile(profile: ModelProviderProfile): Boolean =
+        isFirstPartyOfficialProfileId(profile.id) ||
+            profile.sourceType.trim() == LEGACY_FIRST_PARTY_OFFICIAL_SOURCE_TYPE
 
     private fun normalizeSourceType(
         sourceType: String?,
@@ -1044,6 +1049,7 @@ object ModelProviderConfigStore {
         profiles: List<ModelProviderProfile>
     ): List<ModelProviderProfile> {
         val activeProfiles = filterDeletedOfficialProfiles(profiles, deletedOfficialProfileIds)
+            .filterNot(::isFirstPartyOfficialProfile)
         if (activeProfiles.size != profiles.size) {
             persistProfilesFromReadPath(mmkv, activeProfiles)
         }

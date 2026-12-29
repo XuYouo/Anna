@@ -2,12 +2,9 @@ package cn.com.omnimind.bot
 
 import BaseApplication
 import android.os.SystemClock
-import cn.com.omnimind.baselib.account.AccountCredentialStorageException
-import cn.com.omnimind.baselib.account.OmniAccount
 import cn.com.omnimind.baselib.database.DatabaseHelper
 import cn.com.omnimind.baselib.i18n.AppLocaleManager
 import cn.com.omnimind.baselib.llm.ModelProviderConfigStore
-import cn.com.omnimind.baselib.llm.PlatformAiProvisioner
 import cn.com.omnimind.baselib.util.AppSecretStore
 import cn.com.omnimind.baselib.util.CredentialEndpointSecurity
 import cn.com.omnimind.baselib.util.OmniLog
@@ -114,15 +111,6 @@ class App : BaseApplication(), TerminalHost {
             cn.com.omnimind.baselib.llm.chatgpt.ChatGptOAuthManager.initialize(this)
             DebugOmniMindProviderBootstrap.install(this)
             OfficialOmniPluginProviders.register()
-            OmniAccount.initialize(
-                context = this,
-                baseUrl = BuildConfig.BASE_URL,
-                platformGatewayUrl = BuildConfig.AI_GATEWAY_URL,
-                allowInsecureLoopback = BuildConfig.DEBUG,
-                cloudServiceAccessProvider = {
-                    AppUpdateManager.getCloudServiceAccessState(this)
-                },
-            )
         }
         AgentPromptSettingsStore.initializeAndCleanupLegacyFiles(this)
         LegacyLocalModelDataCleanup.start(this)
@@ -149,7 +137,6 @@ class App : BaseApplication(), TerminalHost {
         }
 
         NestedBackgroundStateUtil.init(this)
-        cn.com.omnimind.bot.notifications.NaMessageService.initialize(this)
         cn.com.omnimind.baselib.llm.ModelSceneRegistry.init(this)
         measureStartupStep("Workspace and built-in skills") {
             runCatching {
@@ -249,27 +236,9 @@ class App : BaseApplication(), TerminalHost {
         AppUpdateManager.schedulePeriodicChecks(this)
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
-                AppUpdateManager.checkNow(this@App, force = true)
+                AppUpdateManager.checkNow(this@App, force = false)
             }.onFailure {
-                OmniLog.w("AppStartup", "Cloud-service version policy check failed: ${it.message}")
-            }
-            val signedIn = runCatching {
-                OmniAccount.isConfigured() && OmniAccount.repository().isSignedIn()
-            }.onFailure { error ->
-                if (error is AccountCredentialStorageException) {
-                    OmniLog.w(
-                        "AppStartup",
-                        "Secure account storage is temporarily unavailable; deferring AI sync",
-                    )
-                } else {
-                    OmniLog.w("AppStartup", "Account session state check failed: ${error.message}")
-                }
-            }.getOrDefault(false)
-            if (signedIn && OmniAccount.currentCloudServiceAccess().allowed) {
-                runCatching {
-                    val settings = OmniAccount.repository().getAiSettings()
-                    PlatformAiProvisioner.synchronize(settings)
-                }
+                OmniLog.w("AppStartup", "App update check failed: ${it.message}")
             }
         }
         OmniLog.d("AppStartup", "initSDKsAfterPrivacyConsent completed")

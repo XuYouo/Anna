@@ -21,18 +21,15 @@ class AboutPage extends StatefulWidget {
 
 class _AboutPageState extends State<AboutPage> {
   static const String _zhUserGuideUrl =
-      'https://omnimind-ai.github.io/OmniBot-Docs';
+      'https://github.com/XuYouo/Anna/blob/main/README.zh-CN.md';
   static const String _enUserGuideUrl =
-      'https://omnimind-ai.github.io/OmniBot-Docs/en/';
+      'https://github.com/XuYouo/Anna/blob/main/README.md';
 
   String _version = '';
   AppUpdateStatus? _updateStatus = AppUpdateService.statusNotifier.value;
   bool _betaOptIn = AppUpdateService.betaOptInNotifier.value;
-  AppUpdateDownloadSource _downloadSource =
-      AppUpdateService.downloadSourceNotifier.value;
   bool _isCheckingUpdate = false;
   bool _isUpdatingBetaOptIn = false;
-  bool _isUpdatingDownloadSource = false;
   bool _hasSyncedUpdatePreferences = false;
 
   @override
@@ -40,9 +37,6 @@ class _AboutPageState extends State<AboutPage> {
     super.initState();
     AppUpdateService.statusNotifier.addListener(_handleUpdateStatusChanged);
     AppUpdateService.betaOptInNotifier.addListener(_handleBetaOptInChanged);
-    AppUpdateService.downloadSourceNotifier.addListener(
-      _handleDownloadSourceChanged,
-    );
     _loadVersion();
     _loadUpdateStatus();
   }
@@ -51,9 +45,6 @@ class _AboutPageState extends State<AboutPage> {
   void dispose() {
     AppUpdateService.statusNotifier.removeListener(_handleUpdateStatusChanged);
     AppUpdateService.betaOptInNotifier.removeListener(_handleBetaOptInChanged);
-    AppUpdateService.downloadSourceNotifier.removeListener(
-      _handleDownloadSourceChanged,
-    );
     super.dispose();
   }
 
@@ -86,7 +77,6 @@ class _AboutPageState extends State<AboutPage> {
     setState(() {
       _betaOptIn = AppUpdateService.betaOptInNotifier.value;
       _updateStatus = AppUpdateService.statusNotifier.value;
-      _downloadSource = AppUpdateService.downloadSourceNotifier.value;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _hasSyncedUpdatePreferences) {
@@ -109,13 +99,6 @@ class _AboutPageState extends State<AboutPage> {
     if (!mounted) return;
     setState(() {
       _updateStatus = AppUpdateService.statusNotifier.value;
-    });
-  }
-
-  void _handleDownloadSourceChanged() {
-    if (!mounted) return;
-    setState(() {
-      _downloadSource = AppUpdateService.downloadSourceNotifier.value;
     });
   }
 
@@ -186,37 +169,6 @@ class _AboutPageState extends State<AboutPage> {
     await _handleCheckUpdate();
   }
 
-  Future<void> _handleSelectDownloadSource(
-    AppUpdateDownloadSource? source,
-  ) async {
-    if (source == null ||
-        _isUpdatingDownloadSource ||
-        source == _downloadSource) {
-      return;
-    }
-    setState(() {
-      _isUpdatingDownloadSource = true;
-    });
-
-    try {
-      final updatedSource = await AppUpdateService.setDownloadSource(source);
-      if (!mounted) return;
-      setState(() {
-        _downloadSource = updatedSource;
-        _updateStatus = AppUpdateService.statusNotifier.value;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      showToast(context.l10n.aboutApkSourceSwitchFailed, type: ToastType.error);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isUpdatingDownloadSource = false;
-        });
-      }
-    }
-  }
-
   String? _buildUpdateHint() {
     final status = _updateStatus;
     if (status?.hasUpdate != true) return null;
@@ -233,26 +185,6 @@ class _AboutPageState extends State<AboutPage> {
         'appBarBackClosesPage': true,
       },
     );
-  }
-
-  void _openFeedback() => GoRouterManager.push('/my/feedback');
-
-  String _downloadSourceLabel(AppUpdateDownloadSource source) {
-    switch (source) {
-      case AppUpdateDownloadSource.worker:
-        return context.l10n.aboutApkSourceOptionCnb;
-      case AppUpdateDownloadSource.github:
-        return context.l10n.aboutApkSourceOptionGithub;
-    }
-  }
-
-  String _downloadSourceDescription(AppUpdateDownloadSource source) {
-    switch (source) {
-      case AppUpdateDownloadSource.worker:
-        return context.l10n.aboutApkSourceOptionCnbDescription;
-      case AppUpdateDownloadSource.github:
-        return context.l10n.aboutApkSourceOptionGithubDescription;
-    }
   }
 
   Widget _buildHero(bool compact) {
@@ -329,26 +261,6 @@ class _AboutPageState extends State<AboutPage> {
     );
   }
 
-  Widget _buildDownloadSourceTrailing() {
-    return OmniSettingsDropdown<AppUpdateDownloadSource>(
-      dropdownKey: const ValueKey('about-download-source-dropdown'),
-      value: _downloadSource,
-      maxWidth: 148,
-      menuMinWidth: 216,
-      menuMaxWidth: 272,
-      options: AppUpdateDownloadSource.values
-          .map(
-            (source) => OmniSettingsOption<AppUpdateDownloadSource>(
-              value: source,
-              label: _downloadSourceLabel(source),
-              subtitle: _downloadSourceDescription(source),
-            ),
-          )
-          .toList(),
-      onChanged: _isUpdatingDownloadSource ? null : _handleSelectDownloadSource,
-    );
-  }
-
   Widget _buildGroups(bool compact) {
     final palette = context.omniPalette;
     final updateHint = _buildUpdateHint();
@@ -394,32 +306,16 @@ class _AboutPageState extends State<AboutPage> {
                 ),
               ),
             ),
-            AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: _isUpdatingDownloadSource ? 0.72 : 1,
-              child: OmniSettingsTile(
-                icon: LucideIcons.download,
-                title: context.l10n.aboutApkSourceTitle,
-                subtitle: context.l10n.aboutApkSourceDescription,
-                bottomNote: context.l10n.aboutApkSourceDisclaimer,
-                trailing: _buildDownloadSourceTrailing(),
-              ),
-            ),
           ],
         ),
         const SizedBox(height: 20),
         OmniSettingsGroup(
-          title: isEnglish ? 'Help & Feedback' : '帮助与反馈',
+          title: isEnglish ? 'Help' : '帮助',
           children: [
             OmniSettingsTile(
               icon: LucideIcons.bookOpen,
               title: context.trLegacy('使用手册'),
               onTap: _openUserGuide,
-            ),
-            OmniSettingsTile(
-              icon: LucideIcons.messageSquare,
-              title: context.trLegacy('我要反馈'),
-              onTap: _openFeedback,
             ),
           ],
         ),

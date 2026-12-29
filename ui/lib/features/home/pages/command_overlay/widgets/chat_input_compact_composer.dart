@@ -9,7 +9,10 @@ extension _ChatInputCompactComposer on _ChatInputAreaComposerMixin {
     return ValueListenableBuilder<ChatComposerState>(
       valueListenable: _composerStateMachine,
       builder: (context, state, _) {
-        final expanded = state.hasFocus || _compactExpansionHeld;
+        final expanded =
+            widget.expandMinimalComposer ||
+            state.hasFocus ||
+            _compactExpansionHeld;
         final duration = _compactAnimationDuration;
         final surface = ChatComposerSurface(
           key: const ValueKey('chat-minimal-composer'),

@@ -48,7 +48,7 @@ private fun normalizeCodexBridgeHttpUrl(raw: String, forcePath: String): String 
     return rebuildBridgeUri(parsed, scheme, defaultPath = forcePath, forcePath = forcePath)
 }
 
-private data class ParsedBridgeUri(
+internal data class ParsedBridgeUri(
     val scheme: String,
     val host: String,
     val port: Int,
@@ -56,7 +56,7 @@ private data class ParsedBridgeUri(
     val query: String?
 )
 
-private fun parseBridgeUri(raw: String): ParsedBridgeUri {
+internal fun parseBridgeUri(raw: String): ParsedBridgeUri {
     val trimmed = raw.trim()
     require(trimmed.isNotEmpty()) { "Codex bridge URL is empty." }
     val withScheme = if (trimmed.contains("://")) trimmed else "ws://$trimmed"

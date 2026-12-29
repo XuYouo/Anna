@@ -17,7 +17,7 @@ extension _ChatInputAttachmentSupport on _ChatInputAreaStateBase {
     );
 
     return SizedBox(
-      height: 72,
+      height: widget.attachmentPreviewHeight ?? 72,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: widget.attachments.length,
@@ -31,6 +31,13 @@ extension _ChatInputAttachmentSupport on _ChatInputAreaStateBase {
               imageSources,
               imageIndex,
               heroTags,
+            );
+          }
+          if (widget.attachmentTileBuilder != null) {
+            return widget.attachmentTileBuilder!(
+              context,
+              item,
+              () => widget.onRemoveAttachment?.call(item.id),
             );
           }
           return _buildFileAttachmentTile(item);

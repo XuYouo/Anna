@@ -14,7 +14,6 @@ import 'package:ui/services/agent_message_kinds.dart';
 import 'package:ui/services/conversation_history_service.dart';
 import 'package:ui/services/conversation_service.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
-import 'package:ui/services/na_history_sync_service.dart';
 import 'package:ui/services/agent_stream_meta.dart';
 import 'package:ui/services/storage_service.dart';
 
@@ -28,6 +27,7 @@ part 'chat_runtime_streaming_support.dart';
 part 'chat_runtime_thinking_support.dart';
 part 'chat_runtime_agent_event_support.dart';
 part 'chat_runtime_prompt_input_support.dart';
+part 'chat_runtime_desktop_support.dart';
 
 const String kChatRuntimeModeNormal = 'normal';
 const String kChatRuntimeModeOpenClaw = 'openclaw';
@@ -82,7 +82,6 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
   final Map<String, Future<void>> _persistenceTails = <String, Future<void>>{};
   final Map<String, Future<void>> _promptQueuePersistenceTails = {};
   final Set<String> _ephemeralRuntimeKeys = <String>{};
-  final Set<int> _hiddenNaHistoryViews = <int>{};
 
   bool _initialized = false;
   ChatAgentEventProjection? _latestAgentEventProjection;
@@ -110,18 +109,15 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
 
   void _notifyRuntimeListeners() => notifyListeners();
 
+  void _notifyDesktopRuntimeListeners() => notifyListeners();
+
   void ensureInitialized() {
     if (_initialized) return;
     _initialized = true;
-    NaHistorySyncService.instance.initialize();
     unawaited(VoicePlaybackCoordinator.instance.ensureInitialized());
 
     AssistsMessageService.initialize();
     AssistsMessageService.conversationListChangedStream.listen((event) {
-      if (event['reason'] == 'na_history_owner_changed') {
-        discardNaHistoryViews();
-        return;
-      }
       final payload = event['conversation'];
       if (event['reason'] != 'conversation_updated' || payload is! Map) return;
       final id = payload['id'];
@@ -152,35 +148,6 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     required String mode,
   }) {
     return _runtimes[_runtimeKey(conversationId: conversationId, mode: mode)];
-  }
-
-  /// Evict display caches, never durable messages. Pending ACP responses lose
-  /// their local view binding; logging back in reloads the native Conversation.
-  void discardNaHistoryViews() {
-    final views = _runtimes.values
-        .where(
-          (runtime) =>
-              runtime.conversation?.agentId == 'na-cloud' ||
-              (runtime.activeAcpSessionId?.startsWith('na:') ?? false) ||
-              runtime.knownAcpSessionIds.any((id) => id.startsWith('na:')),
-        )
-        .toList();
-    for (final runtime in views) {
-      _hiddenNaHistoryViews.add(runtime.conversationId);
-      runtime.persistenceGeneration++;
-      discardConversationRuntime(
-        conversationId: runtime.conversationId,
-        mode: runtime.mode,
-      );
-    }
-  }
-
-  // Only a fresh native Conversation load may readmit an evicted local view.
-  // Streaming events and delayed snapshots cannot make it visible again.
-  void restoreNaHistoryView(ConversationModel conversation) {
-    if (conversation.agentId == 'na-cloud') {
-      _hiddenNaHistoryViews.remove(conversation.id);
-    }
   }
 
   /// Conversation ids with live work in the shared ACP projection.
@@ -356,8 +323,9 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     required String taskId,
     required int conversationId,
     required String mode,
+    bool fromDesktopHost = false,
   }) {
-    ensureInitialized();
+    if (!fromDesktopHost) ensureInitialized();
     final existingBinding = _taskBindings[taskId];
     if (existingBinding != null &&
         (existingBinding.conversationId != conversationId ||
@@ -390,6 +358,7 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     required String taskId,
     required int conversationId,
     required String mode,
+    bool fromDesktopHost = false,
   }) {
     final existingBinding = _taskBindings[taskId];
     final existingRuntime = runtimeFor(
@@ -402,7 +371,12 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
         existingRuntime?.isAiResponding == true &&
         existingRuntime?.currentDispatchTurnId == taskId &&
         existingRuntime?.lastAgentTurnId == taskId;
-    registerTask(taskId: taskId, conversationId: conversationId, mode: mode);
+    registerTask(
+      taskId: taskId,
+      conversationId: conversationId,
+      mode: mode,
+      fromDesktopHost: fromDesktopHost,
+    );
     if (alreadyStarted) {
       return;
     }
@@ -673,20 +647,11 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     required Map<String, dynamic> event,
     required String mode,
     ConversationModel? conversation,
+    bool fromDesktopHost = false,
   }) {
-    ensureInitialized();
-    if (_hiddenNaHistoryViews.contains(conversationId)) {
-      return const AgentReduceResult(handled: false, affectsActiveTurn: false);
-    }
-    final incomingSession = acpEventSessionId(event);
-    if (incomingSession?.startsWith('na:') == true &&
-        AssistsMessageService.hasNaHistoryOwnerSnapshot &&
-        (AssistsMessageService.visibleNaOwnerPrefix == null ||
-            !incomingSession!.startsWith(
-              AssistsMessageService.visibleNaOwnerPrefix!,
-            ))) {
-      return const AgentReduceResult(handled: false, affectsActiveTurn: false);
-    }
+    // The desktop stdio host has no phone MethodChannel bridge and owns its
+    // own presentation side effects; it must not bootstrap them here.
+    if (!fromDesktopHost) ensureInitialized();
     final runtime = ensureRuntime(
       conversationId: conversationId,
       mode: mode,
@@ -747,8 +712,10 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
         .copyWith(affectsActiveTurn: affectsActiveTurn);
     if (result.handled) {
       _annotateAgentMessages(runtime, event, result);
-      _notifyAcpVoicePlayback(runtime, event, result);
-      if (presentation?['compaction'] is Map) {
+      if (!fromDesktopHost) {
+        _notifyAcpVoicePlayback(runtime, event, result);
+      }
+      if (!fromDesktopHost && presentation?['compaction'] is Map) {
         final markerIndex = runtime.messages.indexWhere(
           (message) =>
               message.type == 2 &&
@@ -797,8 +764,9 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     String? error,
     String mode = kChatRuntimeModeAgent,
     ConversationModel? conversation,
+    bool fromDesktopHost = false,
   }) {
-    ensureInitialized();
+    if (!fromDesktopHost) ensureInitialized();
     // The awaited prompt result belongs to the request that sent it, even
     // when ACP supplies no wire turnId. Never lend a later request's active
     // identity to an old response or transport failure.
@@ -1153,7 +1121,6 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     _runtimes.clear();
     _taskBindings.clear();
     _ephemeralRuntimeKeys.clear();
-    _hiddenNaHistoryViews.clear();
     _latestAgentEventProjection = null;
     _promptQueuePersistenceTails.clear();
   }

@@ -40,7 +40,9 @@ extension _ChatInputActionSupport on _ChatInputAreaStateBase {
   Widget _buildTextField({bool multiline = false, bool expanded = false}) {
     final palette = context.omniPalette;
     final useKeyboardNewline =
-        multiline && _isIndependentSendButtonEnabledForKeyboard();
+        multiline &&
+        (widget.useKeyboardNewlineOverride ??
+            _isIndependentSendButtonEnabledForKeyboard());
     final keyboardType = useKeyboardNewline
         ? TextInputType.multiline
         : TextInputType.text;
@@ -69,7 +71,8 @@ extension _ChatInputActionSupport on _ChatInputAreaStateBase {
       child: AbsorbPointer(
         absorbing: !widget.focusNode.hasFocus,
         child: TextField(
-          key: _textFieldKey,
+          key: widget.textFieldKey ?? _textFieldKey,
+          enabled: widget.enabled,
           controller: widget.controller,
           focusNode: widget.focusNode,
           scrollController: _textFieldScrollController,
@@ -109,13 +112,15 @@ extension _ChatInputActionSupport on _ChatInputAreaStateBase {
           contextMenuBuilder: (context, editableTextState) =>
               TextInputContextMenu(editableTextState: editableTextState),
           decoration: InputDecoration(
-            hintText: widget.isProcessing && widget.onQueueMessage != null
-                ? (Localizations.localeOf(context).languageCode == 'en'
-                      ? 'Add a follow-up…'
-                      : '继续输入任务或补充要求…')
-                : (Localizations.localeOf(context).languageCode == 'en'
-                      ? 'Describe your task…'
-                      : '描述你的任务…'),
+            hintText:
+                widget.hintText ??
+                (widget.isProcessing && widget.onQueueMessage != null
+                    ? (Localizations.localeOf(context).languageCode == 'en'
+                          ? 'Add a follow-up…'
+                          : '继续输入任务或补充要求…')
+                    : (Localizations.localeOf(context).languageCode == 'en'
+                          ? 'Describe your task…'
+                          : '描述你的任务…')),
             hintStyle: TextStyle(
               fontSize: multiline ? 15.0 : 14.0,
               color: hintColor,

@@ -116,11 +116,7 @@ class SkillRuntimeBehaviorTest {
     }
 
     @Test
-    fun imageGenerationDefaultsUseOmnimindImageProvider() {
-        assertEquals(
-            "https://cloud.omnimind.com.cn",
-            ImageGenerationToolHandler.DEFAULT_IMAGE_BASE_URL
-        )
+    fun imageGenerationDefaultModelMatchesToolSchema() {
         assertEquals("gpt-image-2", ImageGenerationToolHandler.DEFAULT_IMAGE_MODEL)
         assertTrue(AgentToolDefinitions.imageGenerateTool.toString().contains("gpt-image-2"))
     }
@@ -151,49 +147,28 @@ class SkillRuntimeBehaviorTest {
     @Test
     fun imageGenerationEndpointSupportsBaseAndFullEndpointUrls() {
         assertEquals(
-            "https://cloud.omnimind.com.cn/v1/images/generations",
+            "https://api.example.com/v1/images/generations",
             ImageGenerationToolHandler.resolveImageGenerationEndpoint(
-                "https://cloud.omnimind.com.cn",
+                "https://api.example.com",
                 "sk-test"
             )
         )
         assertEquals(
-            "https://cloud.omnimind.com.cn/v1/images/generations",
+            "https://api.example.com/v1/images/generations",
             ImageGenerationToolHandler.resolveImageGenerationEndpoint(
-                "https://cloud.omnimind.com.cn/v1/images/generations",
+                "https://api.example.com/v1/images/generations",
                 "sk-test"
             )
         )
         assertEquals(
-            "https://cloud.omnimind.com.cn/custom/images",
+            "https://api.example.com/custom/images",
             ImageGenerationToolHandler.resolveImageGenerationEndpoint(
-                "https://cloud.omnimind.com.cn/custom/images#",
+                "https://api.example.com/custom/images#",
                 "sk-test"
             )
         )
     }
 
-    @Test
-    fun imageGenerationUsesBundledProviderOnlyWhenUserProviderHasNoKey() {
-        assertFalse(
-            ImageGenerationToolHandler.shouldUseBundledImageProvider(
-                profileApiKey = "dashscope-user-key",
-                bundledApiKey = "sk-bundled"
-            )
-        )
-        assertTrue(
-            ImageGenerationToolHandler.shouldUseBundledImageProvider(
-                profileApiKey = "",
-                bundledApiKey = "sk-bundled"
-            )
-        )
-        assertFalse(
-            ImageGenerationToolHandler.shouldUseBundledImageProvider(
-                profileApiKey = "",
-                bundledApiKey = ""
-            )
-        )
-    }
 
     @Test
     fun decodeImageWriteContentAcceptsBase64DataUriForBinaryPetImages() {

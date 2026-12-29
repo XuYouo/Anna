@@ -118,7 +118,6 @@ void main() {
         agent('version-only', installed: null, versionKnown: true),
         agent('missing', installed: false),
         agent('xiaowan-acp', managed: false, uninstallable: false),
-        agent('na-cloud', managed: false, uninstallable: false),
         agent('custom', managed: false, builtIn: false, uninstallable: false),
         agent('old-catalog')..remove('uninstallable'),
       ];
@@ -141,7 +140,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('agent-more-third-party-toggle')));
       await tester.pumpAndSettle();
-      for (final id in ['missing', 'xiaowan-acp', 'na-cloud']) {
+      for (final id in ['missing', 'xiaowan-acp']) {
         expect(find.byKey(Key('agent-config-$id')), findsOneWidget);
         expect(find.byKey(Key('agent-more-$id')), findsNothing);
         expect(find.byKey(Key('agent-uninstall-$id')), findsNothing);

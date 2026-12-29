@@ -1,0 +1,576 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/models/chat_message_model.dart';
+import 'package:ui/services/voice_playback_coordinator.dart';
+
+const _fixtureScriptName = 'fake_acp_agent.dart';
+
+String _fixturePath() {
+  // `flutter test` runs with the package root as CWD.
+  return File('test/desktop/runtime/$_fixtureScriptName').absolute.path;
+}
+
+/// Resolves a real `dart` VM able to run the fixture script.
+///
+/// Under `flutter test` [Platform.resolvedExecutable] is the engine's
+/// `flutter_tester`, not a script-capable dart VM, so the flutter cache's
+/// `bin/cache/dart-sdk/bin/dart` is located by walking up from it.
+String _testDartExecutable() {
+  final override = Platform.environment['DESKTOP_TEST_DART_BIN']?.trim();
+  if (override != null && override.isNotEmpty) return override;
+  final resolved = Platform.resolvedExecutable;
+  if (resolved.endsWith('/dart') && File(resolved).existsSync())
+    return resolved;
+  var directory = File(resolved).parent;
+  for (var depth = 0; depth < 8; depth++) {
+    final candidate = '${directory.path}/bin/cache/dart-sdk/bin/dart';
+    if (File(candidate).existsSync()) return candidate;
+    final parent = directory.parent;
+    if (parent.path == directory.path) break;
+    directory = parent;
+  }
+  final fromPath = resolveDesktopAgentExecutable('dart');
+  if (fromPath != null) return fromPath;
+  fail('No dart VM found to run the fake ACP agent fixture.');
+}
+
+Future<void> _pumpUntil(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 15),
+  String? message,
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail(message ?? 'Condition not met within ${timeout.inMilliseconds}ms');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+String _assistantText(DesktopSession session) {
+  return session.messages
+      .where((message) => message.user == 2)
+      .map((message) => message.text ?? '')
+      .join('\n');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final coordinator = ChatConversationRuntimeCoordinator.instance;
+  late DesktopRuntime runtime;
+  late Directory workspace;
+
+  setUp(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/AssistCoreEvent'),
+          (call) async {
+            switch (call.method) {
+              case 'getConversations':
+                return <Map<String, dynamic>>[];
+              case 'getSceneModelBindings':
+                return <Map<String, dynamic>>[];
+              case 'getSceneVoiceConfig':
+                return <String, dynamic>{'autoPlay': false};
+              default:
+                return 'SUCCESS';
+            }
+          },
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/VoicePlayback'),
+          (call) async => true,
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/AgentRuntimeEvents'),
+          (call) async => null,
+        );
+    coordinator.ensureInitialized();
+    await Future<void>.delayed(Duration.zero);
+    runtime = DesktopRuntime();
+    workspace = await Directory.systemTemp.createTemp(
+      'omnibot_desktop_runtime_test_',
+    );
+  });
+
+  tearDown(() async {
+    await runtime.disposeAll();
+    coordinator.resetForTest();
+    await VoicePlaybackCoordinator.instance.debugResetForTest();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/AssistCoreEvent'),
+          null,
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/VoicePlayback'),
+          null,
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('cn.com.omnimind.bot/AgentRuntimeEvents'),
+          null,
+        );
+    try {
+      await workspace.delete(recursive: true);
+    } on FileSystemException {
+      // A killed fixture child may still hold the directory briefly.
+    }
+  });
+
+  Future<DesktopSession> openSession(
+    String conversationId,
+    String script, {
+    String? sessionId,
+  }) async {
+    await runtime.open(
+      conversationId: conversationId,
+      cwd: workspace.path,
+      executable: _testDartExecutable(),
+      args: [_fixturePath(), script],
+      sessionId: sessionId,
+    );
+    return runtime.lookup(conversationId)!;
+  }
+
+  test(
+    'open + send stream into the shared runtime before the terminal',
+    () async {
+      final session = await openSession('rt-stream', 'echo');
+      expect(session.isReady, isTrue);
+      expect(session.busy, isFalse);
+      expect(session.sessionId, startsWith('fake-session'));
+      expect(session.currentModeId, 'code');
+      expect(
+        session.models.map((choice) => choice.id),
+        containsAll(['fake-model-a', 'fake-model-b']),
+      );
+      expect(session.modes.map((choice) => choice.id), contains('architect'));
+      expect(session.configOptions, isNotEmpty);
+
+      // The message list is the coordinator's shared projection, not a copy.
+      final sharedRuntime = coordinator.runtimeFor(
+        conversationId: session.hostConversationId,
+        mode: kChatRuntimeModeAgent,
+      );
+      expect(sharedRuntime, isNotNull);
+      expect(identical(session.messages, sharedRuntime!.messages), isTrue);
+
+      final busyTimeline = <bool>[];
+      runtime.addListener(() {
+        final current = runtime.lookup('rt-stream');
+        if (current != null) busyTimeline.add(current.busy);
+      });
+
+      final sendFuture = runtime.send('rt-stream', 'stream it');
+      // Real-time projection: text is visible while the turn is still active,
+      // strictly before the official PromptResponse terminal.
+      await _pumpUntil(
+        () => _assistantText(session).contains('Echo: stream it'),
+        message: 'first chunk was not rendered while the turn was active',
+      );
+      expect(session.busy, isTrue);
+      await sendFuture;
+
+      expect(session.busy, isFalse);
+      expect(session.error, isNull);
+      expect(_assistantText(session), contains('(done)'));
+      expect(_assistantText(session), isNot(contains('LATE')));
+      expect(busyTimeline.first, isTrue);
+      expect(busyTimeline.last, isFalse);
+      // Both chunks merged into one streamed message by the shared reducer.
+      final streamedMessages = session.messages
+          .where((message) => message.user == 2)
+          .where((message) => (message.text ?? '').contains('Echo: stream it'))
+          .length;
+      expect(streamedMessages, 1);
+      // The host committed the user message before the official turn.
+      expect(
+        session.messages.any(
+          (message) => message.user == 1 && (message.text ?? '') == 'stream it',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'session/load merges confirmed history into one question and one answer',
+    () async {
+      final session = await openSession('rt-replay', 'load');
+      expect(session.isReady, isTrue);
+      await runtime.send('rt-replay', 'persist me');
+      final firstSessionId = session.sessionId!;
+      expect(_assistantText(session), contains('Echo: persist me (done)'));
+
+      await runtime.close('rt-replay');
+      expect(runtime.lookup('rt-replay'), isNull);
+      final reopened = await openSession(
+        'rt-replay',
+        'load',
+        sessionId: firstSessionId,
+      );
+      expect(reopened.isReady, isTrue);
+      // Replay must never become an active prompt.
+      expect(reopened.busy, isFalse);
+      int userCount(String text) => reopened.messages
+          .where((message) => message.user == 1 && (message.text ?? '') == text)
+          .length;
+      int agentCount(String text) => reopened.messages
+          .where((message) => message.user == 2 && (message.text ?? '') == text)
+          .length;
+      // Real restore: exactly one question and one answer. The replayed user
+      // copy has no confirmed identity against the committed bubble and is
+      // ignored; the replayed assistant item confirms into its original entry.
+      expect(userCount('persist me'), 1);
+      expect(agentCount('Echo: persist me (done)'), 1);
+      expect(reopened.messages.length, 2);
+    },
+  );
+
+  test(
+    'cold recovery seeds persisted history and ignores unconfirmed replay',
+    () async {
+      final seedHistory = <Map<String, dynamic>>[
+        {
+          'role': 'user',
+          'messageId': 'persisted-user-1',
+          'text': 'persisted question',
+        },
+        {
+          'role': 'agent',
+          'messageId': 'persisted-agent-1',
+          'text': 'persisted answer',
+        },
+      ];
+      await runtime.open(
+        conversationId: 'rt-cold',
+        cwd: workspace.path,
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'load', '--history=${jsonEncode(seedHistory)}'],
+        sessionId: 'fake-session-cold',
+        initialMessages: <ChatMessageModel>[
+          ChatMessageModel(
+            id: 'persisted-user-1',
+            type: 1,
+            user: 1,
+            content: <String, dynamic>{
+              'id': 'persisted-user-1',
+              'text': 'persisted question',
+            },
+          ),
+          ChatMessageModel(
+            id: 'persisted-agent-1',
+            type: 1,
+            user: 2,
+            content: <String, dynamic>{
+              'id': 'persisted-agent-1',
+              'text': 'persisted answer',
+            },
+          ),
+        ],
+      );
+      final session = runtime.lookup('rt-cold')!;
+      expect(session.isReady, isTrue);
+      expect(session.busy, isFalse);
+      // The seeded list keeps its real identities; replay items nobody streamed
+      // live in this process are ignored instead of fabricating turn ids, and
+      // nothing is duplicated.
+      expect(session.messages.length, 2);
+      expect(
+        session.messages.any((message) => message.id == 'persisted-user-1'),
+        isTrue,
+      );
+      expect(
+        session.messages.any((message) => message.id == 'persisted-agent-1'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'resume falls back from load; unsupported agents fail without loss',
+    () async {
+      final resumed = await openSession(
+        'rt-resume',
+        'resumeOnly',
+        sessionId: 'fake-session-resume-1',
+      );
+      expect(resumed.isReady, isTrue);
+      expect(resumed.sessionId, 'fake-session-resume-1');
+
+      final unsupported = await openSession(
+        'rt-no-restore',
+        'noRestore',
+        sessionId: 'fake-session-nr',
+      );
+      expect(unsupported.isReady, isFalse);
+      expect(unsupported.error, isNotNull);
+      // The failed session stays observable with its error, and no retry ran.
+      expect(runtime.lookup('rt-no-restore'), same(unsupported));
+      expect(unsupported.busy, isFalse);
+    },
+  );
+
+  test(
+    'permission requests expose options; reply follows the official outcome',
+    () async {
+      final session = await openSession('rt-permission', 'permission');
+      final sendFuture = runtime.send('rt-permission', 'run it');
+      await _pumpUntil(() => session.permission != null);
+      final permission = session.permission!;
+      expect(permission.toolTitle, 'Run risky command');
+      expect(permission.options.map((option) => option.optionId), [
+        'allow-once',
+        'reject-once',
+      ]);
+      expect(permission.options.first.name, 'Allow once');
+      expect(permission.options.first.description, 'Allow this operation once');
+      expect(permission.options.first.kind, 'allow_once');
+
+      await runtime.reply('rt-permission', 'allow-once');
+      await sendFuture;
+      expect(session.permission, isNull);
+      expect(session.busy, isFalse);
+      expect(_assistantText(session), contains('"outcome":"selected"'));
+      expect(_assistantText(session), contains('"optionId":"allow-once"'));
+      expect(session.error, isNull);
+    },
+  );
+
+  test(
+    'cancel answers pending permissions with the cancelled outcome',
+    () async {
+      final session = await openSession('rt-permission-cancel', 'permission');
+      final sendFuture = runtime.send('rt-permission-cancel', 'run it');
+      await _pumpUntil(() => session.permission != null);
+      await runtime.cancel('rt-permission-cancel');
+      await sendFuture;
+      expect(session.permission, isNull);
+      expect(session.busy, isFalse);
+      expect(_assistantText(session), contains('"outcome":"cancelled"'));
+      expect(session.error, isNull);
+    },
+  );
+
+  test(
+    'cancel ends the active turn at the official cancelled stop reason',
+    () async {
+      final session = await openSession('rt-cancel', 'cancelEcho');
+      final sendFuture = runtime.send('rt-cancel', 'stop me');
+      await _pumpUntil(() => session.busy);
+      await runtime.cancel('rt-cancel');
+      await sendFuture;
+      expect(session.busy, isFalse);
+      expect(session.error, isNull);
+      expect(_assistantText(session), contains('working on: stop me'));
+    },
+  );
+
+  test(
+    'a crashed process fails the turn exactly once, without any retry',
+    () async {
+      final session = await openSession('rt-crash', 'crash');
+      await runtime.send('rt-crash', 'boom');
+      expect(session.busy, isFalse);
+      expect(session.error, isNotNull);
+      expect(session.isReady, isFalse);
+      // One logical turn, one terminal: exactly one failure card in the shared
+      // projection despite the prompt future failing on the dead process.
+      final failureCards = session.messages
+          .where((message) => message.id.endsWith('-agent-status'))
+          .length;
+      expect(failureCards, 1);
+    },
+  );
+
+  test('idle late turn-scoped updates cannot re-introduce a turn', () async {
+    final session = await openSession('rt-late', 'lateChunk');
+    await runtime.send('rt-late', 'finish');
+    expect(session.busy, isFalse);
+    final textAtIdle = _assistantText(session);
+    expect(textAtIdle, contains('Echo: finish'));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(_assistantText(session), textAtIdle);
+    expect(_assistantText(session), isNot(contains('LATE-CHUNK')));
+    expect(session.busy, isFalse);
+  });
+
+  test(
+    'idle late updates with wire turn ids cannot recreate ended turns',
+    () async {
+      final session = await openSession('rt-wire-late', 'wireTurn');
+      await runtime.send('rt-wire-late', 'wire me');
+      expect(_assistantText(session), contains('Echo: wire me'));
+      final snapshot = session.messages.toList(growable: false);
+      expect(session.busy, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      // The ended wire turn stays fenced, and a never-admitted turn id cannot
+      // create a turn while no prompt is active.
+      expect(_assistantText(session), isNot(contains('LATE-WIRE')));
+      expect(_assistantText(session), isNot(contains('UNKNOWN-WIRE')));
+      expect(session.messages.length, snapshot.length);
+      expect(session.busy, isFalse);
+    },
+  );
+
+  test('two turns with identical text both survive replay', () async {
+    final session = await openSession('rt-same-text', 'load');
+    await runtime.send('rt-same-text', 'same text');
+    await runtime.send('rt-same-text', 'same text');
+    final firstSessionId = session.sessionId!;
+    expect(_assistantText(session), contains('Echo: same text (done)'));
+    await runtime.close('rt-same-text');
+    final reopened = await openSession(
+      'rt-same-text',
+      'load',
+      sessionId: firstSessionId,
+    );
+    final userCount = reopened.messages
+        .where(
+          (message) => message.user == 1 && (message.text ?? '') == 'same text',
+        )
+        .length;
+    final agentCount = reopened.messages
+        .where(
+          (message) =>
+              message.user == 2 &&
+              (message.text ?? '') == 'Echo: same text (done)',
+        )
+        .length;
+    // Identity-based merging keeps both real turns; nothing is lost.
+    expect(userCount, 2);
+    expect(agentCount, 2);
+    expect(reopened.busy, isFalse);
+  });
+
+  test('foreign-session updates never reach this conversation', () async {
+    final session = await openSession('rt-foreign', 'foreignSession');
+    await runtime.send('rt-foreign', 'hello');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(_assistantText(session), isNot(contains('FOREIGN')));
+    expect(session.busy, isFalse);
+  });
+
+  test(
+    'boot crash and close-during-startup races stay terminal-safe',
+    () async {
+      final crashed = await openSession('rt-crash-boot', 'crashBoot');
+      expect(crashed.isReady, isFalse);
+      expect(crashed.error, isNotNull);
+      expect(runtime.lookup('rt-crash-boot'), same(crashed));
+
+      final openFuture = runtime.open(
+        conversationId: 'rt-slow-init',
+        cwd: workspace.path,
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'slowInit'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await runtime.close('rt-slow-init');
+      await openFuture;
+      expect(runtime.lookup('rt-slow-init'), isNull);
+
+      final pending = runtime.open(
+        conversationId: 'rt-immediate-close',
+        cwd: workspace.path,
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'slowInit'],
+      );
+      final closing = runtime.lookup('rt-immediate-close')!;
+      await runtime.close('rt-immediate-close');
+      await pending;
+      expect(closing.isReady, isFalse);
+      expect(runtime.lookup('rt-immediate-close'), isNull);
+    },
+  );
+
+  test('parallel conversations never cross-stream', () async {
+    final sessionA = await openSession('rt-parallel-a', 'echo');
+    final sessionB = await openSession('rt-parallel-b', 'echo');
+    await Future.wait([
+      runtime.send('rt-parallel-a', 'from-a'),
+      runtime.send('rt-parallel-b', 'from-b'),
+    ]);
+    final textA = _assistantText(sessionA);
+    final textB = _assistantText(sessionB);
+    expect(textA, contains('Echo: from-a'));
+    expect(textA, isNot(contains('from-b')));
+    expect(textB, contains('Echo: from-b'));
+    expect(textB, isNot(contains('from-a')));
+    expect(sessionA.busy, isFalse);
+    expect(sessionB.busy, isFalse);
+  });
+
+  test('setMode and setModel use the official config methods', () async {
+    final session = await openSession('rt-config', 'echo');
+    await runtime.setMode('rt-config', 'architect');
+    expect(session.currentModeId, 'architect');
+    await runtime.setModel('rt-config', 'fake-model-b');
+    expect(session.currentModelId, 'fake-model-b');
+    expect(() => runtime.setMode('rt-config', 'nope'), throwsArgumentError);
+  });
+
+  test('close tears down the session, even mid-turn', () async {
+    final session = await openSession('rt-close', 'closeCapable');
+    expect(session.isReady, isTrue);
+    await runtime.close('rt-close');
+    expect(runtime.lookup('rt-close'), isNull);
+
+    final busySession = await openSession('rt-close-busy', 'cancelEcho');
+    final sendFuture = runtime.send('rt-close-busy', 'closing mid-turn');
+    await _pumpUntil(() => busySession.busy);
+    await runtime.close('rt-close-busy');
+    await sendFuture;
+    expect(runtime.lookup('rt-close-busy'), isNull);
+    expect(busySession.busy, isFalse);
+  });
+
+  test(
+    'numeric conversation ids map onto the shared coordinator identity',
+    () async {
+      final session = await openSession('42', 'echo');
+      expect(session.hostConversationId, 42);
+    },
+  );
+
+  test('GUI PATH discovery covers agent install locations', () {
+    final home = Platform.environment['HOME'] ?? '';
+    final directories = desktopAgentSearchDirectories();
+    expect(directories, contains('/opt/homebrew/bin'));
+    if (home.isNotEmpty) {
+      expect(directories, contains('$home/.kimi-code/bin'));
+      expect(directories, contains('$home/.opencode/bin'));
+    }
+    // Absolute paths pass through unchanged; unknown names resolve to null.
+    expect(resolveDesktopAgentExecutable('/bin/echo'), '/bin/echo');
+    expect(
+      resolveDesktopAgentExecutable('definitely-missing-agent-xyz'),
+      isNull,
+    );
+  });
+
+  test(
+    'startDesktopAgent is a shared stdio launcher for bridge consumers',
+    () async {
+      final process = await startDesktopAgent('echo', [
+        'desktop-launcher-ok',
+      ], workspace.path);
+      final stdoutLines = process.stdout
+          .transform(const Utf8Decoder())
+          .transform(const LineSplitter());
+      expect(await stdoutLines.first, 'desktop-launcher-ok');
+      expect(await process.exitCode, 0);
+    },
+  );
+}

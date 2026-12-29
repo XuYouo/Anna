@@ -46,8 +46,6 @@
     <!-- App Update -->
     <string name="update_no_version_available">Nenhuma nova versão disponível para instalar.</string>
     <string name="update_cloud_service_policy_invalid">A política de versão do serviço em nuvem é inválida. Tente novamente mais tarde</string>
-    <string name="update_cloud_service_check_failed">Não foi possível verificar a versão mínima do serviço em nuvem. Conecte-se à internet e busque atualizações</string>
-    <string name="update_version_too_old">A versão atual é muito antiga. Atualize para v%s ou superior para usar a conta e os serviços oficiais em nuvem</string>
     <!-- Permissions -->
     <string name="permission_accessibility">Acessibilidade</string>
     <string name="permission_overlay">Sobreposição</string>

@@ -46,8 +46,6 @@
     <!-- App Update -->
     <string name="update_no_version_available">当前没有可安装的新版本。</string>
     <string name="update_cloud_service_policy_invalid">云服务最低版本策略无效，请稍后重试</string>
-    <string name="update_cloud_service_check_failed">无法验证云服务最低版本，请联网检查更新</string>
-    <string name="update_version_too_old">当前版本过旧，请升级至 v%s 或更高版本后使用账号与官方云服务</string>
     <!-- Permissions -->
     <string name="permission_accessibility">无障碍权限</string>
     <string name="permission_overlay">悬浮窗权限</string>

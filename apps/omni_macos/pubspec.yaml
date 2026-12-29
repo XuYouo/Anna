@@ -1,0 +1,57 @@
+name: omni_macos
+description: "Standalone macOS host for OmniBot embedding the shared ui package."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  ui:
+    path: ../../ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  # ui is an Android Flutter module; when consumed as a path dependency its
+  # assets/shaders are also bundled under packages/ui/. The assets/ and shaders/
+  # symlinks into ../../ui expose them under the unprefixed keys that ui's Dart
+  # code loads (assets/... and shaders/...).
+  shaders:
+    - shaders/liquid_glass.frag
+    - shaders/top_bar_progressive_blur.frag
+  assets:
+    - assets/avatar/
+    - assets/home/
+    - assets/home/chat/
+    - assets/home/date_header_icons/
+    - assets/welcome/auto_start_guide_1.png
+    - assets/welcome/auto_start_guide_2.png
+    - assets/welcome/auto_start_guide_3.png
+    - assets/welcome/distro_alpine.svg
+    - assets/welcome/distro_ubuntu.svg
+    - assets/welcome/next_page.svg
+    - assets/welcome/permission_authorized.svg
+    - assets/welcome/permission_autostart.svg
+    - assets/welcome/permission_battery.svg
+    - assets/welcome/permission_go.svg
+    - assets/welcome/permission_icon.png
+    - assets/welcome/permission_installed_apps.svg
+    - assets/welcome/permission_overlay.svg
+    - assets/common/
+    - assets/memory/
+    - assets/my/
+    - assets/app_icons/
+    - assets/loading/
+    - assets/chatbot/
+    - assets/provider_icons/
+    - assets/agents/

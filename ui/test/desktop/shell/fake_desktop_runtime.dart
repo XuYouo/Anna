@@ -1,0 +1,327 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/features/home/pages/chat/chat_page_models.dart';
+import 'package:ui/models/chat_message_model.dart';
+
+class OpenSessionCall {
+  final String conversationId;
+  final String cwd;
+  final String executable;
+  final List<String> args;
+  final String? sessionId;
+  final List<ChatMessageModel>? initialMessages;
+
+  OpenSessionCall({
+    required this.conversationId,
+    required this.cwd,
+    required this.executable,
+    required this.args,
+    this.sessionId,
+    this.initialMessages,
+  });
+}
+
+class FakeDesktopSession implements DesktopSession {
+  @override
+  final String conversationId;
+  @override
+  final int hostConversationId;
+  @override
+  String? sessionId;
+  @override
+  bool busy = false;
+  @override
+  String? error;
+  @override
+  final ObservableChatMessageList messages = ObservableChatMessageList();
+  @override
+  DesktopPermissionRequest? permission;
+  @override
+  List<DesktopConfigChoice> modes = const <DesktopConfigChoice>[];
+  @override
+  String? currentModeId;
+  @override
+  List<DesktopConfigChoice> models = const <DesktopConfigChoice>[];
+  @override
+  String? currentModelId;
+  @override
+  bool isReady;
+
+  FakeDesktopSession({
+    required this.conversationId,
+    required this.hostConversationId,
+    this.sessionId,
+    this.isReady = true,
+  });
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
+  final Map<String, FakeDesktopSession> _sessions =
+      <String, FakeDesktopSession>{};
+  Map<String, FakeDesktopSession> get controlledSessions => _sessions;
+  final Map<String, Completer<void>> _turnCompleters =
+      <String, Completer<void>>{};
+  int _counter = 0;
+  int _sessionCounter = 0;
+
+  final List<OpenSessionCall> openCalls = <OpenSessionCall>[];
+  final List<(String, String)> sentPrompts = <(String, String)>[];
+  final List<String> canceledIds = <String>[];
+  final List<String> closedIds = <String>[];
+  final List<(String, String)> replies = <(String, String)>[];
+  final List<(String, String)> modelChanges = <(String, String)>[];
+  final List<(String, String)> modeChanges = <(String, String)>[];
+
+  bool autoRespond = true;
+  String? openFailureForCwd;
+  String? sendFailureTextFragment;
+  bool throwOnOpen = false;
+
+  @override
+  Map<String, DesktopSession> get sessions => Map.unmodifiable(_sessions);
+
+  @override
+  DesktopSession? lookup(String conversationId) => _sessions[conversationId];
+
+  FakeDesktopSession seedSession(String conversationId, {String? sessionId}) {
+    final session = FakeDesktopSession(
+      conversationId: conversationId,
+      hostConversationId: -(++_sessionCounter) - 1000,
+      sessionId: sessionId ?? 'seed-sess-$_sessionCounter',
+      isReady: true,
+    );
+    session.models = const <DesktopConfigChoice>[
+      DesktopConfigChoice(id: 'model-a', name: 'Model A'),
+      DesktopConfigChoice(id: 'model-b', name: 'Model B'),
+    ];
+    session.modes = const <DesktopConfigChoice>[
+      DesktopConfigChoice(id: 'mode-default', name: '默认模式'),
+      DesktopConfigChoice(id: 'mode-plan', name: '计划模式'),
+    ];
+    session.currentModelId = 'model-a';
+    session.currentModeId = 'mode-default';
+    _sessions[conversationId] = session;
+    return session;
+  }
+
+  FakeDesktopSession requireFake(String conversationId) =>
+      _sessions[conversationId]!;
+
+  @override
+  Future<void> open({
+    required String conversationId,
+    required String cwd,
+    required String executable,
+    required List<String> args,
+    String? sessionId,
+    List<ChatMessageModel>? initialMessages,
+  }) async {
+    openCalls.add(
+      OpenSessionCall(
+        conversationId: conversationId,
+        cwd: cwd,
+        executable: executable,
+        args: List<String>.of(args),
+        sessionId: sessionId,
+        initialMessages: initialMessages == null
+            ? null
+            : List<ChatMessageModel>.of(initialMessages),
+      ),
+    );
+    if (throwOnOpen) {
+      throw StateError('模拟 open 异常');
+    }
+    _counter += 1;
+    final id = sessionId ?? 'sess-${++_sessionCounter}';
+    final session = FakeDesktopSession(
+      conversationId: conversationId,
+      hostConversationId: -_counter,
+      sessionId: id,
+      isReady: openFailureForCwd != cwd,
+    );
+    if (openFailureForCwd == cwd) {
+      session.error = '启动失败：无法在模拟环境启动 $executable';
+    }
+    session.models = const <DesktopConfigChoice>[
+      DesktopConfigChoice(id: 'model-a', name: 'Model A'),
+      DesktopConfigChoice(id: 'model-b', name: 'Model B'),
+    ];
+    session.modes = const <DesktopConfigChoice>[
+      DesktopConfigChoice(id: 'mode-default', name: '默认模式'),
+      DesktopConfigChoice(id: 'mode-plan', name: '计划模式'),
+    ];
+    session.currentModelId = 'model-a';
+    session.currentModeId = 'mode-default';
+    // Match DesktopRuntime.open: seed only when projection is still empty.
+    if (initialMessages != null &&
+        initialMessages.isNotEmpty &&
+        session.messages.isEmpty) {
+      session.messages.replaceAllMessages(initialMessages);
+    }
+    _sessions[conversationId] = session;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> send(String conversationId, String text) async {
+    final session = _sessions[conversationId];
+    if (session == null || !session.isReady) {
+      throw StateError('会话未打开');
+    }
+    if (session.busy) throw StateError('已有正在运行的 turn');
+    if (sendFailureTextFragment != null &&
+        text.contains(sendFailureTextFragment!)) {
+      throw StateError('模拟发送失败');
+    }
+
+    _counter += 1;
+    // Match real DesktopSession._send microsecond base ids so a new process's
+    // turns never collide with cold-recovery seeded history message ids.
+    final baseId =
+        'desktop-${session.hostConversationId}-${DateTime.now().microsecondsSinceEpoch}-${_counter}';
+    final taskId = '$baseId-ai';
+    sentPrompts.add((conversationId, text));
+    session.messages.insert(
+      0,
+      ChatMessageModel(
+        id: '$baseId-user',
+        type: 1,
+        user: 1,
+        content: <String, dynamic>{'id': '$baseId-user', 'text': text},
+      ),
+    );
+    session.busy = true;
+    session.error = null;
+    notifyListeners();
+
+    final completer = Completer<void>();
+    _turnCompleters[conversationId] = completer;
+    if (autoRespond) {
+      scheduleMicrotask(() {
+        if (completer.isCompleted) return;
+        session.messages.insert(
+          0,
+          ChatMessageModel(
+            id: '$taskId-text',
+            type: 1,
+            user: 2,
+            content: const <String, dynamic>{'text': '这是回复内容：已完成分析'},
+            streamMeta: <String, dynamic>{'runId': taskId},
+          ),
+        );
+        session.busy = false;
+        _turnCompleters.remove(conversationId);
+        notifyListeners();
+        completer.complete();
+      });
+    }
+    await completer.future;
+  }
+
+  void finishTurn(
+    String conversationId, {
+    String? assistantText,
+    String? error,
+  }) {
+    final session = _sessions[conversationId];
+    if (session == null) return;
+    if (assistantText != null) {
+      _counter += 1;
+      session.messages.insert(
+        0,
+        ChatMessageModel(
+          id: 'reply-${session.hostConversationId}-$_counter',
+          type: 1,
+          user: 2,
+          content: <String, dynamic>{'text': assistantText},
+          streamMeta: <String, dynamic>{'runId': 'run-$_counter'},
+        ),
+      );
+    }
+    if (error != null) session.error = error;
+    session.busy = false;
+    final completer = _turnCompleters.remove(conversationId);
+    if (completer != null && !completer.isCompleted) completer.complete();
+    notifyListeners();
+  }
+
+  void emitPendingPermission(
+    String conversationId, {
+    required List<DesktopPermissionOption> options,
+    String? toolTitle,
+  }) {
+    final session = _sessions[conversationId];
+    if (session == null) return;
+    session.permission = DesktopPermissionRequest(
+      options: options,
+      toolTitle: toolTitle ?? 'Bash 执行命令',
+      toolKind: 'execute',
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> cancel(String conversationId) async {
+    canceledIds.add(conversationId);
+    final session = _sessions[conversationId];
+    if (session != null) {
+      session.busy = false;
+      session.permission = null;
+    }
+    final completer = _turnCompleters.remove(conversationId);
+    if (completer != null && !completer.isCompleted) completer.complete();
+    notifyListeners();
+  }
+
+  @override
+  Future<void> close(String conversationId) async {
+    closedIds.add(conversationId);
+    _sessions.remove(conversationId);
+    final completer = _turnCompleters.remove(conversationId);
+    if (completer != null && !completer.isCompleted) completer.complete();
+    notifyListeners();
+  }
+
+  @override
+  Future<void> reply(String conversationId, String optionId) async {
+    final session = _sessions[conversationId];
+    if (session?.permission == null) {
+      throw StateError('没有待处理的权限请求');
+    }
+    replies.add((conversationId, optionId));
+    session!.permission = null;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setModel(String conversationId, String modelId) async {
+    final session = _sessions[conversationId];
+    if (session == null) throw StateError('会话未打开');
+    modelChanges.add((conversationId, modelId));
+    session.currentModelId = modelId;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setMode(String conversationId, String modeId) async {
+    final session = _sessions[conversationId];
+    if (session == null) throw StateError('会话未打开');
+    modeChanges.add((conversationId, modeId));
+    session.currentModeId = modeId;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> disposeAll() async {
+    _sessions.clear();
+    notifyListeners();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

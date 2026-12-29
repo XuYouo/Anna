@@ -1,0 +1,601 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/desktop_theme.dart';
+import 'package:ui/desktop/shell/desktop_composer.dart';
+import 'package:ui/features/home/pages/command_overlay/widgets/chat_composer_surface.dart';
+import 'package:ui/widgets/flclash/liquid_glass.dart';
+
+void main() {
+  const modelOptions = [
+    DesktopChoiceOption(id: 'm1', label: 'Sonnet 4'),
+    DesktopChoiceOption(id: 'm2', label: 'Opus 4'),
+  ];
+  const modeOptions = [
+    DesktopChoiceOption(id: 'ask', label: '默认模式'),
+    DesktopChoiceOption(id: 'plan', label: '计划模式'),
+  ];
+
+  Widget wrap(
+    Widget child, {
+    Brightness brightness = Brightness.light,
+    bool glassEnabled = true,
+  }) {
+    return MaterialApp(
+      theme: desktopThemeData(brightness),
+      darkTheme: desktopThemeData(Brightness.dark),
+      themeMode: brightness == Brightness.dark
+          ? ThemeMode.dark
+          : ThemeMode.light,
+      locale: const Locale('zh'),
+      // Mirrors desktopThemeData/buildDesktopAppBuilderContent ownership: the
+      // app-level scope and host wrap Navigator so overlays share preference.
+      builder: (context, navChild) => LiquidGlassScope(
+        enabled: glassEnabled,
+        quality: LiquidGlassQuality.standard,
+        child: LiquidGlassHost(
+          enabled: glassEnabled,
+          child: navChild ?? const SizedBox.shrink(),
+        ),
+      ),
+      home: Scaffold(
+        body: Align(alignment: Alignment.bottomCenter, child: child),
+      ),
+    );
+  }
+
+  Widget buildComposer({
+    Key? key,
+    String? conversationId = 'c1',
+    String initialDraft = '',
+    ValueChanged<String>? onDraftChanged,
+    List<DesktopAttachment> attachments = const [],
+    VoidCallback? onAddAttachments,
+    void Function(String)? onRemoveAttachment,
+    bool busy = false,
+    bool sending = false,
+    VoidCallback? onSend,
+    VoidCallback? onCancel,
+    bool sendWithEnter = true,
+    ValueChanged<AgentCliPreset>? onPresetChanged,
+    ValueChanged<String>? onModelChanged,
+    VoidCallback? onCustomModel,
+    ValueChanged<String>? onModeChanged,
+    VoidCallback? onOpenWorkspace,
+    VoidCallback? onDispatch,
+    FocusNode? externalFocusNode,
+  }) {
+    return DesktopComposer(
+      key: key,
+      conversationId: conversationId,
+      initialDraft: initialDraft,
+      onDraftChanged: onDraftChanged ?? (_) {},
+      attachments: attachments,
+      onAddAttachments: onAddAttachments ?? () {},
+      onRemoveAttachment: onRemoveAttachment ?? (_) {},
+      busy: busy,
+      sending: sending,
+      onSend: onSend ?? () {},
+      onCancel: onCancel ?? () {},
+      sendWithEnter: sendWithEnter,
+      presets: kDefaultAgentCliPresets,
+      presetId: 'claude-code',
+      onPresetChanged: onPresetChanged,
+      modelOptions: modelOptions,
+      selectedModelId: 'm1',
+      onModelChanged: onModelChanged ?? (_) {},
+      onCustomModel: onCustomModel,
+      modeOptions: modeOptions,
+      selectedModeId: 'ask',
+      onModeChanged: onModeChanged ?? (_) {},
+      onOpenWorkspace: onOpenWorkspace ?? () {},
+      workspaceOpen: false,
+      onDispatch: onDispatch,
+      externalFocusNode: externalFocusNode,
+      cwd: '/work/app',
+    );
+  }
+
+  Future<void> pumpComposer(
+    WidgetTester tester, {
+    Key? key,
+    String? conversationId = 'c1',
+    String initialDraft = '',
+    ValueChanged<String>? onDraftChanged,
+    List<DesktopAttachment> attachments = const [],
+    VoidCallback? onAddAttachments,
+    void Function(String)? onRemoveAttachment,
+    bool busy = false,
+    bool sending = false,
+    VoidCallback? onSend,
+    VoidCallback? onCancel,
+    bool sendWithEnter = true,
+    ValueChanged<AgentCliPreset>? onPresetChanged,
+    ValueChanged<String>? onModelChanged,
+    VoidCallback? onCustomModel,
+    ValueChanged<String>? onModeChanged,
+    VoidCallback? onOpenWorkspace,
+    VoidCallback? onDispatch,
+    FocusNode? externalFocusNode,
+    double width = 680,
+    bool glassEnabled = true,
+  }) {
+    return tester.pumpWidget(
+      wrap(
+        SizedBox(
+          width: width,
+          child: buildComposer(
+            key: key,
+            conversationId: conversationId,
+            initialDraft: initialDraft,
+            onDraftChanged: onDraftChanged,
+            attachments: attachments,
+            onAddAttachments: onAddAttachments,
+            onRemoveAttachment: onRemoveAttachment,
+            busy: busy,
+            sending: sending,
+            onSend: onSend,
+            onCancel: onCancel,
+            sendWithEnter: sendWithEnter,
+            onPresetChanged: onPresetChanged,
+            onModelChanged: onModelChanged,
+            onCustomModel: onCustomModel,
+            onModeChanged: onModeChanged,
+            onOpenWorkspace: onOpenWorkspace,
+            onDispatch: onDispatch,
+            externalFocusNode: externalFocusNode,
+          ),
+        ),
+        glassEnabled: glassEnabled,
+      ),
+    );
+  }
+
+  testWidgets('桌面紧凑输入卡复用共享 ChatComposerSurface 与紧凑桌面按钮比例', (
+    tester,
+  ) async {
+    await pumpComposer(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChatComposerSurface), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-minimal-composer')), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('desktop-send-button'))),
+      const Size(30, 30),
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('desktop-attach-button'))),
+      const Size(28, 28),
+    );
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.byType(OutlinedButton), findsNothing);
+    expect(
+      find.byKey(const ValueKey('chat-input-send-or-stop-button')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('玻璃偏好完全跟随外层 LiquidGlassScope，不内嵌强制开启包装', (tester) async {
+    for (final glassEnabled in <bool>[false, true, false]) {
+      await pumpComposer(tester, glassEnabled: glassEnabled);
+      await tester.pumpAndSettle();
+
+      final composerFinder = find.byType(DesktopComposer);
+      final surfaceElement = tester.element(find.byType(ChatComposerSurface));
+      expect(LiquidGlassScope.of(surfaceElement), glassEnabled);
+      expect(
+        find.descendant(
+          of: composerFinder,
+          matching: find.byType(LiquidGlassHost),
+        ),
+        findsNothing,
+      );
+      final liquidGlassPanes = find.descendant(
+        of: composerFinder,
+        matching: find.byType(LiquidGlass),
+      );
+      if (glassEnabled) {
+        expect(liquidGlassPanes, findsWidgets);
+      } else {
+        expect(liquidGlassPanes, findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('外部焦点节点不被销毁，草稿随会话切换与外部更新同步', (tester) async {
+    final composerKey = GlobalKey<DesktopComposerState>();
+    final externalFocus = FocusNode();
+    addTearDown(externalFocus.dispose);
+    var convId = 'c1';
+    var initialDraft = '';
+    String? lastDraft;
+
+    Future<void> pumpState() => tester.pumpWidget(
+      wrap(
+        DesktopComposer(
+          key: composerKey,
+          conversationId: convId,
+          initialDraft: initialDraft,
+          onDraftChanged: (v) => lastDraft = v,
+          attachments: const [],
+          onAddAttachments: () {},
+          onRemoveAttachment: (_) {},
+          busy: false,
+          sending: false,
+          onSend: () {},
+          onCancel: () {},
+          sendWithEnter: true,
+          presets: kDefaultAgentCliPresets,
+          presetId: 'claude-code',
+          onOpenWorkspace: () {},
+          workspaceOpen: false,
+          externalFocusNode: externalFocus,
+          cwd: '/work/app',
+        ),
+      ),
+    );
+
+    await pumpState();
+    await tester.pumpAndSettle();
+    const fieldFinder = ValueKey('desktop-composer-field');
+    await tester.enterText(find.byKey(fieldFinder), '会话一草稿');
+    await tester.pump();
+    expect(lastDraft, '会话一草稿');
+
+    composerKey.currentState!.setDraftText('代码片段填充');
+    await tester.pump();
+    expect(composerKey.currentState!.currentText, '代码片段填充');
+    expect(lastDraft, '代码片段填充');
+
+    // Switch conversation: controller adopts the new conversation draft.
+    convId = 'c2';
+    initialDraft = '会话二草稿';
+    await pumpState();
+    await tester.pump();
+    expect(composerKey.currentState!.currentText, '会话二草稿');
+
+    // External draft refill while field is focused (e.g. quote / failed prompt).
+    composerKey.currentState!.requestComposerFocus();
+    await tester.pump();
+    expect(externalFocus.hasFocus, isTrue);
+    initialDraft = '外部填入的新草稿';
+    await pumpState();
+    await tester.pump();
+    expect(composerKey.currentState!.currentText, '外部填入的新草稿');
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Focus(focusNode: externalFocus, child: const SizedBox()),
+      ),
+    );
+    externalFocus.requestFocus();
+    expect(externalFocus.hasFocus, isTrue);
+  });
+
+  testWidgets('Enter 发送、Shift+Enter 换行、关闭后 Enter 换行与 ⌘Enter 发送', (
+    tester,
+  ) async {
+    var sent = 0;
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    await pumpComposer(
+      tester,
+      initialDraft: 'hello',
+      sendWithEnter: true,
+      onSend: () => sent++,
+      externalFocusNode: focusNode,
+    );
+    await tester.pumpAndSettle();
+    focusNode.requestFocus();
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    final textField = tester.widget<TextField>(
+      find.byKey(const ValueKey('desktop-composer-field')),
+    );
+    expect(textField.keyboardType, TextInputType.multiline);
+    expect(textField.textInputAction, TextInputAction.newline);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sent, 1);
+    final controller = textField.controller!;
+    expect(controller.text, 'hello');
+
+    // Hardware Shift+Enter is left to the IME; simulate the engine's newline delta.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(sent, 1);
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: '${controller.text}\n',
+        selection: TextSelection.collapsed(offset: controller.text.length + 1),
+      ),
+    );
+    await tester.pump();
+    expect(controller.text, contains('\n'));
+
+    await pumpComposer(
+      tester,
+      initialDraft: controller.text,
+      sendWithEnter: false,
+      externalFocusNode: focusNode,
+      onSend: () => sent++,
+    );
+    await tester.pumpAndSettle();
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sent, 1);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(sent, 2);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(sent, 3);
+  });
+
+  testWidgets('sending 与无会话时禁用发送，忙碌时取消可用', (tester) async {
+    var sent = 0;
+    var cancelled = 0;
+    await pumpComposer(
+      tester,
+      initialDraft: '内容',
+      sending: true,
+      onSend: () => sent++,
+    );
+    await tester.pumpAndSettle();
+    final sendIconButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('desktop-send-button')),
+    );
+    expect(sendIconButton.onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('desktop-send-button')));
+    expect(sent, 0);
+
+    await pumpComposer(
+      tester,
+      initialDraft: '内容',
+      onSend: () => sent++,
+      onCancel: () => cancelled++,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('desktop-composer-field')),
+          )
+          .enabled,
+      isTrue,
+    );
+
+    await pumpComposer(
+      tester,
+      conversationId: null,
+      initialDraft: '内容',
+      onSend: () => sent++,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('desktop-composer-field')),
+          )
+          .enabled,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('desktop-send-button')))
+          .onPressed,
+      isNull,
+    );
+
+    await pumpComposer(
+      tester,
+      initialDraft: '内容',
+      busy: true,
+      onCancel: () => cancelled++,
+      onSend: () => sent++,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('desktop-send-button')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('desktop-stop-button')));
+    expect(cancelled, 1);
+    expect(sent, 0);
+  });
+
+  testWidgets('附件入口、自定义模型、Agent 预设、模式、工作区与派发回调完整', (tester) async {
+    var attachTaps = 0;
+    String? removedPath;
+    AgentCliPreset? pickedPreset;
+    String? pickedModel;
+    var customModelTaps = 0;
+    String? pickedMode;
+    var workspaceTaps = 0;
+    var dispatchTaps = 0;
+
+    await pumpComposer(
+      tester,
+      attachments: const [
+        DesktopAttachment(
+          path: '/tmp/readme.md',
+          name: 'readme.md',
+          size: 1024,
+        ),
+      ],
+      onAddAttachments: () => attachTaps++,
+      onRemoveAttachment: (path) => removedPath = path,
+      onPresetChanged: (p) => pickedPreset = p,
+      onModelChanged: (id) => pickedModel = id,
+      onCustomModel: () => customModelTaps++,
+      onModeChanged: (id) => pickedMode = id,
+      onOpenWorkspace: () => workspaceTaps++,
+      onDispatch: () => dispatchTaps++,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('desktop-attach-button')));
+    expect(attachTaps, 1);
+
+    await tester.tap(
+      find.byKey(const ValueKey('remove-attachment-/tmp/readme.md')),
+    );
+    expect(removedPath, '/tmp/readme.md');
+
+    // Model menu: custom model row and normal model selection.
+    await tester.tap(find.byKey(const ValueKey('desktop-model-selector')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('自定义模型…'));
+    await tester.pumpAndSettle();
+    expect(customModelTaps, 1);
+
+    await tester.tap(find.byKey(const ValueKey('desktop-model-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Opus 4'));
+    await tester.pumpAndSettle();
+    expect(pickedModel, 'm2');
+
+    // Agent preset selector.
+    await tester.tap(find.text('Claude Code'));
+    await tester.pumpAndSettle();
+    final otherPreset = kDefaultAgentCliPresets.firstWhere(
+      (p) => p.id != 'claude-code',
+    );
+    await tester.tap(find.text(otherPreset.name).last);
+    await tester.pumpAndSettle();
+    expect(pickedPreset?.id, otherPreset.id);
+
+    // Mode selector.
+    await tester.tap(find.text('默认模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('计划模式'));
+    await tester.pumpAndSettle();
+    expect(pickedMode, 'plan');
+
+    // Workspace toggle and dispatch.
+    await tester.tap(find.byTooltip('打开工作区面板'));
+    expect(workspaceTaps, 1);
+    await tester.tap(find.byKey(const ValueKey('desktop-dispatch-button')));
+    expect(dispatchTaps, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('关闭玻璃时菜单、附件增删与 Enter/Shift+Enter/⌘Enter 回车均正常', (tester) async {
+    var attachTaps = 0;
+    String? removedPath;
+    String? pickedModel;
+    String? pickedMode;
+    var customModelTaps = 0;
+    var sent = 0;
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+
+    await pumpComposer(
+      tester,
+      glassEnabled: false,
+      initialDraft: '玻璃关闭下发送',
+      attachments: const [
+        DesktopAttachment(path: '/tmp/a.txt', name: 'a.txt', size: 2048),
+      ],
+      onAddAttachments: () => attachTaps++,
+      onRemoveAttachment: (path) => removedPath = path,
+      onModelChanged: (id) => pickedModel = id,
+      onCustomModel: () => customModelTaps++,
+      onModeChanged: (id) => pickedMode = id,
+      onSend: () => sent++,
+      externalFocusNode: focusNode,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Attachments render through the shared preview row and remove directly.
+    expect(find.text('a.txt'), findsOneWidget);
+    expect(find.text('2.0 KB'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('remove-attachment-/tmp/a.txt')),
+    );
+    expect(removedPath, '/tmp/a.txt');
+    await tester.tap(find.byKey(const ValueKey('desktop-attach-button')));
+    expect(attachTaps, 1);
+
+    // Model and mode glass menus fall back to solid menus without blocking taps.
+    await tester.tap(find.byKey(const ValueKey('desktop-model-selector')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Opus 4'));
+    await tester.pumpAndSettle();
+    expect(pickedModel, 'm2');
+
+    await tester.tap(find.byKey(const ValueKey('desktop-model-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义模型…'));
+    await tester.pumpAndSettle();
+    expect(customModelTaps, 1);
+
+    await tester.tap(find.text('默认模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('计划模式'));
+    await tester.pumpAndSettle();
+    expect(pickedMode, 'plan');
+
+    // No leftover popup barrier; keyboard send/newline shortcuts still work.
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sent, 1);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(sent, 1);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(sent, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('运行时切换玻璃开关不丢失草稿或输入焦点', (tester) async {
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    for (final glassEnabled in <bool>[false, true, false]) {
+      await pumpComposer(
+        tester,
+        glassEnabled: glassEnabled,
+        initialDraft: '切换玻璃保留的草稿',
+        externalFocusNode: focusNode,
+      );
+      await tester.pumpAndSettle();
+      focusNode.requestFocus();
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('desktop-composer-field')),
+            )
+            .controller!
+            .text,
+        '切换玻璃保留的草稿',
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+}

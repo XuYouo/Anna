@@ -61,27 +61,17 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
     'scene.memory.embedding': '负责 workspace 记忆向量检索的嵌入模型',
     'scene.memory.rollup': '负责夜间记忆整理策略模型',
   };
-  static const String _officialSourceType = 'omnibot_official';
-  static const String _textCapability = 'text';
-  static const String _embeddingCapability = 'embedding';
 
   bool _titleEnabled = true;
   bool _savingTitle = false;
   bool _savingVoice = false;
   bool _isLoading = true;
-  bool _isRefreshingModels = false;
-  Completer<void>? _providerRefreshCompleter;
-  Map<String, Future<void>> _officialCapabilityRefreshes = {};
-  int _providerRefreshGeneration = 0;
   List<SceneCatalogItem> _catalog = const [];
   List<SceneModelBindingEntry> _bindings = const [];
   List<ModelProviderProfileSummary> _profiles = const [];
   SceneVoiceConfig _voiceConfig = const SceneVoiceConfig();
   Map<String, List<ProviderModelOption>> _providerModelsByProfileId = {};
-  Map<String, Map<String, List<ProviderModelOption>>>
-  _officialProviderModelsByCapability = {};
   Set<String> _savingSceneIds = <String>{};
-  Set<String> _loadingSceneModelIds = <String>{};
   @override
   void initState() {
     super.initState();
@@ -149,54 +139,15 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
     return sceneId == 'scene.dispatch.model';
   }
 
-  String _modelCapabilityForScene(String sceneId) {
-    if (sceneId == 'scene.memory.embedding') {
-      return _embeddingCapability;
-    }
-    return _textCapability;
-  }
-
-  Set<String> get _requiredOfficialCapabilities => {
-    for (final scene in _catalog) _modelCapabilityForScene(scene.sceneId),
-  };
-
-  bool _isOfficialProfile(ModelProviderProfileSummary profile) =>
-      profile.sourceType == _officialSourceType;
-
   Map<String, List<ProviderModelOption>> _modelsForScene(
     SceneCatalogItem scene,
   ) {
-    final capability = _modelCapabilityForScene(scene.sceneId);
     return {
       for (final profile in _profiles)
-        profile.id: _isOfficialProfile(profile)
-            ? (_officialProviderModelsByCapability[capability]?[profile.id] ??
-                  const <ProviderModelOption>[])
-            : (_providerModelsByProfileId[profile.id] ??
-                  const <ProviderModelOption>[]),
+        profile.id:
+            _providerModelsByProfileId[profile.id] ??
+            const <ProviderModelOption>[],
     };
-  }
-
-  bool _isOfficialCapabilityLoaded(String capability) {
-    final officialProfiles = _profiles.where(_isOfficialProfile).toList();
-    if (officialProfiles.isEmpty) {
-      return true;
-    }
-    final loaded = _officialProviderModelsByCapability[capability];
-    return loaded != null &&
-        officialProfiles.every((profile) => loaded.containsKey(profile.id));
-  }
-
-  Future<void> _ensureOfficialCapabilityLoaded(String capability) async {
-    if (_isOfficialCapabilityLoaded(capability)) {
-      return;
-    }
-    final capabilityRefresh = _officialCapabilityRefreshes[capability];
-    if (capabilityRefresh != null) {
-      await capabilityRefresh;
-      return;
-    }
-    await _refreshProviderModelsInBackground();
   }
 
   Future<void> _loadData({bool showLoading = true}) async {
@@ -220,13 +171,12 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
       final voiceConfig = results[3] as SceneVoiceConfig;
       final providerModelsByProfileId = <String, List<ProviderModelOption>>{};
       for (final profile in profilesPayload.profiles) {
-        providerModelsByProfileId[profile.id] = _isOfficialProfile(profile)
-            ? const <ProviderModelOption>[]
-            : await ModelProviderConfigService.getStoredModelOptionsForProfile(
-                profile.id,
-                profile: profile,
-                enrichMetadata: false,
-              );
+        providerModelsByProfileId[profile.id] =
+            await ModelProviderConfigService.getStoredModelOptionsForProfile(
+              profile.id,
+              profile: profile,
+              enrichMetadata: false,
+            );
       }
 
       if (!await waitForPageReady() || !mounted) return;
@@ -237,15 +187,11 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
         _voiceConfig = voiceConfig;
         _titleEnabled = results[4] as bool;
         _providerModelsByProfileId = providerModelsByProfileId;
-        _officialProviderModelsByCapability = {};
       });
       _scheduleMetadataRefresh(
         profiles: profilesPayload.profiles,
         providerModelsByProfileId: providerModelsByProfileId,
       );
-      if (profilesPayload.profiles.any(_isOfficialProfile)) {
-        unawaited(_refreshProviderModelsInBackground());
-      }
     } catch (_) {
       if (!await waitForPageReady() || !mounted) return;
       showToast(context.l10n.sceneModelLoadFailed, type: ToastType.error);
@@ -331,162 +277,6 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
     });
   }
 
-  Future<void> _refreshProviderModelsInBackground() async {
-    if (!await waitForPageReady() || !mounted) return;
-    if (_isRefreshingModels) {
-      await _providerRefreshCompleter?.future;
-      return;
-    }
-    final refreshCompleter = Completer<void>();
-    _providerRefreshCompleter = refreshCompleter;
-    final refreshGeneration = ++_providerRefreshGeneration;
-    _isRefreshingModels = true;
-    try {
-      final snapshots = List<ModelProviderProfileSummary>.from(_profiles);
-      final nextOfficialModels = {
-        for (final capabilityEntry
-            in _officialProviderModelsByCapability.entries)
-          capabilityEntry.key: {
-            for (final profileEntry in capabilityEntry.value.entries)
-              profileEntry.key: List<ProviderModelOption>.from(
-                profileEntry.value,
-              ),
-          },
-      };
-      final officialProfiles = snapshots.where(_isOfficialProfile).toList();
-      if (officialProfiles.isEmpty) {
-        return;
-      }
-      final capabilityRefreshes = <String, Future<void>>{
-        for (final capability in _requiredOfficialCapabilities)
-          capability: _refreshOfficialCapability(
-            capability: capability,
-            profiles: officialProfiles,
-            refreshGeneration: refreshGeneration,
-            target: nextOfficialModels,
-          ),
-      };
-      _officialCapabilityRefreshes = capabilityRefreshes;
-      await Future.wait(capabilityRefreshes.values);
-
-      if (!await waitForPageReady() ||
-          !_isProviderRefreshActive(refreshGeneration)) {
-        return;
-      }
-      setState(() {
-        _officialProviderModelsByCapability = nextOfficialModels;
-      });
-    } catch (_) {
-      if (mounted && _isProviderRefreshActive(refreshGeneration)) {
-        showToast(context.l10n.sceneModelLoadFailed, type: ToastType.error);
-      }
-    } finally {
-      if (refreshGeneration == _providerRefreshGeneration) {
-        _isRefreshingModels = false;
-        _officialCapabilityRefreshes = {};
-      }
-      if (!refreshCompleter.isCompleted) {
-        refreshCompleter.complete();
-      }
-      if (identical(_providerRefreshCompleter, refreshCompleter)) {
-        _providerRefreshCompleter = null;
-      }
-    }
-  }
-
-  Future<void> _refreshOfficialCapability({
-    required String capability,
-    required List<ModelProviderProfileSummary> profiles,
-    required int refreshGeneration,
-    required Map<String, Map<String, List<ProviderModelOption>>> target,
-  }) async {
-    final capabilityModels = <String, List<ProviderModelOption>>{
-      for (final entry
-          in (target[capability] ?? const <String, List<ProviderModelOption>>{})
-              .entries)
-        entry.key: List<ProviderModelOption>.from(entry.value),
-    };
-    for (final profile in profiles) {
-      if (!_isProviderRefreshActive(refreshGeneration)) return;
-      try {
-        capabilityModels[profile.id] = await _fetchModelsForSnapshot(
-          profile,
-          refreshGeneration: refreshGeneration,
-          capability: capability,
-        );
-      } catch (_) {
-        capabilityModels[profile.id] = const [];
-      }
-    }
-    if (!_isProviderRefreshActive(refreshGeneration)) return;
-    target[capability] = capabilityModels;
-    setState(() {
-      _officialProviderModelsByCapability = {
-        ..._officialProviderModelsByCapability,
-        capability: {
-          for (final entry in capabilityModels.entries)
-            entry.key: List<ProviderModelOption>.from(entry.value),
-        },
-      };
-    });
-  }
-
-  Future<List<ProviderModelOption>> _fetchModelsForSnapshot(
-    ModelProviderProfileSummary snapshot, {
-    required int refreshGeneration,
-    String? capability,
-  }) async {
-    if (!_isProviderRefreshActive(refreshGeneration)) return const [];
-    final current = _findProfile(_profiles, snapshot.id);
-    if (current == null || !_sameProviderSnapshot(snapshot, current)) {
-      return const [];
-    }
-    final models = await ModelProviderConfigService.fetchModels(
-      apiBase: snapshot.baseUrl,
-      profileId: snapshot.id,
-      providerName: snapshot.name,
-      capability: capability,
-      forceRefresh: true,
-    );
-    if (!_isProviderRefreshActive(refreshGeneration)) return const [];
-    final latestPayload = await ModelProviderConfigService.listProfiles();
-    if (!_isProviderRefreshActive(refreshGeneration)) return const [];
-    final latest = _findProfile(latestPayload.profiles, snapshot.id);
-    final local = _findProfile(_profiles, snapshot.id);
-    if (latest == null ||
-        local == null ||
-        !_sameProviderSnapshot(snapshot, latest) ||
-        !_sameProviderSnapshot(snapshot, local)) {
-      return const [];
-    }
-    return models;
-  }
-
-  bool _isProviderRefreshActive(int generation) =>
-      mounted &&
-      _isRefreshingModels &&
-      generation == _providerRefreshGeneration;
-
-  ModelProviderProfileSummary? _findProfile(
-    List<ModelProviderProfileSummary> profiles,
-    String id,
-  ) {
-    for (final profile in profiles) {
-      if (profile.id == id) return profile;
-    }
-    return null;
-  }
-
-  bool _sameProviderSnapshot(
-    ModelProviderProfileSummary left,
-    ModelProviderProfileSummary right,
-  ) =>
-      left.id == right.id &&
-      left.baseUrl == right.baseUrl &&
-      left.revision == right.revision &&
-      left.sourceType == right.sourceType &&
-      left.configured == right.configured;
-
   Future<void> _saveSceneBinding({
     required SceneCatalogItem scene,
     required String providerProfileId,
@@ -538,28 +328,6 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
         setState(() {
           _savingSceneIds = {..._savingSceneIds}..remove(sceneId);
         });
-      }
-    }
-  }
-
-  Future<void> _prepareSceneSelector(SceneCatalogItem scene) async {
-    final sceneId = scene.sceneId;
-    if (_loadingSceneModelIds.contains(sceneId)) {
-      return;
-    }
-    final capability = _modelCapabilityForScene(sceneId);
-    if (!_isOfficialCapabilityLoaded(capability)) {
-      setState(() {
-        _loadingSceneModelIds = {..._loadingSceneModelIds, sceneId};
-      });
-      try {
-        await _ensureOfficialCapabilityLoaded(capability);
-      } finally {
-        if (mounted) {
-          setState(() {
-            _loadingSceneModelIds = {..._loadingSceneModelIds}..remove(sceneId);
-          });
-        }
       }
     }
   }
@@ -635,7 +403,6 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
         menuMinWidth: 188,
         menuMaxWidth: 360,
         searchHint: context.trLegacy('搜索模型或服务商'),
-        onBeforeOpen: () => _prepareSceneSelector(scene),
         options: [
           for (final profile in _profiles)
             if (profile.configured && !profile.needsPresetCredentials)
@@ -677,8 +444,7 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
 
   Widget _buildDefaultSceneRow(SceneCatalogItem scene) {
     final isSaving = _isSavingScene(scene.sceneId);
-    final isLoadingModels = _loadingSceneModelIds.contains(scene.sceneId);
-    final isBusy = isSaving || isLoadingModels;
+    final isBusy = isSaving;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),

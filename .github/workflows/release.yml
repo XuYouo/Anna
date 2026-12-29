@@ -242,21 +242,21 @@ jobs:
             exit 1
           fi
 
-          printf '%s' "${RELEASE_KEYSTORE_B64}" | base64 --decode > "${RUNNER_TEMP}/release.jks"
-          chmod 600 "${RUNNER_TEMP}/release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_B64}" | base64 --decode > "${RUNNER_TEMP}/anna-release.jks"
+          chmod 600 "${RUNNER_TEMP}/anna-release.jks"
 
       - name: Build production APK and downloadable WebUI
         shell: bash
         env:
           RELEASE_REF_NAME: ${{ steps.release_ref.outputs.artifact_ref_name }}
           RELEASE_ASSET_DIR: ${{ steps.artifacts.outputs.dir }}
-          WEBCHAT_BUNDLE_URL: ${{ vars.WEBCHAT_BUNDLE_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GRADLE_OPTS: >-
             -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED
-          OMNI_RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
-          OMNI_RELEASE_STORE_PWD: ${{ secrets.RELEASE_PASSWORD }}
-          OMNI_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          OMNI_RELEASE_KEY_PWD: ${{ secrets.RELEASE_PASSWORD }}
+          ANNA_RELEASE_STORE_FILE: ${{ runner.temp }}/anna-release.jks
+          ANNA_RELEASE_STORE_PWD: ${{ secrets.RELEASE_PASSWORD }}
+          ANNA_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ANNA_RELEASE_KEY_PWD: ${{ secrets.RELEASE_PASSWORD }}
         run: |
           set -euo pipefail
 
@@ -296,25 +296,6 @@ jobs:
             ${{ steps.artifacts.outputs.dir }}/*.sha256
             ${{ steps.artifacts.outputs.dir }}/manifest.txt
 
-      - name: Upload WebUI to OmniBot website before publishing the APK
-        if: steps.release_ref.outputs.publish_release == 'true'
-        shell: bash
-        env:
-          APP_UPDATE_WORKER_URL: ${{ vars.OMNIBOT_BACKEND_URL || 'https://omnibot.omnimind.com.cn' }}
-          APP_UPDATE_WORKER_TOKEN: ${{ secrets.APP_UPDATE_WORKER_TOKEN }}
-          RELEASE_TAG_NAME: ${{ steps.release_ref.outputs.release_tag_name }}
-          RELEASE_ASSET_DIR: ${{ steps.artifacts.outputs.dir }}
-        run: |
-          set -euo pipefail
-          : "${APP_UPDATE_WORKER_TOKEN:?Missing upload token for WebUI}"
-          python3 scripts/upload_release_asset_to_worker.py \
-            --worker-url "${APP_UPDATE_WORKER_URL}" \
-            --token "${APP_UPDATE_WORKER_TOKEN}" \
-            --tag "${RELEASE_TAG_NAME}" \
-            --file "${RELEASE_ASSET_DIR}/webchat.zip" \
-            --content-type "application/zip" \
-            --sha256 "$(awk '{print $1}' "${RELEASE_ASSET_DIR}/webchat.zip.sha256")"
-
       - name: Create GitHub Release
         if: steps.release_ref.outputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
@@ -331,125 +312,3 @@ jobs:
             ${{ steps.artifacts.outputs.dir }}/webchat.zip
             ${{ steps.artifacts.outputs.dir }}/webchat.zip.sha256
             ${{ steps.artifacts.outputs.dir }}/manifest.txt
-
-      - name: Upload APKs to OmniBot website backend
-        if: steps.release_ref.outputs.publish_release == 'true'
-        shell: bash
-        env:
-          APP_UPDATE_WORKER_URL: ${{ vars.OMNIBOT_BACKEND_URL || 'https://omnibot.omnimind.com.cn' }}
-          APP_UPDATE_WORKER_TOKEN: ${{ secrets.APP_UPDATE_WORKER_TOKEN }}
-          RELEASE_TAG_NAME: ${{ steps.release_ref.outputs.release_tag_name }}
-          RELEASE_ASSET_DIR: ${{ steps.artifacts.outputs.dir }}
-          SAFE_REF_NAME: ${{ steps.release_ref.outputs.safe_ref_name }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "${APP_UPDATE_WORKER_URL}" || -z "${APP_UPDATE_WORKER_TOKEN}" ]]; then
-            echo "APP_UPDATE_WORKER_URL and APP_UPDATE_WORKER_TOKEN secrets are required to upload APKs." >&2
-            exit 1
-          fi
-
-          PYTHON_BIN=python3
-          if command -v python3.11 >/dev/null 2>&1; then
-            PYTHON_BIN=python3.11
-          fi
-
-          for edition in standard; do
-            apk_path="${RELEASE_ASSET_DIR}/OpenOmniBot-${SAFE_REF_NAME}-${edition}.apk"
-            sha_path="${apk_path}.sha256"
-            sha256="$(awk '{print $1}' "${sha_path}")"
-            sha_file_sha256="$(sha256sum "${sha_path}" | awk '{print $1}')"
-
-            "${PYTHON_BIN}" scripts/upload_release_asset_to_worker.py \
-              --worker-url "${APP_UPDATE_WORKER_URL}" \
-              --token "${APP_UPDATE_WORKER_TOKEN}" \
-              --tag "${RELEASE_TAG_NAME}" \
-              --file "${apk_path}" \
-              --content-type "application/vnd.android.package-archive" \
-              --sha256 "${sha256}"
-
-            "${PYTHON_BIN}" scripts/upload_release_asset_to_worker.py \
-              --worker-url "${APP_UPDATE_WORKER_URL}" \
-              --token "${APP_UPDATE_WORKER_TOKEN}" \
-              --tag "${RELEASE_TAG_NAME}" \
-              --file "${sha_path}" \
-              --content-type "text/plain; charset=utf-8" \
-              --sha256 "${sha_file_sha256}"
-          done
-
-      - name: Publish release tag to OmniBot website backend
-        if: steps.release_ref.outputs.publish_release == 'true'
-        shell: bash
-        env:
-          APP_UPDATE_WORKER_URL: ${{ vars.OMNIBOT_BACKEND_URL || 'https://omnibot.omnimind.com.cn' }}
-          APP_UPDATE_WORKER_TOKEN: ${{ secrets.APP_UPDATE_WORKER_TOKEN }}
-          RELEASE_TAG_NAME: ${{ steps.release_ref.outputs.release_tag_name }}
-          RELEASE_TRACK: ${{ steps.release_mode.outputs.track }}
-          RELEASE_DRAFT: ${{ steps.release_mode.outputs.draft }}
-          RELEASE_PRERELEASE: ${{ steps.release_mode.outputs.prerelease }}
-          RELEASE_ASSET_DIR: ${{ steps.artifacts.outputs.dir }}
-          SAFE_REF_NAME: ${{ steps.release_ref.outputs.safe_ref_name }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "${APP_UPDATE_WORKER_URL}" || -z "${APP_UPDATE_WORKER_TOKEN}" ]]; then
-            echo "APP_UPDATE_WORKER_URL and APP_UPDATE_WORKER_TOKEN secrets are required to publish update metadata." >&2
-            exit 1
-          fi
-
-          PYTHON_BIN=python3
-          if command -v python3.11 >/dev/null 2>&1; then
-            PYTHON_BIN=python3.11
-          fi
-
-          payload_file="${RUNNER_TEMP}/app-update-worker-payload.json"
-          "${PYTHON_BIN}" - <<'PY' > "${payload_file}"
-          import json
-          import os
-          import time
-          from pathlib import Path
-
-          tag = os.environ["RELEASE_TAG_NAME"]
-          safe_ref = os.environ["SAFE_REF_NAME"]
-          github_repo = os.environ["GITHUB_REPOSITORY"]
-          asset_dir = Path(os.environ["RELEASE_ASSET_DIR"])
-
-          def env_bool(name):
-              return os.environ.get(name, "").lower() == "true"
-
-          def apk_asset(edition):
-              name = f"OpenOmniBot-{safe_ref}-{edition}.apk"
-              apk_path = asset_dir / name
-              sha256 = (asset_dir / f"{name}.sha256").read_text(encoding="utf-8").split()[0]
-              return {
-                  "name": name,
-                  "githubDownloadUrl": f"https://github.com/{github_repo}/releases/download/{tag}/{name}",
-                  "sha256": sha256,
-                  "size": apk_path.stat().st_size,
-              }
-
-          payload = {
-              "tag": tag,
-              "track": os.environ["RELEASE_TRACK"],
-              "draft": env_bool("RELEASE_DRAFT"),
-              "prerelease": env_bool("RELEASE_PRERELEASE"),
-              "publishedAt": int(time.time() * 1000),
-              "releaseUrl": f"https://github.com/{github_repo}/releases/tag/{tag}",
-              # releaseNotes is intentionally omitted: the worker keeps the
-              # changelog curated in the admin console (/admin) across republishes.
-              "assets": [
-                  apk_asset("standard"),
-              ],
-          }
-          print(json.dumps(payload, ensure_ascii=False))
-          PY
-
-          api_url="${APP_UPDATE_WORKER_URL%/}"
-          api_url="${api_url%/updates}"
-          api_url="${api_url%/admin/releases}/admin/releases"
-
-          curl --fail --show-error --silent --location \
-            --request POST "${api_url}" \
-            --header "Authorization: Bearer ${APP_UPDATE_WORKER_TOKEN}" \
-            --header "Content-Type: application/json" \
-            --data-binary @"${payload_file}"

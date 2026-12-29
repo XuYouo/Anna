@@ -2,17 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/services/scene_model_config_service.dart';
 
 void main() {
-  test('official GUI model is disabled by default', () {
-    expect(const SceneOperationConfig().useOfficialService, isFalse);
-    expect(SceneOperationConfig.fromMap(null).useOfficialService, isFalse);
-    expect(SceneOperationConfig.fromMap(const {}).useOfficialService, isFalse);
-  });
-
-  test('official GUI model remains available as explicit opt in', () {
-    final config = SceneOperationConfig.fromMap(const {
-      'useOfficialService': true,
+  test('scene model binding parses BYOK profile and model', () {
+    final binding = SceneModelBindingEntry.fromMap(const {
+      'sceneId': 'scene.dispatch.model',
+      'providerProfileId': 'provider-1',
+      'modelId': 'deepseek-chat',
     });
 
-    expect(config.useOfficialService, isTrue);
+    expect(binding.sceneId, 'scene.dispatch.model');
+    expect(binding.providerProfileId, 'provider-1');
+    expect(binding.modelId, 'deepseek-chat');
+  });
+
+  test('scene model binding defaults missing fields to empty strings', () {
+    expect(SceneModelBindingEntry.fromMap(null).sceneId, isEmpty);
+    expect(
+      SceneModelBindingEntry.fromMap(const {}).providerProfileId,
+      isEmpty,
+    );
+    expect(SceneModelBindingEntry.fromMap(const {}).modelId, isEmpty);
   });
 }

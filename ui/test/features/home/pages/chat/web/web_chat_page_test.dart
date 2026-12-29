@@ -17,7 +17,6 @@ import 'package:ui/web_main.dart' show WebChatApp;
 const bootstrap = <String, dynamic>{
   'agentProfiles': [
     {'id': 'xiaowan-acp', 'name': '小万', 'enabled': true},
-    {'id': 'na-cloud', 'name': 'Na', 'enabled': true},
   ],
   'retiredAgentIds': ['retired'],
 };
@@ -178,7 +177,7 @@ void main() {
   test(
     'draft admits only one prompt, preserves owner, no replay after failure',
     () async {
-      chats.chooseAgent('na-cloud');
+      chats.chooseAgent('codex-acp');
       final sent = api.sending = Completer<void>();
       final first = chats.send('hello', [
         {'fileName': 'x.png', 'dataUrl': 'data:image/png;base64,AA=='},
@@ -188,32 +187,13 @@ void main() {
       sent.complete();
       expect(await first, isTrue);
       final run = api.calls.singleWhere((c) => c.$2.endsWith('/runs'));
-      expect(run.$3!['agentId'], 'na-cloud');
+      expect(run.$3!['agentId'], 'codex-acp');
       expect(run.$3!['attachments'], hasLength(1));
       api.fail = true;
       expect(await chats.send('test', []), isFalse);
       expect(chats.error, 'not admitted');
       expect(api.calls.where((c) => c.$2.endsWith('/runs')), hasLength(2));
       expect(api.calls.where((c) => c.$1 == 'DELETE'), isEmpty);
-    },
-  );
-
-  test(
-    'Na owner change evicts stale views and ignores a late response',
-    () async {
-      api.rows[0] = thread(1, agent: 'na-cloud');
-      await chats.refresh();
-      final stale = api.pending = Completer();
-      chats.select(chats.conversations.first);
-      api.rows.removeAt(0);
-      chats.event('conversation_updated', {
-        'reason': 'na_history_owner_changed',
-      });
-      stale.complete(snapshot('private'));
-      await Future<void>.delayed(Duration.zero);
-      expect(chats.selected, isNull);
-      expect(chats.runtime, isNull);
-      expect(chats.conversations.single.id, 2);
     },
   );
 

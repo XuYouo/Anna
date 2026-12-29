@@ -360,7 +360,9 @@ mixin _ChatInputAreaComposerMixin on _ChatInputAreaStateBase {
       hasExternalPayload: widget.hasExternalSendPayload,
       hasTextOverride: widget.controller.text.trim().isNotEmpty,
     );
-    final canTap = action != ChatComposerPrimaryAction.disabled;
+    final canTap =
+        action != ChatComposerPrimaryAction.disabled &&
+        (action != ChatComposerPrimaryAction.send || widget.sendEnabled);
     final icon = widget.minimalComposer
         ? DecoratedBox(
             decoration: BoxDecoration(
@@ -390,7 +392,11 @@ mixin _ChatInputAreaComposerMixin on _ChatInputAreaStateBase {
       curve: _buttonAnimationCurve,
       opacity: canTap ? 1 : 0.38,
       child: IconButton(
-        key: const ValueKey('chat-input-send-or-stop-button'),
+        key: action == ChatComposerPrimaryAction.cancel
+            ? (widget.stopButtonKey ??
+                  const ValueKey('chat-input-send-or-stop-button'))
+            : (widget.sendButtonKey ??
+                  const ValueKey('chat-input-send-or-stop-button')),
         tooltip: action == ChatComposerPrimaryAction.cancel
             ? (Localizations.localeOf(context).languageCode == 'en'
                   ? 'Stop'

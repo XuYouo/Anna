@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import cn.com.omnimind.baselib.util.OmniLog
 import cn.com.omnimind.bot.mcp.WebChatRoutes.respondJson
-import cn.com.omnimind.bot.update.AppUpdateManager
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -46,7 +45,6 @@ object WebChatStaticHandler {
         return WebChatBundleStore(
             root = File(app.noBackupFilesDir, "webchat"),
             manifest = { app.assets.open("webchat-bundle.json").bufferedReader().use { it.readText() } },
-            downloadSource = { AppUpdateManager.getApkDownloadSource(app) },
             openAsset = { app.assets.open(it) },
             download = { url ->
                 val network = app.getSystemService(ConnectivityManager::class.java)

@@ -263,7 +263,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get settingsWebUiRetryHint =>
-      'تحقق من الاتصال ومساحة التخزين أو غيّر مصدر تنزيل حزمة التطبيق.';
+      'تحقق من الاتصال ومساحة التخزين ثم حاول مرة أخرى.';
 
   @override
   String get settingsWebUiPrevious => 'لا يزال الإصدار المحفوظ متاحًا.';
@@ -1490,32 +1490,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get aboutPreferencesSectionTitle => 'التحديث والاختبار';
-
-  @override
-  String get aboutApkSourceTitle => 'مصدر تنزيل APK';
-
-  @override
-  String get aboutApkSourceDescription =>
-      'اختر مصدر تنزيل تحديثات التطبيق وواجهة الويب للخدمة المحلية.';
-
-  @override
-  String get aboutApkSourceDisclaimer =>
-      'باستخدامك هذا التطبيق، فإنك توافق على سياسة الخصوصية الخاصة بنا وتوافق على جمع معلومات استخدام مجهولة المصدر عبر خادم الموقع مفتوح المصدر للمساعدة في تحسين البرنامج. تتحمل وحدك مسؤولية أي خسارة أو عواقب تنشأ عن استخدامك للتطبيق.';
-
-  @override
-  String get aboutApkSourceOptionCnb => 'موقع Omnibot';
-
-  @override
-  String get aboutApkSourceOptionCnbDescription => 'مُستضاف عبر موقع Omnibot';
-
-  @override
-  String get aboutApkSourceOptionGithub => 'GitHub';
-
-  @override
-  String get aboutApkSourceOptionGithubDescription => 'مصدر الإصدارات الرسمي';
-
-  @override
-  String get aboutApkSourceSwitchFailed => 'فشل تبديل مصدر تنزيل APK';
 
   @override
   String get aboutUpdateHintDefault =>

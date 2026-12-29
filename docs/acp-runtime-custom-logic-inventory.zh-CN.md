@@ -300,7 +300,7 @@ ACP Item / artifact 原文
 | 领域 | 位置 | 现有自定义逻辑 | 处理建议 |
 |---|---|---|---|
 | 记忆 | `WorkspaceMemoryService.kt`、`MemoryToolHandler.kt`、`MemoryIndex.kt`、`PlatformEmbeddingGateway.kt` | embedding/rollup 开关；rollup 每次最多 8 个候选；memory 查询的 `limit` 可选、省略时不设宿主静态上限；embedding input 8,000、vector 8,192、response 2 MiB；自动夜间 rollup | 保留 memory 功能但独立；配置归到 typed `MemoryConfig`，embedding/rollup 的 Provider 解析归 Provider。不要放进 ACP Agent profile。 |
-| 技能 | `AgentSkillRuntime.kt` | builtin/official/user 三来源；GitHub/CNB 固定仓库；registry 文件；退休 `hatch-pet`；skill id regex；安装/删除状态 | 技能目录应是外部/资产 catalog；固定仓库 URL 不应散落 Kotlin。技能生命周期不等于 ACP turn。 |
+| 技能 | `AgentSkillRuntime.kt` | builtin/official/user 三来源；GitHub 固定仓库；registry 文件；退休 `hatch-pet`；skill id regex；安装/删除状态 | 技能目录应是外部/资产 catalog；固定仓库 URL 不应散落 Kotlin。技能生命周期不等于 ACP turn。 |
 | 技能自诊断 | `SelfImprovingSkillFailureHook.kt` | 自动写 `ERRORS.md`、失败摘要、引导和历史条目限制 | 若长期规则允许自改进，保留为 skill domain；从 Agent 主循环移出，不让它改变 ACP 完成状态。 |
 | 子 Agent | `SubagentProfile.kt`、`SubagentDispatcher.kt`、`SubagentToolHandler.kt` | 固定 persona/profile；并发由请求参数或本次 task 数决定 | 通用角色继承父目录，专职角色保留职责对应的权限范围；复用原工具参数校验和父 ACP 审批入口，不增设业务生命周期或运行预算。 |
 | 计划任务 | `WorkspaceScheduledTaskScheduler.kt` | Native SharedPreferences 与 FlutterSharedPreferences 双写/迁移；scheduled task mode；时间解析和 fallback | 合并成一个 Task scheduler store；不要并入 ACP config。任务触发后再创建 canonical conversation/turn。 |

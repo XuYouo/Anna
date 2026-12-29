@@ -48,6 +48,19 @@ class ChatInputWrapper extends StatelessWidget {
   onAgentPermissionModeChanged;
   final bool useIndependentSendButton;
   final bool translucent;
+  final EdgeInsetsGeometry? padding;
+  final bool enabled;
+  final String? hintText;
+  final bool? useKeyboardNewlineOverride;
+  final Key? textFieldKey;
+  final Key? addButtonKey;
+  final bool compactAddDirectlyPicks;
+  final Key? sendButtonKey;
+  final Key? stopButtonKey;
+  final bool sendEnabled;
+  final double? attachmentPreviewHeight;
+  final ChatInputAttachmentTileBuilder? attachmentTileBuilder;
+  final bool expandMinimalComposer;
 
   const ChatInputWrapper({
     super.key,
@@ -96,6 +109,19 @@ class ChatInputWrapper extends StatelessWidget {
     this.onAgentPermissionModeChanged,
     this.useIndependentSendButton = true,
     this.translucent = false,
+    this.padding,
+    this.enabled = true,
+    this.hintText,
+    this.useKeyboardNewlineOverride,
+    this.textFieldKey,
+    this.addButtonKey,
+    this.compactAddDirectlyPicks = false,
+    this.sendButtonKey,
+    this.stopButtonKey,
+    this.sendEnabled = true,
+    this.attachmentPreviewHeight,
+    this.attachmentTileBuilder,
+    this.expandMinimalComposer = false,
   });
 
   @override
@@ -111,7 +137,7 @@ class ChatInputWrapper extends StatelessWidget {
       );
     }
     return Container(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+      padding: padding ?? const EdgeInsets.fromLTRB(24, 8, 24, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,6 +188,18 @@ class ChatInputWrapper extends StatelessWidget {
             onAgentPermissionModeChanged: onAgentPermissionModeChanged,
             onInputHeightChanged: onInputHeightChanged,
             useIndependentSendButton: useIndependentSendButton,
+            enabled: enabled,
+            hintText: hintText,
+            useKeyboardNewlineOverride: useKeyboardNewlineOverride,
+            textFieldKey: textFieldKey,
+            addButtonKey: addButtonKey,
+            compactAddDirectlyPicks: compactAddDirectlyPicks,
+            sendButtonKey: sendButtonKey,
+            stopButtonKey: stopButtonKey,
+            sendEnabled: sendEnabled,
+            attachmentPreviewHeight: attachmentPreviewHeight,
+            attachmentTileBuilder: attachmentTileBuilder,
+            expandMinimalComposer: expandMinimalComposer,
           ),
         ],
       ),

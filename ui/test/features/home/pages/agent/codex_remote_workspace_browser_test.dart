@@ -14,7 +14,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('Na reuses workspace browsing with an explicit cloud owner', (
+  testWidgets('workspace browser uses the explicit Agent owner', (
     tester,
   ) async {
     final calls = <MethodCall>[];
@@ -26,13 +26,13 @@ void main() {
           'path': '/workspace/result.md',
           'name': 'result.md',
           'previewKind': 'text',
-          'content': 'Na cloud result',
+          'content': 'Remote result',
         };
       return {
         'ok': true,
         'path': '/workspace',
         'cwd': '/workspace',
-        'workspaceOwner': 'na:alice:cloud:',
+        'workspaceOwner': 'remote:alice:',
         'entries': [
           {'name': 'result.md', 'path': '/workspace/result.md', 'type': 'file'},
         ],
@@ -43,7 +43,7 @@ void main() {
         home: Scaffold(
           body: CodexRemoteWorkspaceBrowser(
             workspacePath: '/workspace',
-            agentId: 'na-cloud',
+            agentId: 'codex-remote',
             allowFileMutations: false,
           ),
         ),
@@ -51,7 +51,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(calls.single.arguments, {
-      'agentId': 'na-cloud',
+      'agentId': 'codex-remote',
       'remoteCwd': '/workspace',
       'path': '/workspace',
     });
@@ -63,13 +63,13 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(calls.last.method, 'config/remote/fs/read');
-    expect((calls.last.arguments as Map)['agentId'], 'na-cloud');
-    expect((calls.last.arguments as Map)['workspaceOwner'], 'na:alice:cloud:');
-    expect(find.textContaining('Na cloud result'), findsWidgets);
+    expect((calls.last.arguments as Map)['agentId'], 'codex-remote');
+    expect((calls.last.arguments as Map)['workspaceOwner'], 'remote:alice:');
+    expect(find.textContaining('Remote result'), findsWidgets);
   });
 
   for (final action in ['Rename', 'Delete']) {
-    testWidgets('Na $action retains the listing owner across confirmation', (
+    testWidgets('$action retains the listing owner across confirmation', (
       tester,
     ) async {
       final mutations = <MethodCall>[];
@@ -82,7 +82,7 @@ void main() {
           'ok': true,
           'path': '/workspace',
           'cwd': '/workspace',
-          'workspaceOwner': 'na:alice:cloud:',
+          'workspaceOwner': 'remote:alice:',
           'entries': [
             {
               'name': 'report.txt',
@@ -97,7 +97,7 @@ void main() {
           home: Scaffold(
             body: CodexRemoteWorkspaceBrowser(
               workspacePath: '/workspace',
-              agentId: 'na-cloud',
+              agentId: 'codex-remote',
             ),
           ),
         ),
@@ -118,7 +118,7 @@ void main() {
       expect(mutations, hasLength(1));
       expect(
         (mutations.single.arguments as Map)['workspaceOwner'],
-        'na:alice:cloud:',
+        'remote:alice:',
       );
       expect(
         mutations.single.method,
@@ -136,7 +136,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       final owner = (call.arguments as Map)['agentId'] as String?;
       owners.add(owner);
-      final name = owner == 'na-cloud' ? 'cloud.md' : 'bridge.md';
+      final name = owner == 'codex-remote' ? 'remote.md' : 'bridge.md';
       return {
         'ok': true,
         'path': '/workspace',
@@ -154,14 +154,14 @@ void main() {
         ),
       ),
     );
-    await tester.pumpWidget(browser('codex-remote'));
+    await tester.pumpWidget(browser('xiaowan-acp'));
     await tester.pumpAndSettle();
     expect(find.text('bridge.md'), findsOneWidget);
-    await tester.pumpWidget(browser('na-cloud'));
+    await tester.pumpWidget(browser('codex-remote'));
     await tester.pumpAndSettle();
-    expect(owners, ['codex-remote', 'na-cloud']);
+    expect(owners, ['xiaowan-acp', 'codex-remote']);
     expect(find.text('bridge.md'), findsNothing);
-    expect(find.text('cloud.md'), findsOneWidget);
+    expect(find.text('remote.md'), findsOneWidget);
   });
 
   testWidgets('loads remote Codex workspace entries from bridge list API', (

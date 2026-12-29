@@ -1,6 +1,5 @@
 package cn.com.omnimind.bot.mcp
 
-import cn.com.omnimind.bot.update.ApkDownloadSource
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.gson.gson
 import io.ktor.server.application.call
@@ -49,7 +48,7 @@ class WebChatStaticHandlerTest {
         val scope = this
         var downloads = 0
         var apkImages = 0
-        val install = WebChatBundleStore(temp.root, { descriptor }, { ApkDownloadSource.WORKER }, {
+        val install = WebChatBundleStore(temp.root, { descriptor }, {
             check(it.startsWith("flutter_assets/assets/"))
             apkImages++
             File(merged, it).inputStream()
@@ -61,7 +60,6 @@ class WebChatStaticHandlerTest {
         assertEquals(1, downloads)
         assertTrue(apkImages > 0)
         val restart = WebChatBundleStore(temp.root, { descriptor },
-            { ApkDownloadSource.GITHUB },
             { error("Unexpected APK access after restart") },
             { error("Unexpected download after restart") },
             { throw it },
@@ -110,7 +108,7 @@ class WebChatStaticHandlerTest {
         var downloads = 0
         val paused = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val store = WebChatBundleStore(temp.root, { zip.descriptor() }, { ApkDownloadSource.WORKER }, { error("asset") }, {
+        val store = WebChatBundleStore(temp.root, { zip.descriptor() }, { error("asset") }, {
             downloads++
             object : ByteArrayInputStream(zip) {
                 override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
@@ -179,7 +177,7 @@ class WebChatStaticHandlerTest {
     fun failedDownloadStopsRefreshAndAnonymousRetryIsDenied() = runBlocking {
         val scope = this
         var downloads = 0
-        val store = WebChatBundleStore(temp.root, { webZip().descriptor() }, { ApkDownloadSource.GITHUB }, { error("asset") }, {
+        val store = WebChatBundleStore(temp.root, { webZip().descriptor() }, { error("asset") }, {
             downloads++
             throw IOException("offline")
         })
@@ -195,7 +193,7 @@ class WebChatStaticHandlerTest {
             val error = get(host)
             assertEquals(503, error.code)
             assertTrue(error.body.contains("重试下载"))
-            assertTrue(error.body.contains("安装包下载源"))
+            assertFalse(error.body.contains("安装包下载源"))
             assertFalse(error.body.contains("http-equiv=\"refresh\""))
             assertTrue(get(host + "progress").body.contains("\"failed\""))
             assertEquals(401, get(host + "retry", method = "POST").code)

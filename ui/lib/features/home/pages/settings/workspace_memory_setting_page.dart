@@ -238,23 +238,18 @@ class _WorkspaceMemorySettingPageState extends State<WorkspaceMemorySettingPage>
                             : context.l10n.workspaceEmbeddingNotReady,
                         value: _embeddingEnabled,
                         onChanged: _toggleEmbedding,
-                        footer: _embeddingConfig?.usesPlatform == true
-                            ? null
-                            : TextButton(
-                                style: TextButton.styleFrom(
-                                  foregroundColor: palette.accentPrimary,
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size(0, 30),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () {
-                                  GoRouterManager.push(
-                                    '/home/scene_model_setting',
-                                  );
-                                },
-                                child: Text(context.l10n.workspaceGoToConfig),
-                              ),
+                        footer: TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: palette.accentPrimary,
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            GoRouterManager.push('/home/scene_model_setting');
+                          },
+                          child: Text(context.l10n.workspaceGoToConfig),
+                        ),
                       ),
                       _buildSwitchCard(
                         icon: LucideIcons.moonStar,

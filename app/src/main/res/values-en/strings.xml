@@ -46,8 +46,6 @@
     <!-- App Update -->
     <string name="update_no_version_available">No new version available to install.</string>
     <string name="update_cloud_service_policy_invalid">Cloud service version policy is invalid, please try again later</string>
-    <string name="update_cloud_service_check_failed">Unable to verify cloud service minimum version, please connect to the network and check for updates</string>
-    <string name="update_version_too_old">Current version is too old, please upgrade to v%s or higher to use account and official cloud services</string>
     <!-- Permissions -->
     <string name="permission_accessibility">Accessibility</string>
     <string name="permission_overlay">Overlay</string>

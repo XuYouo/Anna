@@ -30,6 +30,9 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
   double? _hdPadLastLayoutWidth;
   double? _hdPadPaneDragStartWidth;
   double _hdPadPaneDragDelta = 0;
+  bool _hdPadDesktopChrome = false;
+  static const double _kHdPadDesktopDividerWidth = 1;
+  static const double _kHdPadDesktopDividerHitWidth = 9;
   static const double _kHdPadPaneCollapseWidthRatio = 0.12;
   static const double _kHdPadPaneCollapseMinWidthFactor = 0.72;
   void loadHdPadPanePreferences() {
@@ -63,16 +66,22 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
   }
 
   HdPadPaneLayout currentPadLayout({double? availableWidth}) {
+    final horizontalPad = _hdPadDesktopChrome
+        ? 0.0
+        : chatTabletHorizontalPadding * 2;
     return _hdPadPaneLayoutResolver.resolve(
       availableWidth ??
           _hdPadLastLayoutWidth ??
           MediaQuery.sizeOf(context).width -
               MediaQuery.viewPaddingOf(context).horizontal -
-              chatTabletHorizontalPadding * 2,
+              horizontalPad,
       preferredLeftWidth: _hdPadLeftPaneWidth,
       preferredRightWidth: _hdPadRightPaneWidth,
       collapseLeftPane: _hdPadLeftPaneCollapsed,
       collapseRightPane: _hdPadRightPaneCollapsed,
+      dividerWidth: _hdPadDesktopChrome
+          ? _kHdPadDesktopDividerWidth
+          : HdPadPaneLayoutResolver.dividerHitWidth,
     );
   }
 
@@ -124,10 +133,15 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
     chat,
     required Widget Function() workspace,
     bool backgroundActive = false,
+    bool desktopChrome = false,
   }) {
-    const shellPadding = EdgeInsets.symmetric(
-      horizontal: chatTabletHorizontalPadding,
-    );
+    _hdPadDesktopChrome = desktopChrome;
+    final shellPadding = desktopChrome
+        ? EdgeInsets.zero
+        : const EdgeInsets.symmetric(horizontal: chatTabletHorizontalPadding);
+    final effectiveDividerWidth = desktopChrome
+        ? _kHdPadDesktopDividerWidth
+        : HdPadPaneLayoutResolver.dividerHitWidth;
     return LayoutBuilder(
       builder: (context, constraints) {
         final availableWidth = math
@@ -137,11 +151,13 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
           availableWidth,
           preferredLeftWidth: _hdPadLeftPaneWidth,
           collapseRightPane: true,
+          dividerWidth: effectiveDividerWidth,
         );
         final expandedRight = _hdPadPaneLayoutResolver.resolve(
           availableWidth,
           preferredRightWidth: _hdPadRightPaneWidth,
           collapseLeftPane: true,
+          dividerWidth: effectiveDividerWidth,
         );
         final layout = _hdPadPaneLayoutResolver.resolve(
           availableWidth,
@@ -149,6 +165,7 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
           preferredRightWidth: _hdPadRightPaneWidth,
           collapseLeftPane: _hdPadLeftPaneCollapsed,
           collapseRightPane: _hdPadRightPaneCollapsed,
+          dividerWidth: effectiveDividerWidth,
         );
         final leftHidden = layout.leftWidth == 0;
         final rightHidden = layout.rightWidth == 0;
@@ -184,6 +201,189 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
             ? Duration.zero
             : const Duration(milliseconds: 280);
         const paneCurve = Curves.easeInOutCubic;
+        ChatPaneResizeHandle buildLeftHandle() => ChatPaneResizeHandle(
+          key: const ValueKey('chat-conversation-resize-handle'),
+          label: LegacyTextLocalizer.isEnglish
+              ? 'Conversation sidebar width'
+              : '会话侧栏宽度',
+          hint: LegacyTextLocalizer.isEnglish
+              ? 'Drag or use arrow keys to resize. Double-tap or press Enter to collapse.'
+              : '拖动或按左右方向键调整，双击或按回车收起',
+          width: desktopChrome
+              ? _kHdPadDesktopDividerHitWidth
+              : HdPadPaneLayoutResolver.dividerHitWidth,
+          paneWidth: layout.leftWidth,
+          viewportWidth: availableWidth,
+          desktopStyle: desktopChrome,
+          onCollapse: toggleHdPadLeftPaneCollapsed,
+          onDragStart: () {
+            setState(() {
+              isHdPadPaneDragging = true;
+              _hdPadPaneDragStartWidth = layout.leftWidth;
+              _hdPadPaneDragDelta = 0;
+            });
+          },
+          onDragUpdate: (delta) {
+            _hdPadPaneDragDelta += delta;
+            final nextWidth =
+                (_hdPadPaneDragStartWidth ?? layout.leftWidth) +
+                _hdPadPaneDragDelta;
+            final shouldCollapse = nextWidth <= leftCollapseThreshold;
+            setState(() {
+              if (shouldCollapse) {
+                _hdPadLeftPaneCollapsed = true;
+                resetHdPadPaneDragState();
+              } else {
+                _hdPadLeftPaneCollapsed = false;
+                _hdPadLeftPaneWidth = nextWidth;
+              }
+            });
+            if (shouldCollapse) {
+              persistHdPadPanePreferences();
+            }
+          },
+          onDragEnd: () {
+            setState(resetHdPadPaneDragState);
+            persistHdPadPanePreferences();
+          },
+        );
+
+        ChatPaneResizeHandle buildRightHandle() => ChatPaneResizeHandle(
+          key: const ValueKey('chat-workspace-resize-handle'),
+          label: LegacyTextLocalizer.isEnglish ? 'Workspace width' : '工作区宽度',
+          hint: LegacyTextLocalizer.isEnglish
+              ? 'Drag or use arrow keys to resize. Double-tap or press Enter to collapse.'
+              : '拖动或按左右方向键调整，双击或按回车收起',
+          width: desktopChrome
+              ? _kHdPadDesktopDividerHitWidth
+              : HdPadPaneLayoutResolver.dividerHitWidth,
+          paneWidth: layout.rightWidth,
+          viewportWidth: availableWidth,
+          leadingPane: false,
+          desktopStyle: desktopChrome,
+          onCollapse: toggleHdPadRightPaneCollapsed,
+          onDragStart: () {
+            setState(() {
+              isHdPadPaneDragging = true;
+              _hdPadPaneDragStartWidth = layout.rightWidth;
+              _hdPadPaneDragDelta = 0;
+            });
+          },
+          onDragUpdate: (delta) {
+            _hdPadPaneDragDelta += delta;
+            final nextWidth =
+                (_hdPadPaneDragStartWidth ?? layout.rightWidth) -
+                _hdPadPaneDragDelta;
+            final shouldCollapse = nextWidth <= rightCollapseThreshold;
+            setState(() {
+              if (shouldCollapse) {
+                _hdPadRightPaneCollapsed = true;
+                resetHdPadPaneDragState();
+              } else {
+                _hdPadRightPaneCollapsed = false;
+                _hdPadRightPaneWidth = nextWidth;
+              }
+            });
+            if (shouldCollapse) {
+              persistHdPadPanePreferences();
+            }
+          },
+          onDragEnd: () {
+            setState(resetHdPadPaneDragState);
+            persistHdPadPanePreferences();
+          },
+        );
+
+        final panesRow = Row(
+          children: [
+            AnimatedContainer(
+              duration: paneDuration,
+              curve: paneCurve,
+              width: layout.leftWidth,
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.centerLeft,
+                  minWidth: leftContentWidth,
+                  maxWidth: leftContentWidth,
+                  child: SizedBox(
+                    width: leftContentWidth,
+                    child: _ChatPaneVisibility(
+                      hidden: leftHidden,
+                      child: AnimatedSlide(
+                        duration: paneDuration,
+                        curve: Curves.easeInOutCubic,
+                        offset: leftHidden
+                            ? const Offset(-0.08, 0)
+                            : Offset.zero,
+                        child: ClipRect(child: conversations(leftHidden)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            AnimatedContainer(
+              duration: paneDuration,
+              curve: paneCurve,
+              width: leftHidden ? 0 : effectiveDividerWidth,
+              child: leftHidden || desktopChrome
+                  ? const SizedBox.shrink()
+                  : buildLeftHandle(),
+            ),
+            AnimatedContainer(
+              duration: paneDuration,
+              curve: paneCurve,
+              width: layout.centerWidth,
+              child: ClipRect(
+                child: LayoutBuilder(
+                  builder: (context, paneConstraints) {
+                    return chat(
+                      context,
+                      paneConstraints,
+                      leftHidden,
+                      rightHidden,
+                    );
+                  },
+                ),
+              ),
+            ),
+            AnimatedContainer(
+              duration: paneDuration,
+              curve: paneCurve,
+              width: rightHidden ? 0 : effectiveDividerWidth,
+              child: rightHidden || desktopChrome
+                  ? const SizedBox.shrink()
+                  : buildRightHandle(),
+            ),
+            AnimatedContainer(
+              duration: paneDuration,
+              curve: paneCurve,
+              width: layout.rightWidth,
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.centerRight,
+                  minWidth: rightContentWidth,
+                  maxWidth: rightContentWidth,
+                  child: SizedBox(
+                    width: rightContentWidth,
+                    child: _ChatPaneVisibility(
+                      hidden: rightHidden,
+                      child: AnimatedSlide(
+                        duration: paneDuration,
+                        curve: Curves.easeInOutCubic,
+                        offset: rightHidden
+                            ? const Offset(0.08, 0)
+                            : Offset.zero,
+                        child: ClipRect(child: workspace()),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+
         return ColoredBox(
           // The panes share one canvas, including a single tint over wallpaper.
           // Their content stays clipped while resizing, without separate cards.
@@ -196,189 +396,46 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
               : context.omniPalette.pageBackground,
           child: Padding(
             padding: shellPadding,
-            child: Row(
-              children: [
-                AnimatedContainer(
-                  duration: paneDuration,
-                  curve: paneCurve,
-                  width: layout.leftWidth,
-                  child: ClipRect(
-                    child: OverflowBox(
-                      alignment: Alignment.centerLeft,
-                      minWidth: leftContentWidth,
-                      maxWidth: leftContentWidth,
-                      child: SizedBox(
-                        width: leftContentWidth,
-                        child: _ChatPaneVisibility(
-                          hidden: leftHidden,
-                          child: AnimatedSlide(
-                            duration: paneDuration,
-                            curve: Curves.easeInOutCubic,
-                            offset: leftHidden
-                                ? const Offset(-0.08, 0)
-                                : Offset.zero,
-                            child: ClipRect(child: conversations(leftHidden)),
+            child: desktopChrome
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      panesRow,
+                      if (!leftHidden)
+                        AnimatedPositioned(
+                          duration: paneDuration,
+                          curve: paneCurve,
+                          left: math.max(
+                            0.0,
+                            layout.leftWidth -
+                                (_kHdPadDesktopDividerHitWidth -
+                                        _kHdPadDesktopDividerWidth) /
+                                    2,
                           ),
+                          top: 0,
+                          bottom: 0,
+                          width: _kHdPadDesktopDividerHitWidth,
+                          child: buildLeftHandle(),
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-                AnimatedContainer(
-                  duration: paneDuration,
-                  curve: paneCurve,
-                  width: leftHidden
-                      ? 0
-                      : HdPadPaneLayoutResolver.dividerHitWidth,
-                  child: leftHidden
-                      ? const SizedBox.shrink()
-                      : ChatPaneResizeHandle(
-                          key: const ValueKey(
-                            'chat-conversation-resize-handle',
+                      if (!rightHidden)
+                        AnimatedPositioned(
+                          duration: paneDuration,
+                          curve: paneCurve,
+                          right: math.max(
+                            0.0,
+                            layout.rightWidth -
+                                (_kHdPadDesktopDividerHitWidth -
+                                        _kHdPadDesktopDividerWidth) /
+                                    2,
                           ),
-                          label: LegacyTextLocalizer.isEnglish
-                              ? 'Conversation sidebar width'
-                              : '会话侧栏宽度',
-                          hint: LegacyTextLocalizer.isEnglish
-                              ? 'Drag or use arrow keys to resize. Double-tap or press Enter to collapse.'
-                              : '拖动或按左右方向键调整，双击或按回车收起',
-                          width: HdPadPaneLayoutResolver.dividerHitWidth,
-                          paneWidth: layout.leftWidth,
-                          viewportWidth: availableWidth,
-                          onCollapse: toggleHdPadLeftPaneCollapsed,
-                          onDragStart: () {
-                            setState(() {
-                              isHdPadPaneDragging = true;
-                              _hdPadPaneDragStartWidth = layout.leftWidth;
-                              _hdPadPaneDragDelta = 0;
-                            });
-                          },
-                          onDragUpdate: (delta) {
-                            _hdPadPaneDragDelta += delta;
-                            final nextWidth =
-                                (_hdPadPaneDragStartWidth ?? layout.leftWidth) +
-                                _hdPadPaneDragDelta;
-                            final shouldCollapse =
-                                nextWidth <= leftCollapseThreshold;
-                            setState(() {
-                              if (shouldCollapse) {
-                                _hdPadLeftPaneCollapsed = true;
-                                resetHdPadPaneDragState();
-                              } else {
-                                _hdPadLeftPaneCollapsed = false;
-                                _hdPadLeftPaneWidth = nextWidth;
-                              }
-                            });
-                            if (shouldCollapse) {
-                              persistHdPadPanePreferences();
-                            }
-                          },
-                          onDragEnd: () {
-                            setState(resetHdPadPaneDragState);
-                            persistHdPadPanePreferences();
-                          },
+                          top: 0,
+                          bottom: 0,
+                          width: _kHdPadDesktopDividerHitWidth,
+                          child: buildRightHandle(),
                         ),
-                ),
-                AnimatedContainer(
-                  duration: paneDuration,
-                  curve: paneCurve,
-                  width: layout.centerWidth,
-                  child: ClipRect(
-                    child: LayoutBuilder(
-                      builder: (context, paneConstraints) {
-                        return chat(
-                          context,
-                          paneConstraints,
-                          leftHidden,
-                          rightHidden,
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                AnimatedContainer(
-                  duration: paneDuration,
-                  curve: paneCurve,
-                  width: rightHidden
-                      ? 0
-                      : HdPadPaneLayoutResolver.dividerHitWidth,
-                  child: rightHidden
-                      ? const SizedBox.shrink()
-                      : ChatPaneResizeHandle(
-                          key: const ValueKey('chat-workspace-resize-handle'),
-                          label: LegacyTextLocalizer.isEnglish
-                              ? 'Workspace width'
-                              : '工作区宽度',
-                          hint: LegacyTextLocalizer.isEnglish
-                              ? 'Drag or use arrow keys to resize. Double-tap or press Enter to collapse.'
-                              : '拖动或按左右方向键调整，双击或按回车收起',
-                          width: HdPadPaneLayoutResolver.dividerHitWidth,
-                          paneWidth: layout.rightWidth,
-                          viewportWidth: availableWidth,
-                          leadingPane: false,
-                          onCollapse: toggleHdPadRightPaneCollapsed,
-                          onDragStart: () {
-                            setState(() {
-                              isHdPadPaneDragging = true;
-                              _hdPadPaneDragStartWidth = layout.rightWidth;
-                              _hdPadPaneDragDelta = 0;
-                            });
-                          },
-                          onDragUpdate: (delta) {
-                            _hdPadPaneDragDelta += delta;
-                            final nextWidth =
-                                (_hdPadPaneDragStartWidth ??
-                                    layout.rightWidth) -
-                                _hdPadPaneDragDelta;
-                            final shouldCollapse =
-                                nextWidth <= rightCollapseThreshold;
-                            setState(() {
-                              if (shouldCollapse) {
-                                _hdPadRightPaneCollapsed = true;
-                                resetHdPadPaneDragState();
-                              } else {
-                                _hdPadRightPaneCollapsed = false;
-                                _hdPadRightPaneWidth = nextWidth;
-                              }
-                            });
-                            if (shouldCollapse) {
-                              persistHdPadPanePreferences();
-                            }
-                          },
-                          onDragEnd: () {
-                            setState(resetHdPadPaneDragState);
-                            persistHdPadPanePreferences();
-                          },
-                        ),
-                ),
-                AnimatedContainer(
-                  duration: paneDuration,
-                  curve: paneCurve,
-                  width: layout.rightWidth,
-                  child: ClipRect(
-                    child: OverflowBox(
-                      alignment: Alignment.centerRight,
-                      minWidth: rightContentWidth,
-                      maxWidth: rightContentWidth,
-                      child: SizedBox(
-                        width: rightContentWidth,
-                        child: _ChatPaneVisibility(
-                          hidden: rightHidden,
-                          child: AnimatedSlide(
-                            duration: paneDuration,
-                            curve: Curves.easeInOutCubic,
-                            offset: rightHidden
-                                ? const Offset(0.08, 0)
-                                : Offset.zero,
-                            child: ClipRect(child: workspace()),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+                    ],
+                  )
+                : panesRow,
           ),
         );
       },

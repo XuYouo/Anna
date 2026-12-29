@@ -125,10 +125,6 @@ class MyPageState extends State<MyPage> {
                         SettingSection(
                           children: [
                             SettingTile(
-                              title: '账号与 AI 服务',
-                              onTap: () => GoRouterManager.push('/my/account'),
-                            ),
-                            SettingTile(
                               title: '震动反馈',
                               trailing: OmniSettingsSwitch(
                                 value: vibrationEnabled,
@@ -151,13 +147,9 @@ class MyPageState extends State<MyPage> {
                         ),
                         const SizedBox(height: 8),
 
-                        // 第二组：反馈 / 关于
+                        // 第二组：关于
                         SettingSection(
                           children: [
-                            SettingTile(
-                              title: '意见反馈',
-                              onTap: () => GoRouterManager.push('/my/feedback'),
-                            ),
                             SettingTile(
                               title: '关于小万',
                               onTap: () {

@@ -1,0 +1,1487 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/features/home/widgets/conversation_context_menu.dart';
+import 'package:ui/features/home/widgets/home_conversation_avatar_colors.dart';
+import 'package:ui/features/home/widgets/home_conversation_tile_content.dart';
+import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
+import 'package:ui/models/conversation_model.dart';
+import 'package:ui/theme/omni_theme_palette.dart';
+import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/glass_popup.dart';
+import 'package:ui/widgets/omni_circle_button.dart';
+import 'package:ui/widgets/omni_menu.dart';
+
+const Duration _kSectionToggleDuration = Duration(milliseconds: 260);
+
+/// Sidebar surface shared with the desktop shell.
+Color desktopSidebarColor(BuildContext context) {
+  final palette = context.omniPalette;
+  return context.isDarkTheme
+      ? const Color(0xFF1B1B1B)
+      : palette.surfaceSecondary;
+}
+
+class _ConversationMenuActionSpec {
+  final String value;
+  final IconData icon;
+  final String label;
+  final bool destructive;
+  final bool dividerBefore;
+
+  const _ConversationMenuActionSpec({
+    required this.value,
+    required this.icon,
+    required this.label,
+    this.destructive = false,
+    this.dividerBefore = false,
+  });
+}
+
+List<_ConversationMenuActionSpec> _conversationActionSpecs(
+  DesktopConversationRecord record, {
+  required bool sessionActive,
+}) {
+  return <_ConversationMenuActionSpec>[
+    const _ConversationMenuActionSpec(
+      value: 'rename',
+      icon: LucideIcons.pencil,
+      label: '重命名',
+    ),
+    _ConversationMenuActionSpec(
+      value: 'pin',
+      icon: record.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+      label: record.pinned ? '取消置顶' : '置顶会话',
+    ),
+    _ConversationMenuActionSpec(
+      value: 'archive',
+      icon: record.archived ? LucideIcons.archiveRestore : LucideIcons.archive,
+      label: record.archived ? '取消归档' : '归档会话',
+    ),
+    if (sessionActive)
+      const _ConversationMenuActionSpec(
+        value: 'close_session',
+        icon: LucideIcons.plug,
+        label: '断开 Agent 连接',
+      ),
+    const _ConversationMenuActionSpec(
+      value: 'delete',
+      icon: LucideIcons.trash2,
+      label: '删除本地记录',
+      destructive: true,
+      dividerBefore: true,
+    ),
+  ];
+}
+
+Widget _menuRowContent(IconData icon, String label) {
+  return Row(
+    children: [
+      Icon(icon),
+      const SizedBox(width: OmniMenuStyle.iconGap),
+      Expanded(
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    ],
+  );
+}
+
+List<PopupMenuEntry<String>> buildConversationMenuItems(
+  DesktopConversationRecord record, {
+  bool sessionActive = false,
+}) {
+  return <PopupMenuEntry<String>>[
+    for (final action in _conversationActionSpecs(
+      record,
+      sessionActive: sessionActive,
+    )) ...[
+      if (action.dividerBefore) const PopupMenuDivider(height: 6),
+      OmniPopupMenuItem<String>(
+        value: action.value,
+        destructive: action.destructive,
+        child: _menuRowContent(action.icon, action.label),
+      ),
+    ],
+  ];
+}
+
+Future<void> _handleConversationMenuAction(
+  String value,
+  DesktopConversationRecord record,
+  DesktopSidebarCallbacks callbacks,
+  VoidCallback onStartRename,
+) async {
+  switch (value) {
+    case 'rename':
+      onStartRename();
+      break;
+    case 'pin':
+      callbacks.onTogglePin(record.id);
+      break;
+    case 'archive':
+      callbacks.onSetArchived(record.id, !record.archived);
+      break;
+    case 'close_session':
+      callbacks.onCloseSession(record.id);
+      break;
+    case 'delete':
+      callbacks.onDeleteConversation(record.id);
+      break;
+  }
+}
+
+class DesktopSidebarCallbacks {
+  final VoidCallback onNewConversation;
+  final void Function(AgentCliPreset preset) onNewConversationWithPreset;
+  final void Function(String cwd) onNewConversationInProject;
+  final VoidCallback onOpenDirectory;
+  final VoidCallback onOpenSearch;
+  final ValueChanged<String> onSelectConversation;
+  final void Function(String id, String title) onRenameConversation;
+  final void Function(String id) onTogglePin;
+  final void Function(String id, bool archived) onSetArchived;
+  final void Function(String id) onDeleteConversation;
+  final void Function(String id) onCloseSession;
+  final void Function(String cwd) onToggleProjectCollapsed;
+  final void Function(String cwd, String newName) onRenameProject;
+  final void Function(String cwd) onOpenProjectInFinder;
+  final void Function(String cwd) onCopyProjectPath;
+  final void Function(String cwd) onRemoveProject;
+  final VoidCallback onToggleSidebar;
+  final VoidCallback onOpenSettings;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
+
+  const DesktopSidebarCallbacks({
+    required this.onNewConversation,
+    required this.onNewConversationWithPreset,
+    required this.onNewConversationInProject,
+    required this.onOpenDirectory,
+    required this.onOpenSearch,
+    required this.onSelectConversation,
+    required this.onRenameConversation,
+    required this.onTogglePin,
+    required this.onSetArchived,
+    required this.onDeleteConversation,
+    required this.onCloseSession,
+    required this.onToggleProjectCollapsed,
+    required this.onRenameProject,
+    required this.onOpenProjectInFinder,
+    required this.onCopyProjectPath,
+    required this.onRemoveProject,
+    required this.onToggleSidebar,
+    required this.onOpenSettings,
+    required this.onThemeModeChanged,
+  });
+}
+
+class DesktopSidebar extends StatefulWidget {
+  final List<DesktopProjectGroup> projects;
+  final List<DesktopConversationRecord> conversations;
+  final List<AgentCliPreset> presets;
+  final String? selectedConversationId;
+  final Set<String> busyIds;
+  final Set<String> attentionIds;
+  final Set<String> errorIds;
+  final Set<String> permissionIds;
+  final Set<String> activeSessionIds;
+  final ThemeMode themeMode;
+  final int runningCount;
+  final bool phoneBridgeRunning;
+  final DesktopSidebarCallbacks callbacks;
+
+  const DesktopSidebar({
+    super.key,
+    required this.projects,
+    required this.conversations,
+    required this.presets,
+    required this.selectedConversationId,
+    required this.busyIds,
+    required this.attentionIds,
+    required this.errorIds,
+    required this.permissionIds,
+    required this.activeSessionIds,
+    required this.themeMode,
+    required this.runningCount,
+    required this.phoneBridgeRunning,
+    required this.callbacks,
+  });
+
+  @override
+  State<DesktopSidebar> createState() => DesktopSidebarState();
+}
+
+class DesktopSidebarState extends State<DesktopSidebar> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _archivedExpanded = false;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController.addListener(_handleSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _searchController
+      ..removeListener(_handleSearchChanged)
+      ..dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _handleSearchChanged() {
+    if (_searchController.text == _query) return;
+    setState(() => _query = _searchController.text);
+  }
+
+  void focusSearch() {
+    _searchFocusNode.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final cb = widget.callbacks;
+    final activeConversations = widget.conversations
+        .where((c) => !c.archived)
+        .toList(growable: false);
+    final archivedConversations = widget.conversations
+        .where((c) => c.archived)
+        .toList(growable: false);
+
+    final projects = <DesktopProjectGroup>[...widget.projects];
+    final knownCwds = projects.map((p) => p.cwd).toSet();
+    for (final conversation in activeConversations) {
+      if (knownCwds.add(conversation.cwd)) {
+        projects.add(
+          DesktopProjectGroup(
+            cwd: conversation.cwd,
+            name: desktopProjectDisplayName(conversation.cwd),
+            createdAt: conversation.createdAt,
+          ),
+        );
+      }
+    }
+
+    final avatarColorIndices = HomeConversationAvatarColors.assign(<String>[
+      for (final project in projects)
+        for (final record in activeConversations)
+          if (record.cwd == project.cwd) record.id,
+      for (final record in archivedConversations) record.id,
+    ]);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final listPadding = constraints.maxWidth < 240 ? 4.0 : 8.0;
+        return Material(
+          color: desktopSidebarColor(context),
+          child: SizedBox.expand(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(context, palette),
+                _buildPrimaryActions(context, palette),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: HomeDrawerSearchField(
+                    key: const ValueKey('sidebar-search-field'),
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    isSearching: false,
+                    textColor: palette.textPrimary,
+                    hintText: '搜索会话…',
+                  ),
+                ),
+                Divider(height: 1, color: palette.borderSubtle),
+                Expanded(
+                  child: ListView(
+                    key: const ValueKey('sidebar-scroll-list'),
+                    padding: EdgeInsets.fromLTRB(
+                      listPadding,
+                      6,
+                      listPadding,
+                      16,
+                    ),
+                    children: [
+                      if (projects.isEmpty)
+                        _buildEmptyProjects(
+                          context,
+                          palette,
+                          cb.onOpenDirectory,
+                        ),
+                      for (final project in projects)
+                        _buildProjectGroup(
+                          context,
+                          project,
+                          activeConversations
+                              .where((c) => c.cwd == project.cwd)
+                              .toList(growable: false),
+                          avatarColorIndices,
+                        ),
+                      if (archivedConversations.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _ArchivedHeader(
+                          count: _filtered(archivedConversations).length,
+                          total: archivedConversations.length,
+                          expanded:
+                              _archivedExpanded || _query.trim().isNotEmpty,
+                          onTap: () => setState(
+                            () => _archivedExpanded = !_archivedExpanded,
+                          ),
+                        ),
+                        if (_archivedExpanded || _query.trim().isNotEmpty)
+                          for (final record in _filtered(archivedConversations))
+                            _buildConversationRow(
+                              record: record,
+                              avatarColorIndices: avatarColorIndices,
+                            ),
+                      ],
+                    ],
+                  ),
+                ),
+                _buildFooter(context, palette, cb),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader(BuildContext context, OmniThemePalette palette) {
+    return ListenableBuilder(
+      listenable: DesktopWindowChrome.instance,
+      builder: (context, _) {
+        final reserveTrafficLights =
+            DesktopWindowChrome.instance.hasIntegratedTrafficLights;
+        final duration = MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200);
+        return DesktopWindowDragArea(
+          child: SizedBox(
+            height: kDesktopTopBarHeight,
+            child: AnimatedPadding(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.only(
+                left: reserveTrafficLights ? kDesktopTrafficLightInset : 12,
+                right: 8,
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: Image.asset(
+                      'assets/common/omnibot_launcher.png',
+                      width: 19,
+                      height: 19,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      'Omnibot',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.1,
+                        color: palette.textPrimary,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  DesktopToolbarIconButton(
+                    key: const ValueKey('sidebar-collapse-button'),
+                    icon: LucideIcons.panelLeft,
+                    tooltip: '收起侧栏 (⌘B)',
+                    onPressed: widget.callbacks.onToggleSidebar,
+                    size: 28,
+                    iconSize: 15.5,
+                    foregroundColor: palette.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPrimaryActions(BuildContext context, OmniThemePalette palette) {
+    final cb = widget.callbacks;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: _NewConversationSplitButton(
+              onPressed: cb.onNewConversation,
+              presets: widget.presets,
+              onSelectPreset: cb.onNewConversationWithPreset,
+            ),
+          ),
+          const SizedBox(width: 6),
+          OmniCircleButton(
+            key: const ValueKey('open-directory-button'),
+            icon: LucideIcons.folderPlus,
+            tooltip: '打开目录 (⌘O)',
+            onPressed: cb.onOpenDirectory,
+            size: 32,
+            iconSize: 16,
+            foregroundColor: palette.textPrimary,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyProjects(
+    BuildContext context,
+    OmniThemePalette palette,
+    VoidCallback onOpenDirectory,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 20, 10, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '还没有打开的项目目录',
+            style: TextStyle(fontSize: 12, color: palette.textSecondary),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '打开目录后即可并行启动多个 Agent 会话。',
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.4,
+              color: palette.textTertiary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextButton.icon(
+            onPressed: onOpenDirectory,
+            icon: const Icon(LucideIcons.folderPlus, size: 14),
+            label: const Text('打开目录'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 28),
+              textStyle: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter(
+    BuildContext context,
+    OmniThemePalette palette,
+    DesktopSidebarCallbacks cb,
+  ) {
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: palette.borderSubtle)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: widget.runningCount > 0
+                  ? const Color(0xFF3B9B5C)
+                  : palette.textTertiary.withValues(alpha: 0.5),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              widget.runningCount > 0
+                  ? '${widget.runningCount} 个 Agent 运行中'
+                  : '空闲',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: palette.textSecondary),
+            ),
+          ),
+          if (widget.phoneBridgeRunning)
+            Tooltip(
+              message: '手机桥接运行中',
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Icon(
+                  LucideIcons.smartphone,
+                  size: 13,
+                  color: palette.brandPrimary,
+                ),
+              ),
+            ),
+          _ThemeMenu(
+            themeMode: widget.themeMode,
+            onChanged: cb.onThemeModeChanged,
+          ),
+          const SizedBox(width: 2),
+          OmniCircleButton(
+            key: const ValueKey('sidebar-settings-button'),
+            icon: LucideIcons.settings,
+            tooltip: 'Agent 与快捷键设置 (⌘,)',
+            onPressed: cb.onOpenSettings,
+            size: 28,
+            iconSize: 15,
+            foregroundColor: palette.textSecondary,
+            surfaceOpacity: 0,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProjectGroup(
+    BuildContext context,
+    DesktopProjectGroup project,
+    List<DesktopConversationRecord> groupConversations,
+    Map<String, int> avatarColorIndices,
+  ) {
+    final cb = widget.callbacks;
+    final filtered = _filtered(groupConversations);
+    final queryActive = _query.trim().isNotEmpty;
+    final expanded = !project.collapsed || queryActive;
+    if (queryActive && filtered.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final sorted = [...filtered]
+      ..sort((a, b) {
+        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _ProjectHeader(
+            project: project,
+            count: groupConversations.length,
+            expanded: expanded,
+            onToggle: () => cb.onToggleProjectCollapsed(project.cwd),
+            onAdd: () => cb.onNewConversationInProject(project.cwd),
+            onAction: (value) {
+              switch (value) {
+                case 'add':
+                  cb.onNewConversationInProject(project.cwd);
+                case 'finder':
+                  cb.onOpenProjectInFinder(project.cwd);
+                case 'copy_path':
+                  cb.onCopyProjectPath(project.cwd);
+                case 'rename':
+                  unawaited(_renameProjectInline(context, project));
+                case 'remove':
+                  cb.onRemoveProject(project.cwd);
+              }
+            },
+          ),
+          if (expanded)
+            for (final record in sorted)
+              _buildConversationRow(
+                record: record,
+                avatarColorIndices: avatarColorIndices,
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConversationRow({
+    required DesktopConversationRecord record,
+    required Map<String, int> avatarColorIndices,
+  }) {
+    final conversation = _desktopConversationModel(record);
+    return _ConversationRow(
+      key: ValueKey('sidebar-conv-${record.id}'),
+      record: record,
+      conversation: conversation,
+      avatarColorIndex:
+          avatarColorIndices[record.id] ??
+          HomeConversationAvatarColors.indexFor(record.id),
+      selected: record.id == widget.selectedConversationId,
+      busy: widget.busyIds.contains(record.id),
+      attention: widget.attentionIds.contains(record.id),
+      hasError: widget.errorIds.contains(record.id),
+      needsPermission: widget.permissionIds.contains(record.id),
+      sessionActive: widget.activeSessionIds.contains(record.id),
+      onTap: () => widget.callbacks.onSelectConversation(record.id),
+      onRename: (title) =>
+          widget.callbacks.onRenameConversation(record.id, title),
+      onMenuAction: (value, startRename) => _handleConversationMenuAction(
+        value,
+        record,
+        widget.callbacks,
+        startRename,
+      ),
+    );
+  }
+
+  Future<void> _renameProjectInline(
+    BuildContext context,
+    DesktopProjectGroup project,
+  ) async {
+    final palette = context.omniPalette;
+    final controller = TextEditingController(text: project.name);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('重命名项目分组', style: TextStyle(fontSize: 15)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '分组名称',
+            hintStyle: TextStyle(color: palette.textTertiary),
+          ),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (result != null && result.trim().isNotEmpty) {
+      widget.callbacks.onRenameProject(project.cwd, result.trim());
+    }
+  }
+
+  List<DesktopConversationRecord> _filtered(
+    List<DesktopConversationRecord> source,
+  ) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return source;
+    return source
+        .where(
+          (c) =>
+              c.title.toLowerCase().contains(q) ||
+              c.lastPreview.toLowerCase().contains(q) ||
+              c.cwd.toLowerCase().contains(q),
+        )
+        .toList(growable: false);
+  }
+}
+
+String _desktopAgentIdFor(DesktopConversationRecord record) {
+  final preset = record.presetId.trim().toLowerCase();
+  final mapped = switch (preset) {
+    'claude' || 'claude-code' => 'claude-code-acp',
+    'codex' => 'codex-acp',
+    'kimi' || 'kimi-code' => 'kimi-code-acp',
+    'opencode' => 'opencode-acp',
+    'antigravity' => 'antigravity-acp',
+    'deepseek' || 'deepseek-harness' => 'deepseek-harness-acp',
+    'pi' => 'pi-acp',
+    _ => '',
+  };
+  if (mapped.isNotEmpty) return mapped;
+  if (preset.isNotEmpty && preset != 'xiaowan-acp' && preset != 'xiaowan') {
+    return preset;
+  }
+  final executable = desktopFileName(record.executable).toLowerCase();
+  if (executable.contains('claude')) return 'claude-code-acp';
+  if (executable.contains('codex')) return 'codex-acp';
+  if (executable.contains('kimi')) return 'kimi-code-acp';
+  if (executable.contains('opencode')) return 'opencode-acp';
+  if (executable.contains('antigravity')) return 'antigravity-acp';
+  return 'desktop-agent';
+}
+
+ConversationModel _desktopConversationModel(DesktopConversationRecord record) {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final created = record.createdAt > 0 ? record.createdAt : now;
+  final updated = record.updatedAt > 0 ? record.updatedAt : created;
+  final preview = record.lastPreview.trim();
+  return ConversationModel(
+    id: record.id.hashCode,
+    mode: ConversationMode.agent,
+    agentCwd: record.cwd,
+    agentId: _desktopAgentIdFor(record),
+    isArchived: record.archived,
+    isPinned: record.pinned,
+    title: record.title,
+    lastMessage: preview.isEmpty ? null : preview,
+    status: 0,
+    messageCount: preview.isEmpty ? 0 : 1,
+    createdAt: created,
+    updatedAt: updated,
+  );
+}
+
+class _NewConversationSplitButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  final List<AgentCliPreset> presets;
+  final void Function(AgentCliPreset preset) onSelectPreset;
+
+  const _NewConversationSplitButton({
+    required this.onPressed,
+    required this.presets,
+    required this.onSelectPreset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
+    return Material(
+      color: palette.accentPrimary,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              key: const ValueKey('new-conversation-button'),
+              onTap: onPressed,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.squarePen, size: 14, color: onPrimary),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '新建会话',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: onPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Container(
+            width: 1,
+            height: 18,
+            color: onPrimary.withValues(alpha: 0.2),
+          ),
+          OmniCircleButton.popup(
+            key: const ValueKey('new-conversation-preset-menu'),
+            icon: LucideIcons.chevronDown,
+            tooltip: '选择 Agent 新建会话',
+            size: 30,
+            iconSize: 14,
+            foregroundColor: onPrimary,
+            surfaceOpacity: 0,
+            onOpen: (sourceContext) =>
+                unawaited(_showPresetMenu(sourceContext)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showPresetMenu(BuildContext anchorContext) async {
+    final anchor = glassPopupAnchorFromContext(anchorContext);
+    if (anchor == null) return;
+    final palette = anchorContext.omniPalette;
+    final selected = await showOmniMenu<AgentCliPreset>(
+      context: anchorContext,
+      sourceContext: anchorContext,
+      anchor: anchor,
+      width: 240,
+      items: [
+        for (final preset in presets)
+          OmniPopupMenuItem<AgentCliPreset>(
+            key: ValueKey('preset-option-${preset.id}'),
+            value: preset,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        preset.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        preset.shortCommandLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.25,
+                          color: palette.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (selected != null) {
+      onSelectPreset(selected);
+    }
+  }
+}
+
+class _ProjectHeader extends StatefulWidget {
+  final DesktopProjectGroup project;
+  final int count;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback onAdd;
+  final ValueChanged<String> onAction;
+
+  const _ProjectHeader({
+    required this.project,
+    required this.count,
+    required this.expanded,
+    required this.onToggle,
+    required this.onAdd,
+    required this.onAction,
+  });
+
+  @override
+  State<_ProjectHeader> createState() => _ProjectHeaderState();
+}
+
+class _ProjectHeaderState extends State<_ProjectHeader> {
+  bool _hover = false;
+
+  Future<void> _openMenu(BuildContext anchorContext) async {
+    final anchor = glassPopupAnchorFromContext(anchorContext);
+    if (anchor == null) return;
+    final selected = await showOmniMenu<String>(
+      context: anchorContext,
+      sourceContext: anchorContext,
+      anchor: anchor,
+      width: 220,
+      items: [
+        OmniPopupMenuItem<String>(
+          value: 'add',
+          child: _menuRowContent(LucideIcons.folderPlus, '新建会话'),
+        ),
+        OmniPopupMenuItem<String>(
+          value: 'finder',
+          child: _menuRowContent(LucideIcons.folderOpen, '在 Finder 中打开'),
+        ),
+        OmniPopupMenuItem<String>(
+          value: 'copy_path',
+          child: _menuRowContent(LucideIcons.copy, '复制路径'),
+        ),
+        OmniPopupMenuItem<String>(
+          value: 'rename',
+          child: _menuRowContent(LucideIcons.pencil, '重命名分组'),
+        ),
+        const PopupMenuDivider(height: 8),
+        OmniPopupMenuItem<String>(
+          value: 'remove',
+          destructive: true,
+          child: _menuRowContent(LucideIcons.trash2, '移除分组'),
+        ),
+      ],
+    );
+    if (selected != null && mounted) {
+      widget.onAction(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final project = widget.project;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Material(
+        color: _hover
+            ? palette.textPrimary.withValues(alpha: 0.04)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          key: ValueKey('project-header-${project.cwd}'),
+          onTap: widget.onToggle,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 7, 4, 7),
+            child: Row(
+              children: [
+                AnimatedRotation(
+                  turns: widget.expanded ? 0 : -0.25,
+                  duration: _kSectionToggleDuration,
+                  curve: Curves.easeInOutCubicEmphasized,
+                  child: Icon(
+                    LucideIcons.chevronDown,
+                    size: 14,
+                    color: palette.textTertiary,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  LucideIcons.folder,
+                  size: 14,
+                  color: palette.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Tooltip(
+                    message: project.cwd,
+                    child: Text(
+                      project.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.count > 0) ...[
+                  Text(
+                    '${widget.count}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: palette.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                ],
+                OmniCircleButton(
+                  key: ValueKey('project-add-${project.cwd}'),
+                  icon: LucideIcons.plus,
+                  tooltip: '新建会话',
+                  onPressed: widget.onAdd,
+                  size: 22,
+                  iconSize: 13,
+                  foregroundColor: palette.textSecondary,
+                  surfaceOpacity: 0,
+                ),
+                OmniCircleButton.popup(
+                  key: ValueKey('project-menu-${project.cwd}'),
+                  icon: LucideIcons.ellipsis,
+                  tooltip: '项目菜单',
+                  size: 22,
+                  iconSize: 13,
+                  foregroundColor: palette.textSecondary,
+                  surfaceOpacity: 0,
+                  onOpen: (sourceContext) =>
+                      unawaited(_openMenu(sourceContext)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArchivedHeader extends StatelessWidget {
+  final int count;
+  final int total;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  const _ArchivedHeader({
+    required this.count,
+    required this.total,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const ValueKey('sidebar-archived-header'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          child: Row(
+            children: [
+              AnimatedRotation(
+                turns: expanded ? 0 : -0.25,
+                duration: _kSectionToggleDuration,
+                curve: Curves.easeInOutCubicEmphasized,
+                child: Icon(
+                  LucideIcons.chevronDown,
+                  size: 12,
+                  color: palette.textTertiary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(LucideIcons.archive, size: 13, color: palette.textTertiary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '已归档',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+              Text(
+                expanded ? '$count' : '$total',
+                style: TextStyle(fontSize: 11, color: palette.textTertiary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConversationRow extends StatefulWidget {
+  final DesktopConversationRecord record;
+  final ConversationModel conversation;
+  final int avatarColorIndex;
+  final bool selected;
+  final bool busy;
+  final bool attention;
+  final bool hasError;
+  final bool needsPermission;
+  final bool sessionActive;
+  final VoidCallback onTap;
+  final ValueChanged<String> onRename;
+  final void Function(String value, VoidCallback onStartRename) onMenuAction;
+
+  const _ConversationRow({
+    super.key,
+    required this.record,
+    required this.conversation,
+    required this.avatarColorIndex,
+    required this.selected,
+    required this.busy,
+    required this.attention,
+    required this.hasError,
+    required this.needsPermission,
+    required this.sessionActive,
+    required this.onTap,
+    required this.onRename,
+    required this.onMenuAction,
+  });
+
+  @override
+  State<_ConversationRow> createState() => _ConversationRowState();
+}
+
+class _ConversationRowState extends State<_ConversationRow> {
+  bool _hover = false;
+  bool _renaming = false;
+  bool _contextMenuOpen = false;
+  late final TextEditingController _renameController;
+  late final FocusNode _renameFocusNode;
+
+  String get _title =>
+      widget.record.title.trim().isEmpty ? '未命名会话' : widget.record.title;
+
+  @override
+  void initState() {
+    super.initState();
+    _renameController = TextEditingController(text: _title);
+    _renameFocusNode = FocusNode(
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          _cancelRename();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _ConversationRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_renaming && oldWidget.record.title != widget.record.title) {
+      _renameController.text = _title;
+    }
+  }
+
+  @override
+  void dispose() {
+    _renameController.dispose();
+    _renameFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _startRename() {
+    setState(() {
+      _renaming = true;
+      _renameController.text = _title;
+      _renameController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _title.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _renaming) _renameFocusNode.requestFocus();
+    });
+  }
+
+  void _cancelRename() {
+    if (!_renaming) return;
+    setState(() => _renaming = false);
+  }
+
+  void _commitRename() {
+    final value = _renameController.text.trim();
+    if (value.isNotEmpty && value != _title) {
+      widget.onRename(value);
+    }
+    _cancelRename();
+  }
+
+  Future<void> _openContextMenu(Offset pressPosition) async {
+    if (_contextMenuOpen) return;
+    final box = context.findRenderObject() as RenderBox?;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final overlay = navigator.overlay?.context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || overlay == null || !overlay.hasSize) {
+      return;
+    }
+    final rowTopLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final rowBottomRight = box.localToGlobal(
+      box.size.bottomRight(Offset.zero),
+      ancestor: overlay,
+    );
+    final record = widget.record;
+    final specs = _conversationActionSpecs(
+      record,
+      sessionActive: widget.sessionActive,
+    );
+    setState(() => _contextMenuOpen = true);
+    final route = ConversationContextMenuRoute<String>(
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      pageBuilder: (dialogContext, animation, secondaryAnimation) {
+        return ConversationContextMenu(
+          animation: animation,
+          onDismiss: () => Navigator.of(dialogContext).pop(),
+          anchor: Rect.fromPoints(rowTopLeft, rowBottomRight),
+          origin: overlay.globalToLocal(pressPosition),
+          preview: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: HomeConversationTileContent(
+              conversation: widget.conversation,
+              avatarColorIndex: widget.avatarColorIndex,
+              title: _title,
+              isExecuting: widget.busy,
+            ),
+          ),
+          actions: [
+            for (final spec in specs)
+              OmniMenuItem(
+                key: ValueKey('sidebar-context-${spec.value}'),
+                label: spec.label,
+                leading: Icon(spec.icon),
+                destructive: spec.destructive,
+                onTap: () {
+                  if (ModalRoute.of(dialogContext)?.isCurrent != true) return;
+                  Navigator.of(dialogContext).pop(spec.value);
+                },
+              ),
+          ],
+        );
+      },
+    );
+    var sourceRestored = false;
+    void restoreSource() {
+      if (sourceRestored) return;
+      sourceRestored = true;
+      if (mounted && _contextMenuOpen) {
+        setState(() => _contextMenuOpen = false);
+      }
+    }
+
+    final selection = navigator.push(route);
+    final animation = route.animation!;
+    void restoreWhenReturned() {
+      if (animation.value == 0 && animation.status != AnimationStatus.forward) {
+        restoreSource();
+      }
+    }
+
+    animation.addListener(restoreWhenReturned);
+    String? selected;
+    try {
+      selected = await selection;
+      await route.completed;
+    } finally {
+      animation.removeListener(restoreWhenReturned);
+      restoreSource();
+    }
+    if (!mounted || selected == null) return;
+    widget.onMenuAction(selected, _startRename);
+  }
+
+  Widget? _buildTrailingStatus(BuildContext context, OmniThemePalette palette) {
+    final record = widget.record;
+    Widget icon(IconData icon, Color color, Key key) {
+      return Icon(icon, key: key, size: 13, color: color);
+    }
+
+    if (widget.needsPermission) {
+      return Tooltip(
+        message: '等待审批',
+        child: icon(
+          LucideIcons.shield,
+          const Color(0xFFD99A2B),
+          ValueKey('sidebar-permission-${record.id}'),
+        ),
+      );
+    }
+    if (widget.hasError) {
+      return Tooltip(
+        message: '连接异常',
+        child: icon(
+          LucideIcons.circleAlert,
+          const Color(0xFFD9534F),
+          ValueKey('sidebar-error-${record.id}'),
+        ),
+      );
+    }
+    if (widget.attention && !widget.selected) {
+      return Container(
+        key: ValueKey('sidebar-attention-${record.id}'),
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(
+          color: palette.brandPrimary,
+          shape: BoxShape.circle,
+        ),
+      );
+    }
+    if (record.pinned) {
+      return Tooltip(
+        message: '已置顶',
+        child: icon(
+          LucideIcons.pin,
+          palette.textTertiary,
+          ValueKey('sidebar-pinned-${record.id}'),
+        ),
+      );
+    }
+    if (record.archived) {
+      return Tooltip(
+        message: '归档会话',
+        child: icon(
+          LucideIcons.archive,
+          palette.textTertiary,
+          ValueKey('sidebar-archived-${record.id}'),
+        ),
+      );
+    }
+    return null;
+  }
+
+  Widget _buildRenameField(BuildContext context, OmniThemePalette palette) {
+    return TextField(
+      key: const ValueKey('sidebar-rename-field'),
+      controller: _renameController,
+      focusNode: _renameFocusNode,
+      onSubmitted: (_) => _commitRename(),
+      onTapOutside: (_) => _commitRename(),
+      style: TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        color: palette.textPrimary,
+      ),
+      decoration: const InputDecoration(
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      ),
+    );
+  }
+
+  Widget _buildMoreButton(BuildContext context, OmniThemePalette palette) {
+    return Builder(
+      builder: (buttonContext) => IgnorePointer(
+        ignoring: !_hover,
+        child: AnimatedOpacity(
+          opacity: _hover ? 1 : 0,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          child: OmniCircleButton(
+            key: ValueKey('conv-more-${widget.record.id}'),
+            icon: LucideIcons.ellipsis,
+            tooltip: '会话操作',
+            size: 24,
+            iconSize: 14,
+            foregroundColor: palette.textSecondary,
+            onPressed: () {
+              final box = buttonContext.findRenderObject() as RenderBox?;
+              if (box == null || !box.hasSize) return;
+              unawaited(
+                _openContextMenu(
+                  box.localToGlobal(box.size.center(Offset.zero)),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final bg = widget.selected
+        ? palette.accentPrimary.withValues(alpha: 0.08)
+        : (_hover
+              ? palette.textPrimary.withValues(alpha: 0.04)
+              : Colors.transparent);
+    final status = _buildTrailingStatus(context, palette);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: (details) =>
+            unawaited(_openContextMenu(details.globalPosition)),
+        child: Opacity(
+          opacity: _contextMenuOpen ? 0 : 1,
+          child: Material(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              onTap: widget.onTap,
+              borderRadius: BorderRadius.circular(12),
+              splashColor: palette.accentPrimary.withValues(alpha: 0.08),
+              highlightColor: palette.accentPrimary.withValues(alpha: 0.04),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          HomeConversationTileContent(
+                            conversation: widget.conversation,
+                            avatarColorIndex: widget.avatarColorIndex,
+                            title: _title,
+                            titleWidget: _renaming
+                                ? _buildRenameField(context, palette)
+                                : Text(
+                                    _title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                            badge: status,
+                            isExecuting: widget.busy,
+                          ),
+                          Positioned(
+                            top: 0,
+                            bottom: 0,
+                            right: 0,
+                            child: Center(
+                              child: _buildMoreButton(context, palette),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeMenu extends StatelessWidget {
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onChanged;
+
+  const _ThemeMenu({required this.themeMode, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    return PopupMenuButton<ThemeMode>(
+      key: const ValueKey('sidebar-theme-menu'),
+      tooltip: '切换浅色 / 深色主题',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 148),
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 4),
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        _themeItem(ThemeMode.light, LucideIcons.sun, '浅色'),
+        _themeItem(ThemeMode.dark, LucideIcons.moon, '深色'),
+        _themeItem(ThemeMode.system, LucideIcons.monitor, '跟随系统'),
+      ],
+      child: SizedBox(
+        width: 30,
+        height: 30,
+        child: Center(
+          child: Icon(
+            switch (themeMode) {
+              ThemeMode.light => LucideIcons.sun,
+              ThemeMode.dark => LucideIcons.moon,
+              ThemeMode.system => LucideIcons.monitor,
+            },
+            size: 15,
+            color: palette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  PopupMenuEntry<ThemeMode> _themeItem(
+    ThemeMode mode,
+    IconData icon,
+    String label,
+  ) {
+    return OmniPopupMenuItem<ThemeMode>(
+      value: mode,
+      selected: mode == themeMode,
+      child: _menuRowContent(icon, label),
+    );
+  }
+}

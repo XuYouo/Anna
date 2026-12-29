@@ -4,9 +4,6 @@ import cn.com.omnimind.baselib.llm.GeminiProvider
 import cn.com.omnimind.baselib.llm.ProviderProtocol
 
 import cn.com.omnimind.assists.api.bean.ResultBean
-import cn.com.omnimind.baselib.account.AiRequestTransportPolicy
-import cn.com.omnimind.baselib.account.AiTransportRoute
-import cn.com.omnimind.baselib.account.OmniAccount
 import cn.com.omnimind.baselib.llm.AssistantToolCall
 import cn.com.omnimind.baselib.llm.AssistantToolCallFunction
 import cn.com.omnimind.baselib.llm.AiRequestLogEntry
@@ -31,15 +28,12 @@ import cn.com.omnimind.baselib.llm.OpenAiWireApi
 import cn.com.omnimind.baselib.llm.OpenAIResponsesRequest
 import cn.com.omnimind.baselib.llm.OpenAiResponsesCallIdCodec
 import cn.com.omnimind.baselib.llm.OpenAiResponsesFunctionNameCodec
-import cn.com.omnimind.baselib.llm.OmniOfficialProvider
-import cn.com.omnimind.baselib.llm.PlatformAiProvisioner
 import cn.com.omnimind.baselib.llm.ProviderModelOption
 import cn.com.omnimind.baselib.llm.ProviderModelCapabilities
 import cn.com.omnimind.baselib.llm.ProviderCustomHeaderUtils
 import cn.com.omnimind.baselib.llm.ReasoningEffort
 import cn.com.omnimind.baselib.llm.SceneModelBindingStore
 import cn.com.omnimind.baselib.llm.SceneModelBindingEntry
-import cn.com.omnimind.baselib.llm.SceneOperationConfigStore
 import cn.com.omnimind.baselib.llm.contentText
 import cn.com.omnimind.baselib.llm.encodeRequestToString
 import cn.com.omnimind.baselib.llm.toStreamingRequestBody
@@ -85,6 +79,12 @@ object HttpController {
     private const val TAG = "HttpController"
     private const val RESPONSE_LOG_CHUNK_SIZE = 3500
     private const val ROUTE_CUSTOM_OPENAI_COMPAT = "custom_openai_compat"
+    // Scenes that inherit the shared Agent ("scene.dispatch.model") route when
+    // they have no direct model binding of their own.
+    private val SHARED_AGENT_INHERITING_SCENES = setOf(
+        "scene.vlm.operation.primary",
+        "scene.conversation.title",
+    )
     private const val ANTHROPIC_EPHEMERAL_CACHE_TYPE = "ephemeral"
     private const val ANTHROPIC_MAX_CACHE_BREAKPOINTS = 4
 
@@ -123,6 +123,16 @@ object HttpController {
         val protocolType: String = "openai_compatible",
         val wireApi: String = OpenAiWireApi.CHAT_COMPLETIONS,
         val oauthProfileId: String? = null,
+    )
+
+    /** Final BYOK/OAuth request destination resolved for one scene request. */
+    private data class SceneTransportRoute(
+        val apiBase: String?,
+        val apiKey: String?,
+        val customHeaders: Map<String, String>,
+        val protocolType: String,
+        val wireApi: String,
+        val routeTag: String?,
     )
 
     private data class AiRequestLogSeed(
@@ -253,7 +263,7 @@ object HttpController {
         sceneDefaultModel: String?,
         sharedAgentModel: String?
     ): String? {
-        if (sceneId !in setOf(SceneOperationConfigStore.SCENE_ID, "scene.conversation.title")) {
+        if (sceneId !in SHARED_AGENT_INHERITING_SCENES) {
             return sceneDefaultModel?.trim()?.takeIf { it.isNotEmpty() }
         }
         return sharedAgentModel?.trim()?.takeIf { it.isNotEmpty() }
@@ -959,19 +969,13 @@ object HttpController {
             )
         }
         val directSceneBinding = sceneProfile?.sceneId?.let(SceneModelBindingStore::getBinding)
-        val sharedAgentBinding = if (
-            sceneProfile?.sceneId in setOf(SceneOperationConfigStore.SCENE_ID, "scene.conversation.title")
-        ) {
+        val sharedAgentBinding = if (sceneProfile?.sceneId in SHARED_AGENT_INHERITING_SCENES) {
             SceneModelBindingStore.getBinding("scene.dispatch.model")
         } else {
             null
         }
         fun resolveBindingProfile(binding: cn.com.omnimind.baselib.llm.SceneModelBindingEntry?) =
-            binding?.providerProfileId?.let { profileId ->
-            ModelProviderConfigStore.getProfile(profileId)
-                ?: PlatformAiProvisioner.officialProfileOrNull()
-                    ?.takeIf { OmniOfficialProvider.isOfficialProfile(profileId) }
-            }
+            binding?.providerProfileId?.let(ModelProviderConfigStore::getProfile)
         val sharedAgentBoundProfile = resolveBindingProfile(sharedAgentBinding)
         val sharedAgentModel = sharedAgentBinding
             ?.takeIf { sharedAgentBoundProfile?.isConfigured() == true }
@@ -981,9 +985,7 @@ object HttpController {
             sceneProfile != null -> resolveSceneDefaultModel(
                 sceneId = sceneProfile.sceneId,
                 sceneDefaultModel = sceneProfile.model,
-                sharedAgentModel = if (
-                    sceneProfile.sceneId in setOf(SceneOperationConfigStore.SCENE_ID, "scene.conversation.title")
-                ) {
+                sharedAgentModel = if (sceneProfile.sceneId in SHARED_AGENT_INHERITING_SCENES) {
                     sharedAgentModel
                 } else {
                     null
@@ -1067,30 +1069,17 @@ object HttpController {
             ModelSceneRegistry.SceneTransport.OPENAI_COMPATIBLE,
             ModelSceneRegistry.SceneTransport.CONVERSATION_CHAT -> ModelSceneRegistry.ResponseParser.TEXT_CONTENT
         }
-        val aiAccess = OmniAccount.currentAiRequestAccess()
-        val explicitOfficialProvider =
-            explicitBase != null &&
-                explicitKey == null &&
-                explicitHeaders.isEmpty() &&
-                aiAccess.platformGatewayUrl?.let(::normalizeApiBase) == explicitBase
-        val officialProviderSelected =
-            (bindingApplied && OmniOfficialProvider.isOfficialProfile(boundProfile?.id)) ||
-                explicitOfficialProvider
         val routeTag = when {
-            officialProviderSelected -> AiRequestTransportPolicy.PLATFORM_ROUTE_TAG
             overrideApplied -> ROUTE_CUSTOM_OPENAI_COMPAT
             effectiveTransport == ModelSceneRegistry.SceneTransport.OPENAI_COMPATIBLE -> "openai_compatible"
             effectiveTransport == ModelSceneRegistry.SceneTransport.CONVERSATION_CHAT -> "conversation_chat"
             else -> null
         }
 
-        if (officialProviderSelected && oauthProfile == null) {
-            aiAccess.unavailableReason?.let { throw IllegalStateException(it) }
-        }
         val transportRoute = if (oauthProfile != null) {
             // OAuth credentials belong to this selected profile. Never use caller URL,
             // key, headers, or protocol overrides to move them to another destination.
-            AiTransportRoute(
+            SceneTransportRoute(
                 apiBase = ChatGptOAuthProvider.BASE_URL,
                 apiKey = null,
                 customHeaders = emptyMap(),
@@ -1098,17 +1087,16 @@ object HttpController {
                 wireApi = OpenAiWireApi.RESPONSES,
                 routeTag = ChatGptOAuthProvider.SOURCE_TYPE,
             )
-        } else AiRequestTransportPolicy.apply(
-            access = aiAccess,
-            byokRoute = AiTransportRoute(
+        } else {
+            SceneTransportRoute(
                 apiBase = providerBase,
                 apiKey = providerKey,
                 customHeaders = providerHeaders,
                 protocolType = protocolType,
                 wireApi = wireApi,
                 routeTag = routeTag,
-            ),
-        )
+            )
+        }
 
         return ResolvedSceneRequest(
             requestedModel = requestedModel,

@@ -9,7 +9,8 @@ internal data class CodexRemoteBridgeConfig(
     val enabled: Boolean = false,
     val bridgeUrl: String = "",
     val authToken: String = "",
-    val cwd: String = ""
+    val cwd: String = "",
+    val useTailnet: Boolean = false,
 ) {
     val isConfigured: Boolean
         get() = bridgeUrl.trim().isNotEmpty() && cwd.trim().isNotEmpty()
@@ -26,7 +27,8 @@ internal class CodexRemoteBridgeConfigStore(context: Context) {
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             bridgeUrl = prefs.getString(KEY_BRIDGE_URL, "").orEmpty(),
             authToken = prefs.getString(KEY_AUTH_TOKEN, "").orEmpty(),
-            cwd = prefs.getString(KEY_CWD, "").orEmpty()
+            cwd = prefs.getString(KEY_CWD, "").orEmpty(),
+            useTailnet = prefs.getBoolean(KEY_USE_TAILNET, false),
         )
     }
 
@@ -36,6 +38,7 @@ internal class CodexRemoteBridgeConfigStore(context: Context) {
             .putString(KEY_BRIDGE_URL, config.bridgeUrl.trim())
             .putString(KEY_AUTH_TOKEN, config.authToken.trim())
             .putString(KEY_CWD, config.cwd.trim())
+            .putBoolean(KEY_USE_TAILNET, config.useTailnet)
             .apply()
         return read()
     }
@@ -46,5 +49,6 @@ internal class CodexRemoteBridgeConfigStore(context: Context) {
         private const val KEY_BRIDGE_URL = "bridge_url"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_CWD = "cwd"
+        private const val KEY_USE_TAILNET = "use_tailnet"
     }
 }

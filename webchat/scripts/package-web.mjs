@@ -14,7 +14,7 @@ const required = [
 const mib = 1024 * 1024;
 
 export function bundleSources(gradleFile, env) {
-  const repo = env.GITHUB_REPOSITORY || 'omnimind-ai/OpenOmniBot';
+  const repo = env.GITHUB_REPOSITORY || 'XuYouo/Anna';
   if (!/^[\w-]+\/[\w.-]+$/.test(repo) || ['.', '..'].includes(repo.split('/')[1])) {
     throw new Error('Invalid GitHub repository for WebUI release');
   }
@@ -27,14 +27,7 @@ export function bundleSources(gradleFile, env) {
   if (tag === '.' || tag === '..' || /[\s\p{Cc}]/u.test(tag)) throw new Error('Invalid WebUI release tag');
   const encoded = encodeURIComponent(tag).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   const githubUrl = 'https://github.com/' + repo + '/releases/download/' + encoded + '/webchat.zip';
-  const websiteUrl = env.WEBCHAT_BUNDLE_URL;
-  if (!websiteUrl) return { tag, githubUrl };
-  const url = new URL(websiteUrl);
-  if (!/^https:\/\/[^/?#@]+(?:[/?]|$)/.test(websiteUrl) || url.username || url.password
-    || /[\s#\\\p{Cc}]|%(?![0-9a-f]{2})/iu.test(websiteUrl)) {
-    throw new Error('WEBCHAT_BUNDLE_URL must be an HTTPS URL without credentials or a fragment');
-  }
-  return { tag, githubUrl, websiteUrl };
+  return { tag, githubUrl };
 }
 
 function* staticFiles(root, prefix = '') {

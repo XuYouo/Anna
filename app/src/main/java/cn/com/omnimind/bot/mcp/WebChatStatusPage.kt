@@ -101,7 +101,7 @@ internal fun webChatStatusPage(progress: WebChatProgress): String {
               </div>
             </section>
             <section id="help">
-              <p>检查手机网络和存储空间后，可在手机上重试。也可以在「设置 → 关于小万 → 安装包下载源」切换来源后<a href="">刷新此页</a>。</p>
+              <p>检查手机网络和存储空间后，可在手机上重试，或输入本机服务 Token 后<a href="">刷新此页</a>。</p>
               <form id="retry" method="post">
                 <input id="token" type="password" autocomplete="off" placeholder="本机服务 Token"
                        aria-label="本机服务 Token" aria-describedby="error" required>

@@ -14,9 +14,7 @@ import cn.com.omnimind.baselib.database.DatabaseHelper
 import cn.com.omnimind.baselib.llm.ModelProviderProfile
 import cn.com.omnimind.baselib.llm.ModelProviderConfigStore
 import cn.com.omnimind.baselib.llm.ChatGptOAuthProvider
-import cn.com.omnimind.baselib.llm.OmniOfficialProvider
 import cn.com.omnimind.baselib.llm.OpenAiWireApi
-import cn.com.omnimind.baselib.llm.PlatformAiProvisioner
 import cn.com.omnimind.baselib.llm.ProviderCustomHeaderUtils
 import cn.com.omnimind.baselib.llm.ProviderModelOption
 import cn.com.omnimind.baselib.llm.SceneModelBindingStore
@@ -43,6 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -80,47 +79,32 @@ internal fun resolveSharedAgentModel(
 internal fun resolveAgentProviderProfile(
     boundProviderProfileId: String?,
     configuredProfile: ModelProviderProfile?,
-    officialProfile: ModelProviderProfile?,
 ): ModelProviderProfile? {
     val normalizedId = boundProviderProfileId?.trim().orEmpty()
     return configuredProfile?.takeIf { it.id == normalizedId }
-        ?: officialProfile?.takeIf {
-            it.id == normalizedId && OmniOfficialProvider.isOfficialProfile(normalizedId)
-        }
 }
 
 internal fun resolveAgentProviderApiKey(
     profile: ModelProviderProfile,
-    officialBearerToken: String?,
 ): String? {
-    val key = if (OmniOfficialProvider.isOfficialProfile(profile.id)) {
-        officialBearerToken
-    } else {
-        profile.apiKey
-    }
-    return key?.trim()?.takeIf(String::isNotEmpty)
+    return profile.apiKey?.trim()?.takeIf(String::isNotEmpty)
 }
 
 internal suspend fun fetchAgentProviderModels(
     profile: ModelProviderProfile,
     forceRefresh: Boolean = false,
 ): List<ProviderModelOption> {
-    return if (OmniOfficialProvider.isOfficialProfile(profile.id)) {
-        if (forceRefresh) PlatformAiProvisioner.refreshAndGetModels()
-        else PlatformAiProvisioner.ensureReadyAndGetModels()
-    } else {
-        if (Build.VERSION.SDK_INT >= 37) {
-            LocalNetworkPermission.requireForEndpoint(App.instance, profile.baseUrl)
-        }
-        HttpController.fetchProviderModels(
-            apiBase = profile.baseUrl,
-            apiKey = profile.apiKey,
-            customHeaders = profile.customHeaders,
-            protocolType = profile.protocolType,
-            wireApi = profile.wireApi,
-            providerProfile = profile,
-        )
+    if (Build.VERSION.SDK_INT >= 37) {
+        LocalNetworkPermission.requireForEndpoint(App.instance, profile.baseUrl)
     }
+    return HttpController.fetchProviderModels(
+        apiBase = profile.baseUrl,
+        apiKey = profile.apiKey,
+        customHeaders = profile.customHeaders,
+        protocolType = profile.protocolType,
+        wireApi = profile.wireApi,
+        providerProfile = profile,
+    )
 }
 
 /** Availability and distribution-scoped connectivity are owned by the host probe. */
@@ -186,7 +170,45 @@ class AgentRuntimeManager private constructor(
     private val sessionConversationIds = ConcurrentHashMap<String, Long>()
     private val historyRepository = AgentConversationHistoryRepository(appContext)
     private val remoteConfigStore = CodexRemoteBridgeConfigStore(appContext)
+    private val tailnetManager = TailnetConnectionManager.getInstance(appContext)
     private val acpAgentProfileStore = AcpAgentProfileStore(appContext)
+    private val tailnetListener: (TailnetConnectionSnapshot) -> Unit = { snapshot ->
+        scope.launch {
+            sessionMutex.withLock {
+                if (session == null || !remoteConfigStore.read().useTailnet) {
+                    return@withLock
+                }
+                val readyPort = snapshot.port
+                val config = remoteConfigStore.read()
+                val configuredTarget = runCatching {
+                    parseTailnetTarget(config.bridgeUrl)
+                }.getOrNull()
+                val expectedKey = if (
+                    snapshot.state == TailnetConnectionState.READY &&
+                    readyPort != null &&
+                    configuredTarget != null &&
+                    snapshot.target == configuredTarget.address
+                ) {
+                    runCatching {
+                        rewriteBridgeUrlThroughTunnel(config.bridgeUrl, readyPort)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                if (
+                    snapshot.state != TailnetConnectionState.READY ||
+                    expectedKey == null ||
+                    expectedKey != sessionTransportKey
+                ) {
+                    disconnectRemoteTransportLocked()
+                }
+            }
+        }
+    }
+
+    init {
+        tailnetManager.addListener(tailnetListener)
+    }
     private val managedAgentUpdates = ManagedAgentUpdates(
         probe = { profiles, distributionId ->
             check(TerminalDistribution.selected().id == distributionId &&
@@ -222,7 +244,6 @@ class AgentRuntimeManager private constructor(
         execute = ::executeManagedAgentUninstall,
         refresh = ::refreshManagedAgentAfterUninstall,
     )
-    private val naRuntime by lazy { NaCloudRuntime(appContext, scope, bindingRepository, acpAgentProfileStore, ::emitEvent) }
     private val scheduledTaskScheduler by lazy {
         WorkspaceScheduledTaskScheduler(appContext)
     }
@@ -284,7 +305,6 @@ class AgentRuntimeManager private constructor(
 
     private fun localRuntimeFor(agentId: String): LocalAcpRuntime {
         val profile = acpAgentProfileStore.requireProfile(agentId)
-        require(profile.id != NA_AGENT_ID) { "Na owns its cloud transport." }
         return localAcpRuntimes.computeIfAbsent(profile.id, ::createLocalAcpRuntime)
     }
 
@@ -390,6 +410,8 @@ class AgentRuntimeManager private constructor(
 
     @Volatile
     private var session: RemoteCodexAppServerSession? = null
+    @Volatile
+    private var sessionTransportKey: String? = null
     private val localProbeCache = ConcurrentHashMap<String, LocalProbeCache>()
     // The ACP filesystem preload is immutable for the lifetime of this app
     // process. Rewriting it for every Harness switch performs a terminal IPC
@@ -423,7 +445,6 @@ class AgentRuntimeManager private constructor(
 
     /** A status belongs to one explicitly addressed endpoint, never a global selection. */
     private suspend fun status(agentId: String): Map<String, Any?> {
-        if (agentId == NA_AGENT_ID) return naRuntime.status()
         val remoteConfig = remoteConfigStore.read()
         val remote = agentId == REMOTE_CODEX_AGENT_ID
         val profile = if (remote) null else acpAgentProfileStore.requireProfile(agentId)
@@ -453,6 +474,7 @@ class AgentRuntimeManager private constructor(
             "remoteBridgeUrl" to remoteConfig.bridgeUrl,
             "remoteCwd" to remoteConfig.cwd,
             "remoteConfigured" to remoteConfig.isConfigured,
+            "tailnetEnabled" to remoteConfig.useTailnet,
             "remoteTransport" to probe.details["acpTransport"],
             "remoteActiveConnections" to probe.details["activeConnections"],
             "remoteUptimeMs" to probe.details["uptimeMs"],
@@ -466,10 +488,18 @@ class AgentRuntimeManager private constructor(
         val config = remoteConfigStore.read()
         check(config.enabled && config.isConfigured) { "Remote ACP bridge is not configured or enabled." }
         LocalNetworkPermission.requireForEndpoint(context, config.bridgeUrl)
-        session?.takeIf { it.isRunning }?.let { return@withLock it }
+        val transportConfig = resolveBridgeTransportConfig(config)
+        val transportKey = transportConfig.bridgeUrl
+        session?.takeIf {
+            it.isRunning &&
+                (sessionTransportKey == null || sessionTransportKey == transportKey)
+        }?.let {
+            return@withLock it
+        }
         session?.let { previous ->
             finishRemoteDisconnect()
             session = null
+            sessionTransportKey = null
             previous.disconnect()
         }
         val next = RemoteCodexAppServerSession(
@@ -478,32 +508,41 @@ class AgentRuntimeManager private constructor(
             connectionFactory = { RemoteCodexBridgeConnection(config = config, scope = scope) },
         )
         session = next
+        sessionTransportKey = transportKey
         try {
             next.start(clientVersion = BuildConfig.VERSION_NAME)
         } catch (error: Throwable) {
-            if (session === next) session = null
+            if (session === next) {
+                session = null
+                sessionTransportKey = null
+            }
             throw error
         }
         next
+    }
+
+    private suspend fun disconnectRemoteTransportLocked() {
+        finishRemoteDisconnect()
+        val previous = session
+        session = null
+        sessionTransportKey = null
+        previous?.disconnect()
+        remotePromptExecutions.values.toList().forEach { execution ->
+            execution.cancelForTransport(CancellationException("Remote ACP runtime disconnected"))
+        }
+        remotePromptExecutions.clear()
+        sessionConversationIds.clear()
+        clearActiveTurns()
+        pendingTurnThreads.clear()
+        remoteTurnOwnership.clear()
+        pendingAcpServerRequests.removeForAgent(REMOTE_CODEX_AGENT_ID)
     }
 
     /** Explicit transport maintenance; it cannot disconnect another Agent's sessions. */
     private suspend fun disconnect(agentId: String): Map<String, Any?> {
         if (agentId == REMOTE_CODEX_AGENT_ID) {
             sessionMutex.withLock {
-                finishRemoteDisconnect()
-                val previous = session
-                session = null
-                previous?.disconnect()
-                remotePromptExecutions.values.toList().forEach { execution ->
-                    execution.cancelForTransport(CancellationException("Remote ACP runtime disconnected"))
-                }
-                remotePromptExecutions.clear()
-                sessionConversationIds.clear()
-                clearActiveTurns()
-                pendingTurnThreads.clear()
-                remoteTurnOwnership.clear()
-                pendingAcpServerRequests.removeForAgent(REMOTE_CODEX_AGENT_ID)
+                disconnectRemoteTransportLocked()
             }
         } else {
             acpAgentProfileStore.requireProfile(agentId)
@@ -603,6 +642,10 @@ class AgentRuntimeManager private constructor(
             "config/remote/read" -> return readRemoteBridgeConfig()
             "config/remote/write" -> return writeRemoteBridgeConfig(canonicalArgs)
             "config/remote/test" -> return testRemoteConfig(canonicalArgs)
+            "tailnet/status" -> return tailnetStatus()
+            "tailnet/connect" -> return tailnetConnect(canonicalArgs)
+            "tailnet/disconnect" -> return tailnetDisconnect()
+            "tailnet/reconnect" -> return tailnetReconnect(canonicalArgs)
             "respondToServerRequest" -> return respondToServerRequest(canonicalArgs)
         }
         val identity = resolveRequestIdentity(
@@ -612,7 +655,6 @@ class AgentRuntimeManager private constructor(
         val ownedArgs = canonicalArgs + ("agentId" to identity.agentId)
         if (method == "status") return status(identity.agentId)
         if (method == "disconnect") return disconnect(identity.agentId)
-        if (identity.agentId == NA_AGENT_ID) return naRuntime.handle(method, ownedArgs)
         if (identity.agentId != REMOTE_CODEX_AGENT_ID) {
             when (method) {
                 "agent/config/read" -> return readAgentConfig(ownedArgs)
@@ -697,7 +739,7 @@ class AgentRuntimeManager private constructor(
                     managedAgentUpdates.check(acpAgentProfileStore.list(), distributionId)
                 }
                 if (EmbeddedRuntimeInstaller.isDistributionReady(appContext, TerminalDistribution.selected())) {
-                    acpAgentProfileStore.list().filter { it.id != NA_AGENT_ID }.forEach { profile ->
+                    acpAgentProfileStore.list().forEach { profile ->
                         localRuntimeFor(profile.id).refreshAvailability()
                     }
                     managedAgentUpdates.check(acpAgentProfileStore.list(), distributionId, remote = false)
@@ -733,7 +775,6 @@ class AgentRuntimeManager private constructor(
         }
         val id = args.stringValue("agentId") ?: throw IllegalArgumentException("agent_identity_required: agentId is required.")
         val profile = acpAgentProfileStore.requireProfile(id)
-        if (id == NA_AGENT_ID) return naRuntime.handle(method, args)
         if (method == "agent/prepare") {
             require(args.stringValue("distributionId")?.let { it == distributionId } != false) {
                 "Terminal environment changed. Refresh Agent settings before installing."
@@ -1664,18 +1705,69 @@ class AgentRuntimeManager private constructor(
         return result.output
     }
 
+    private suspend fun tailnetStatus(): Map<String, Any?> =
+        tailnetManager.snapshot().toPayload()
+
+    private suspend fun tailnetConnect(args: Map<String, Any?>): Map<String, Any?> {
+        val bridgeUrl = resolveTailnetBridgeUrl(args)
+        LocalNetworkPermission.requestForEndpoint(context, bridgeUrl)
+        return withContext(Dispatchers.IO) {
+            tailnetManager.connect(bridgeUrl).toPayload()
+        }
+    }
+
+    private suspend fun tailnetReconnect(args: Map<String, Any?>): Map<String, Any?> {
+        val bridgeUrl = resolveTailnetBridgeUrl(args)
+        LocalNetworkPermission.requestForEndpoint(context, bridgeUrl)
+        return withContext(Dispatchers.IO) {
+            tailnetManager.reconnect(bridgeUrl).toPayload()
+        }
+    }
+
+    private suspend fun tailnetDisconnect(): Map<String, Any?> {
+        val snapshot = withContext(Dispatchers.IO) { tailnetManager.disconnect() }
+        sessionMutex.withLock { disconnectRemoteTransportLocked() }
+        return snapshot.toPayload()
+    }
+
+    private fun resolveTailnetBridgeUrl(args: Map<String, Any?>): String {
+        val bridgeUrl = args.stringValue("remoteBridgeUrl")?.takeIf { it.isNotBlank() }
+            ?: remoteConfigStore.read().bridgeUrl.trim()
+        require(bridgeUrl.isNotBlank()) { "Remote Codex bridge URL is required." }
+        parseTailnetTarget(bridgeUrl)
+        return bridgeUrl
+    }
+
     private suspend fun writeRemoteBridgeConfig(args: Map<String, Any?>): Map<String, Any?> {
+        val storedConfig = remoteConfigStore.read()
+        val useTailnet = when (val raw = args["tailnetEnabled"]) {
+            is Boolean -> raw
+            else -> storedConfig.useTailnet
+        }
         val remoteConfig = CodexRemoteBridgeConfig(
             enabled = args["remoteEnabled"] == true,
             bridgeUrl = args.stringValue("remoteBridgeUrl").orEmpty(),
             authToken = args.stringValue("remoteBridgeToken").orEmpty(),
-            cwd = args.stringValue("remoteCwd").orEmpty()
+            cwd = args.stringValue("remoteCwd").orEmpty(),
+            useTailnet = useTailnet,
         )
         if (remoteConfig.enabled && !remoteConfig.isConfigured) {
             throw IllegalArgumentException("Remote Codex bridge URL and cwd are required.")
         }
 
         val savedRemoteConfig = remoteConfigStore.write(remoteConfig)
+        val tailnetSnapshot = tailnetManager.snapshot()
+        val shouldStopTailnet = if (!savedRemoteConfig.useTailnet) {
+            tailnetSnapshot.target != null || tailnetSnapshot.isRunning
+        } else {
+            val savedTarget = runCatching {
+                parseTailnetTarget(savedRemoteConfig.bridgeUrl).address
+            }.getOrNull()
+            tailnetSnapshot.target != null && tailnetSnapshot.target != savedTarget
+        }
+        if (shouldStopTailnet) {
+            withContext(Dispatchers.IO) { tailnetManager.disconnect() }
+        }
         sessionMutex.withLock {
             remotePromptExecutions.values.toList().forEach { execution ->
                 execution.cancelForTransport(
@@ -1686,6 +1778,7 @@ class AgentRuntimeManager private constructor(
             sessionConversationIds.clear()
             session?.disconnect()
             session = null
+            sessionTransportKey = null
             clearActiveTurns()
             pendingAcpServerRequests.removeForAgent(REMOTE_CODEX_AGENT_ID)
         }
@@ -1695,11 +1788,17 @@ class AgentRuntimeManager private constructor(
     }
 
     private suspend fun testRemoteConfig(args: Map<String, Any?>): Map<String, Any?> {
+        val storedConfig = remoteConfigStore.read()
+        val useTailnet = when (val raw = args["tailnetEnabled"]) {
+            is Boolean -> raw
+            else -> storedConfig.useTailnet
+        }
         val remoteConfig = CodexRemoteBridgeConfig(
             enabled = true,
             bridgeUrl = args.stringValue("remoteBridgeUrl").orEmpty(),
             authToken = args.stringValue("remoteBridgeToken").orEmpty(),
-            cwd = args.stringValue("remoteCwd").orEmpty()
+            cwd = args.stringValue("remoteCwd").orEmpty(),
+            useTailnet = useTailnet,
         )
         if (!remoteConfig.isConfigured) {
             return linkedMapOf(
@@ -1759,11 +1858,16 @@ class AgentRuntimeManager private constructor(
 
     private suspend fun remoteConfigFromArgs(args: Map<String, Any?>): CodexRemoteBridgeConfig {
         val storedConfig = remoteConfigStore.read()
+        val useTailnet = when (val raw = args["tailnetEnabled"]) {
+            is Boolean -> raw
+            else -> storedConfig.useTailnet
+        }
         return CodexRemoteBridgeConfig(
             enabled = true,
             bridgeUrl = args.stringValue("remoteBridgeUrl") ?: storedConfig.bridgeUrl,
             authToken = args.stringValue("remoteBridgeToken") ?: storedConfig.authToken,
-            cwd = args.stringValue("remoteCwd") ?: storedConfig.cwd
+            cwd = args.stringValue("remoteCwd") ?: storedConfig.cwd,
+            useTailnet = useTailnet,
         )
     }
 
@@ -3248,12 +3352,10 @@ internal fun resolveDispatchAgentProviderProfile(
     boundProviderProfileId: String?,
     configuredProfile: ModelProviderProfile?,
     editingProfile: ModelProviderProfile?,
-    officialProfile: ModelProviderProfile?,
 ): ModelProviderProfile? {
     return resolveAgentProviderProfile(
         boundProviderProfileId = boundProviderProfileId,
         configuredProfile = configuredProfile,
-        officialProfile = officialProfile,
     )?.takeIf { it.isConfigured() }
         ?: editingProfile?.takeIf { it.isConfigured() }
 }
@@ -3662,6 +3764,7 @@ private fun buildRemoteBridgeConfigPayload(
         "remoteBridgeToken" to remoteConfig.authToken,
         "remoteCwd" to remoteConfig.cwd,
         "remoteConfigured" to remoteConfig.isConfigured,
+        "tailnetEnabled" to remoteConfig.useTailnet,
     )
 }
 

@@ -14,10 +14,8 @@ Your On-Device AI Assistant
 </h3>
 
 <div align="center">
-  <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/omnimind-ai/OmniBot">
-  <a href="https://github.com/omnimind-ai/OmniBot/releases/latest"><img alt="GitHub Release" src="https://badgen.net/github/release/omnimind-ai/OmniBot/stable"></a>
-  <br>
-  <a href="https://trendshift.io/repositories/26966?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-26966" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/26966" alt="omnimind-ai%2FOmniBot | Trendshift" width="250" height="55"/></a>
+  <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/XuYouo/Anna">
+  <a href="https://github.com/XuYouo/Anna/releases/latest"><img alt="GitHub Release" src="https://badgen.net/github/release/XuYouo/Anna/stable"></a>
 </div>
 
 <p align="center">
@@ -26,14 +24,13 @@ Your On-Device AI Assistant
 |
 <a href="#quick-start"><b>Quick Start</b></a>
 |
-<a href="https://github.com/omnimind-ai/OpenOmniBot/releases"><b>Release</b></a>
+<a href="https://github.com/XuYouo/Anna/releases"><b>Release</b></a>
 |
-<a href="https://github.com/omnimind-ai/OpenOmniBot/issues"><b>Issues</b></a>
+<a href="https://github.com/XuYouo/Anna/issues"><b>Issues</b></a>
 |
 </p>
 
 > OmniBot runs directly on your Android device and combines chat, agent tools, local workspaces, and system integrations in one app.
-> 🎉 Our iOS & macOS version: [ViaVera](https://github.com/omnimind-ai/ViaVera)
 
 OmniBot is an on-device AI agent built with native Android Kotlin and Flutter. Instead of stopping at chat, it focuses on the full loop of **understand -> decide -> execute -> reflect**.
 
@@ -155,8 +152,8 @@ Choose the LAN address and token mode in the terminal setup UI, then scan the pr
 ### Get the code
 
 ```bash
-git clone https://github.com/omnimind-ai/OpenOmniBot.git
-cd OpenOmniBot
+git clone https://github.com/XuYouo/Anna.git
+cd Anna
 
 cd ui
 flutter pub get
@@ -184,18 +181,17 @@ pnpm run typecheck
 pnpm run build
 ```
 
-`webchat/dist/` contains the complete static site. In `webchat/bundle/`, the smaller `webchat.zip` reuses identical images from Android and `webchat-bundle.json` records its release tag, download locations, byte count and SHA-256. Both directories are local build outputs.
+`webchat/dist/` contains the complete static site. In `webchat/bundle/`, the smaller `webchat.zip` reuses identical images from Android and `webchat-bundle.json` records its release tag, GitHub download URL, byte count and SHA-256. Both directories are local build outputs.
 
-WebUI downloads follow **Settings → About → APK Download Source**. The default uses `/downloads/<tag>/webchat.zip` on the official website. Selecting GitHub uses the matching release asset. Switching sources takes effect on the next download and preserves verified local files. After a failed download, change sources on the phone and refresh the page to retry.
+WebUI downloads use the `githubUrl` recorded in `webchat-bundle.json`, which points directly to the matching `webchat.zip` asset on GitHub Releases. The app verifies the archive's SHA-256 and size against the APK descriptor and reuses verified local files across restarts.
 
-Gradle prepares the pair as needed and includes only the JSON in the APK. Deploy the website backend with support for `webchat.zip` first. The release workflow and `scripts/build-local-release.sh --publish-all` upload the same ZIP to the website and GitHub Release. Manual releases also require the same tag and archive on both hosts. Self-hosted builds can override the website URL with `WEBCHAT_BUNDLE_URL` before building and upload that exact ZIP to the specified HTTPS address. The GitHub option remains unchanged.
+Gradle prepares the pair as needed and includes only the JSON descriptor in the APK. The release workflow and `scripts/build-local-release.sh --publish-github` upload the APK and the matching `webchat.zip` to the same GitHub Release.
 
 ### Build and install
 
-Android builds use `OMNIBOT_UPDATE_WORKER_URL` for the website backend's update
-checks, anonymous statistics, cloud policy, and official VLM proxy configuration.
-It defaults to `https://omnibot.omnimind.com.cn`; upstream proxy credentials stay
-on the backend. See [the integration notes](docs/website-backend-migration.md).
+App updates check and download directly from GitHub Releases on
+[`XuYouo/Anna`](https://github.com/XuYouo/Anna/releases). No external update
+backend or cloud relay is required.
 Debug APK builds use the OpenAI-compatible LLM API configured by
 `LLMTHU_API_BASE`, `LLMTHU_API_KEY`, and `LLMTHU_MODEL` for normal LLM requests,
 context compaction, and `scene.vlm.operation.primary`.
@@ -247,12 +243,6 @@ Special thanks to these open-source projects:
 - https://github.com/RohitKushvaha01/ReTerminal
 - https://github.com/OpenMinis
 
-<table align="center">
-  <tr>
-    <td align="center">
-      <img src="https://omnibot.omnimind.com.cn/community/wechat-qr" alt="WeChat Group" width="220"/><br/>
-      <b>WeChat Group</b><br/>
-      <a href="https://discord.gg/WnBvBXgykD">Join the Discord community</a>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://discord.gg/WnBvBXgykD">Join the Discord community</a>
+</p>

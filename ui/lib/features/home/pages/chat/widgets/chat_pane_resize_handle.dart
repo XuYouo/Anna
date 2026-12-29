@@ -17,6 +17,7 @@ class ChatPaneResizeHandle extends StatefulWidget {
     this.onDragEnd,
     this.leadingPane = true,
     this.viewportWidth,
+    this.desktopStyle = false,
   });
 
   final String label;
@@ -29,6 +30,7 @@ class ChatPaneResizeHandle extends StatefulWidget {
   final VoidCallback? onDragEnd;
   final bool leadingPane;
   final double? viewportWidth;
+  final bool desktopStyle;
 
   @override
   State<ChatPaneResizeHandle> createState() => _ChatPaneResizeHandleState();
@@ -114,44 +116,55 @@ class _ChatPaneResizeHandleState extends State<ChatPaneResizeHandle> {
             onHorizontalDragCancel: _endDrag,
             child: SizedBox(
               width: widget.width,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  VerticalDivider(
-                    width: widget.width,
-                    thickness: 0.5,
-                    indent: 8,
-                    endIndent: 8,
-                    color: palette.borderSubtle.withValues(alpha: .7),
-                  ),
-                  Center(
-                    child: AnimatedContainer(
-                      duration: duration,
-                      curve: Curves.easeOutCubic,
-                      width: active ? 18 : 12,
-                      height: active ? 80 : 64,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: active
-                            ? palette.accentPrimary.withValues(alpha: .09)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
+              child: widget.desktopStyle
+                  ? Center(
                       child: AnimatedContainer(
                         duration: duration,
-                        width: active ? 3 : 2,
-                        height: active ? 36 : 28,
-                        decoration: BoxDecoration(
-                          color: active
-                              ? palette.accentPrimary
-                              : palette.borderStrong,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
+                        curve: Curves.easeOutCubic,
+                        width: active ? 2.5 : 1.0,
+                        color: active
+                            ? palette.accentPrimary.withValues(alpha: 0.72)
+                            : palette.borderSubtle.withValues(alpha: 0.85),
                       ),
+                    )
+                  : Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        VerticalDivider(
+                          width: widget.width,
+                          thickness: 0.5,
+                          indent: 8,
+                          endIndent: 8,
+                          color: palette.borderSubtle.withValues(alpha: .7),
+                        ),
+                        Center(
+                          child: AnimatedContainer(
+                            duration: duration,
+                            curve: Curves.easeOutCubic,
+                            width: active ? 18 : 12,
+                            height: active ? 80 : 64,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? palette.accentPrimary.withValues(alpha: .09)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: AnimatedContainer(
+                              duration: duration,
+                              width: active ? 3 : 2,
+                              height: active ? 36 : 28,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? palette.accentPrimary
+                                    : palette.borderStrong,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),

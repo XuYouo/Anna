@@ -79,26 +79,18 @@ void main() {
   }
 
   late bool titleEnabled;
-  late Map<String, dynamic> savedOperationConfig;
   late Map<String, dynamic> codexReadConfig;
   late Map<String, dynamic>? savedCodexConfig;
   late int codexWriteCount;
   late bool providerConfigured;
   late String providerBaseUrl;
   late int providerRevision;
-  late String providerSourceType;
   late bool providerReadOnly;
   late bool providerReady;
-  late bool includeOfficialProvider;
   late int providerFetchCount;
   late List<Map<String, dynamic>> sceneBindings;
   late Map<String, dynamic> voiceConfig;
   late List<Map<String, dynamic>> providerFetchResponse;
-  late List<Map<String, dynamic>> officialFetchResponse;
-  late Map<String, List<Map<String, dynamic>>>
-  officialFetchResponsesByCapability;
-  late Map<String, Completer<List<Map<String, dynamic>>>>
-  officialFetchCompletersByCapability;
   late Completer<List<Map<String, dynamic>>>? providerFetchCompleter;
   late Object? providerFetchError;
   late List<Map<dynamic, dynamic>> providerFetchArguments;
@@ -120,23 +112,16 @@ void main() {
     providerConfigured = true;
     providerBaseUrl = 'https://example.com/v1';
     providerRevision = 1;
-    providerSourceType = 'custom';
     providerReadOnly = false;
     providerReady = true;
-    includeOfficialProvider = false;
     providerFetchCount = 0;
     sceneBindings = <Map<String, dynamic>>[];
     voiceConfig = {};
     providerFetchResponse = <Map<String, dynamic>>[];
-    officialFetchResponse = <Map<String, dynamic>>[];
-    officialFetchResponsesByCapability = <String, List<Map<String, dynamic>>>{};
-    officialFetchCompletersByCapability =
-        <String, Completer<List<Map<String, dynamic>>>>{};
     providerFetchCompleter = null;
     providerFetchError = null;
     providerFetchArguments = <Map<dynamic, dynamic>>[];
     titleEnabled = true;
-    savedOperationConfig = <String, dynamic>{'useOfficialService': true};
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -239,24 +224,12 @@ void main() {
                     'apiKey': 'secret',
                     'hasApiKey': true,
                     'configured': providerConfigured,
-                    'sourceType': providerSourceType,
+                    'sourceType': 'custom',
                     'readOnly': providerReadOnly,
                     'ready': providerReady,
                     'revision': providerRevision,
                     'protocolType': 'openai_compatible',
                   },
-                  if (includeOfficialProvider)
-                    <String, dynamic>{
-                      'id': 'omnibot-official-ai',
-                      'name': 'OmniBot 官方 AI',
-                      'baseUrl': 'https://official.example/ai',
-                      'configured': true,
-                      'sourceType': 'omnibot_official',
-                      'readOnly': true,
-                      'ready': true,
-                      'revision': 0,
-                      'protocolType': 'openai_compatible',
-                    },
                 ],
                 'editingProfileId': 'provider-1',
               };
@@ -272,31 +245,8 @@ void main() {
                 );
               }
               final pending = providerFetchCompleter;
-              final isOfficialRequest =
-                  arguments['profileId'] == 'omnibot-official-ai' ||
-                  (arguments['profileId'] == 'provider-1' &&
-                      providerSourceType == 'omnibot_official');
-              if (isOfficialRequest) {
-                final capability = arguments['capability']?.toString() ?? '';
-                final capabilityPending =
-                    officialFetchCompletersByCapability[capability];
-                if (capabilityPending != null) {
-                  return capabilityPending.future;
-                }
-                return officialFetchResponsesByCapability[capability] ??
-                    (arguments['profileId'] == 'omnibot-official-ai'
-                        ? officialFetchResponse
-                        : providerFetchResponse);
-              }
               if (pending != null) return pending.future;
               return providerFetchResponse;
-            case 'getSceneOperationConfig':
-              return savedOperationConfig;
-            case 'saveSceneOperationConfig':
-              savedOperationConfig = Map<String, dynamic>.from(
-                (call.arguments as Map).cast<String, dynamic>(),
-              );
-              return savedOperationConfig;
             default:
               return null;
           }
@@ -322,11 +272,6 @@ void main() {
     final pending = providerFetchCompleter;
     if (pending != null && !pending.isCompleted) {
       pending.complete(<Map<String, dynamic>>[]);
-    }
-    for (final pending in officialFetchCompletersByCapability.values) {
-      if (!pending.isCompleted) {
-        pending.complete(<Map<String, dynamic>>[]);
-      }
     }
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
@@ -544,187 +489,6 @@ void main() {
     },
   );
 
-  testWidgets('official catalog refreshes automatically', (tester) async {
-    providerBaseUrl = 'https://official.example/ai';
-    providerSourceType = 'omnibot_official';
-    providerReadOnly = true;
-    providerFetchResponse = <Map<String, dynamic>>[
-      <String, dynamic>{'id': 'official-model'},
-    ];
-
-    await pumpSceneSettings(tester);
-    expect(providerFetchCount, 2);
-    await tester.tap(
-      find.byKey(
-        const Key('scene-model-selector-scene.compactor.context.chat'),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('official-model'), findsOneWidget);
-  });
-
-  testWidgets('scene selector shows BYOK and official channels together', (
-    tester,
-  ) async {
-    includeOfficialProvider = true;
-    await seedDiscoveredModels(
-      profileId: 'provider-1',
-      apiBase: providerBaseUrl,
-      profileRevision: providerRevision,
-      models: const <ProviderModelOption>[
-        ProviderModelOption(id: 'byok-model', displayName: 'byok-model'),
-      ],
-    );
-    officialFetchResponse = <Map<String, dynamic>>[
-      <String, dynamic>{'id': 'official-model'},
-    ];
-
-    await pumpSceneSettings(tester);
-    expect(providerFetchCount, 2);
-
-    await tester.tap(
-      find.byKey(
-        const Key('scene-model-selector-scene.compactor.context.chat'),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Provider One'), findsOneWidget);
-    expect(find.text('OmniBot 官方 AI'), findsOneWidget);
-    expect(find.text('byok-model'), findsOneWidget);
-
-    expect(find.text('official-model'), findsOneWidget);
-  });
-
-  testWidgets(
-    'embedding scene filters official capability but keeps BYOK models open',
-    (tester) async {
-      includeOfficialProvider = true;
-      await seedDiscoveredModels(
-        profileId: 'provider-1',
-        apiBase: providerBaseUrl,
-        profileRevision: providerRevision,
-        models: const <ProviderModelOption>[
-          ProviderModelOption(
-            id: 'unknown-byok-model',
-            displayName: 'unknown-byok-model',
-          ),
-        ],
-      );
-      officialFetchResponsesByCapability = <String, List<Map<String, dynamic>>>{
-        'text': <Map<String, dynamic>>[
-          <String, dynamic>{'id': 'official-text-model'},
-        ],
-        'embedding': <Map<String, dynamic>>[
-          <String, dynamic>{'id': 'official-embedding-model'},
-        ],
-      };
-
-      await pumpSceneSettings(tester);
-      expect(providerFetchCount, 2);
-      expect(
-        providerFetchArguments.any(
-          (arguments) =>
-              arguments['profileId'] == 'omnibot-official-ai' &&
-              arguments['capability'] == 'embedding',
-        ),
-        isTrue,
-      );
-
-      await tester.tap(
-        find.byKey(const Key('scene-model-selector-scene.memory.embedding')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('unknown-byok-model'), findsOneWidget);
-
-      expect(find.text('official-embedding-model'), findsOneWidget);
-      expect(find.text('official-text-model'), findsNothing);
-    },
-  );
-
-  testWidgets('text selector does not wait for a pending embedding catalog', (
-    tester,
-  ) async {
-    includeOfficialProvider = true;
-    await seedDiscoveredModels(
-      profileId: 'provider-1',
-      apiBase: providerBaseUrl,
-      profileRevision: providerRevision,
-      models: const <ProviderModelOption>[
-        ProviderModelOption(id: 'byok-model', displayName: 'byok-model'),
-      ],
-    );
-    officialFetchResponsesByCapability = <String, List<Map<String, dynamic>>>{
-      'text': <Map<String, dynamic>>[
-        <String, dynamic>{'id': 'official-text-model'},
-      ],
-    };
-    final embeddingPending = Completer<List<Map<String, dynamic>>>();
-    officialFetchCompletersByCapability['embedding'] = embeddingPending;
-
-    await pumpSceneSettings(tester);
-    expect(providerFetchCount, 2);
-
-    await tester.tap(
-      find.byKey(
-        const Key('scene-model-selector-scene.compactor.context.chat'),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('OmniBot 官方 AI'), findsOneWidget);
-    expect(find.text('official-text-model'), findsOneWidget);
-
-    embeddingPending.complete(<Map<String, dynamic>>[
-      <String, dynamic>{'id': 'official-embedding-model'},
-    ]);
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('first embedding selector tap waits for official models', (
-    tester,
-  ) async {
-    includeOfficialProvider = true;
-    await seedDiscoveredModels(
-      profileId: 'provider-1',
-      apiBase: providerBaseUrl,
-      profileRevision: providerRevision,
-      models: const <ProviderModelOption>[
-        ProviderModelOption(
-          id: 'unknown-byok-model',
-          displayName: 'unknown-byok-model',
-        ),
-      ],
-    );
-    officialFetchResponsesByCapability = <String, List<Map<String, dynamic>>>{
-      'text': <Map<String, dynamic>>[
-        <String, dynamic>{'id': 'official-text-model'},
-      ],
-    };
-    final embeddingPending = Completer<List<Map<String, dynamic>>>();
-    officialFetchCompletersByCapability['embedding'] = embeddingPending;
-
-    await pumpSceneSettings(tester);
-    expect(providerFetchCount, 2);
-
-    await tester.tap(
-      find.byKey(const Key('scene-model-selector-scene.memory.embedding')),
-    );
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('OmniBot 官方 AI'), findsNothing);
-
-    embeddingPending.complete(<Map<String, dynamic>>[
-      <String, dynamic>{'id': 'official-embedding-model'},
-    ]);
-    await tester.pumpAndSettle();
-
-    expect(find.text('OmniBot 官方 AI'), findsOneWidget);
-    expect(find.text('official-embedding-model'), findsOneWidget);
-    expect(find.text('official-text-model'), findsNothing);
-  });
-
   testWidgets('GUI scene is labeled GUI instead of VLM', (tester) async {
     tester.view.physicalSize = const Size(1080, 2000);
     tester.view.devicePixelRatio = 1.0;
@@ -742,7 +506,6 @@ void main() {
   testWidgets(
     'GUI switches providers through the shared scene binding and restores it',
     (tester) async {
-      includeOfficialProvider = true;
       await seedDiscoveredModels(
         profileId: 'provider-1',
         apiBase: providerBaseUrl,
@@ -754,14 +517,11 @@ void main() {
           ),
         ],
       );
-      officialFetchResponse = <Map<String, dynamic>>[
-        {'id': 'official-gui-model'},
-      ];
       sceneBindings = <Map<String, dynamic>>[
         {
           'sceneId': 'scene.vlm.operation.primary',
-          'providerProfileId': 'omnibot-official-ai',
-          'modelId': 'official-gui-model',
+          'providerProfileId': 'provider-1',
+          'modelId': 'old-gui-model',
         },
       ];
       await pumpSceneSettings(tester);
@@ -788,7 +548,6 @@ void main() {
   testWidgets(
     'model IDs and icons preserve channel selection without a restore entry',
     (tester) async {
-      includeOfficialProvider = true;
       await seedDiscoveredModels(
         profileId: 'provider-1',
         apiBase: providerBaseUrl,
@@ -797,9 +556,6 @@ void main() {
           ProviderModelOption(id: 'gpt-5.4', displayName: 'Custom Choice'),
         ],
       );
-      officialFetchResponse = [
-        {'id': 'gpt-5.4', 'displayName': 'Official Choice'},
-      ];
       await pumpSceneSettings(tester);
       final fetchCountBeforeOpen = providerFetchCount;
       final selector = find.byKey(
@@ -818,7 +574,7 @@ void main() {
       expect(dropdown.maxWidth, 164);
       expect(dropdown.menuMinWidth, 188);
       expect(find.byType(OmniSettingsSearchField), findsOneWidget);
-      expect(find.text('gpt-5.4'), findsNWidgets(2));
+      expect(find.text('gpt-5.4'), findsWidgets);
       expect(find.textContaining('恢复默认'), findsNothing);
       expect(
         tester
@@ -827,16 +583,15 @@ void main() {
         everyElement('openai'),
       );
       // Display names remain searchable, but the visible primary label is ID.
-      await tester.enterText(find.byType(TextField), 'Official');
+      await tester.enterText(find.byType(TextField), 'Custom');
       await tester.pumpAndSettle();
       expect(find.text('Custom Choice'), findsNothing);
-      expect(find.text('Official Choice'), findsNothing);
       await tester.tap(find.text('gpt-5.4'));
       await tester.pumpAndSettle();
       expect(sceneBindings.single, containsPair('modelId', 'gpt-5.4'));
       expect(
         sceneBindings.single,
-        containsPair('providerProfileId', 'omnibot-official-ai'),
+        containsPair('providerProfileId', 'provider-1'),
       );
       expect(providerFetchCount, fetchCountBeforeOpen);
 
@@ -844,7 +599,7 @@ void main() {
       await tester.pumpAndSettle();
       final selectedRow = tester.widget<OmniMenuItem>(
         find.ancestor(
-          of: find.text('OmniBot 官方 AI'),
+          of: find.text('Provider One'),
           matching: find.byType(OmniMenuItem),
         ),
       );
@@ -956,6 +711,7 @@ void main() {
       'remoteBridgeUrl': 'ws://10.0.0.2:17321/codex',
       'remoteBridgeToken': 'test-token',
       'remoteCwd': '/Users/new/project',
+      'tailnetEnabled': false,
     });
     expect(find.text('已自动保存。'), findsOneWidget);
   });

@@ -103,9 +103,16 @@ class PrivilegedActionPolicyTest {
         )
         assertTrue(
             PrivilegedActionPolicy.blockedCommandReason(
+                "am force-stop com.xuyouo.anna"
+            ) != null
+        )
+        assertTrue(
+            PrivilegedActionPolicy.blockedCommandReason(
                 "am force-stop cn.com.omnimind.bot.debug"
             ) != null
         )
+        assertTrue(PrivilegedActionPolicy.isHostPackage("com.xuyouo.anna"))
+        assertTrue(PrivilegedActionPolicy.isHostPackage("com.xuyouo.anna.debug"))
         assertTrue(PrivilegedActionPolicy.isHostPackage("cn.com.omnimind.bot"))
         assertTrue(PrivilegedActionPolicy.isHostPackage("cn.com.omnimind.bot.debug"))
         assertFalse(PrivilegedActionPolicy.isHostPackage("com.sankuai.meituan"))

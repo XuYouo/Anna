@@ -11,11 +11,15 @@ class ChatComposerSurface extends StatelessWidget {
     required this.expanded,
     required this.duration,
     required this.child,
+    this.expandedRadius = 20,
+    this.borderColor,
   });
 
   final bool expanded;
   final Duration duration;
   final Widget child;
+  final double expandedRadius;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
@@ -29,13 +33,16 @@ class ChatComposerSurface extends StatelessWidget {
       curve: Curves.easeOutCubic,
       child: child,
       builder: (context, progress, child) {
-        final borderSide = context.isDarkTheme
-            ? BorderSide.none
-            : BorderSide(color: palette.borderSubtle, width: 0.75);
+        final effectiveBorderColor = borderColor ?? palette.borderSubtle;
+        final borderSide = borderColor != null
+            ? BorderSide(color: effectiveBorderColor, width: 1.0)
+            : (context.isDarkTheme
+                  ? BorderSide.none
+                  : BorderSide(color: effectiveBorderColor, width: 0.75));
         final shape = ShapeBorder.lerp(
           StadiumBorder(side: borderSide),
           RoundedRectangleBorder(
-            borderRadius: const BorderRadius.all(Radius.circular(20)),
+            borderRadius: BorderRadius.all(Radius.circular(expandedRadius)),
             side: borderSide,
           ),
           progress,
@@ -46,7 +53,8 @@ class ChatComposerSurface extends StatelessWidget {
             // Resolve against layout without profiling a wide stadium path:
             // the glass shader has an exact rounded-rectangle branch.
             borderRadiusResolver: (size) => BorderRadius.circular(
-              size.shortestSide / 2 * (1 - progress) + 20 * progress,
+              size.shortestSide / 2 * (1 - progress) +
+                  expandedRadius * progress,
             ),
             child: child,
           );
