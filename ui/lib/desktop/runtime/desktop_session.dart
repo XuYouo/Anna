@@ -83,7 +83,17 @@ class DesktopSession {
     _owner._notifyDesktopChanged();
   }
 
-  void _readPromptSuggestion() {
+  String? _sessionTitle;
+  String? get sessionTitle => _sessionTitle;
+
+  void _readSessionInfo() {
+    // Each session_info_update is a patch. A later suggestion may omit title.
+    final title = _runtime.acpSessionInfo['title'];
+    if (_lastPromptMessageId != null &&
+        title is String &&
+        title.trim().isNotEmpty) {
+      _sessionTitle = title.trim();
+    }
     // Only read metadata admitted by the shared session reducer. It never
     // becomes a chat item or draft until the user explicitly accepts it.
     final meta = _normalizeStringKeyMap(_runtime.acpSessionInfo['_meta']);
@@ -496,6 +506,29 @@ class DesktopSession {
 
   Object? _readingAttachments;
 
+  // The composer can display this same message while the session opens.
+  // Only _send inserts it into the conversation, after admission checks.
+  static ChatMessageModel promptMessage(
+    String promptId,
+    String text,
+    List<DesktopAttachment> attachments, {
+    String? modelId,
+  }) {
+    final id = '$promptId-user';
+    return ChatMessageModel(
+      id: id,
+      type: 1,
+      user: 1,
+      content: {
+        'id': id,
+        'text': text,
+        if (attachments.isNotEmpty)
+          'attachments': attachments.map((a) => a.toJson()).toList(),
+        'modelId': ?modelId,
+      },
+    );
+  }
+
   Future<void> _send(
     String text, {
     String? context,
@@ -551,7 +584,13 @@ class DesktopSession {
         promptId ??
         'desktop-$hostConversationId-${DateTime.now().microsecondsSinceEpoch}';
     final taskId = '$baseId-ai';
-    final userMessageId = '$baseId-user';
+    final prompt = promptMessage(
+      baseId,
+      text,
+      attachments,
+      modelId: _currentModelId,
+    );
+    final userMessageId = prompt.id;
     _lastPromptMessageId = userMessageId;
     _activeTaskId = taskId;
     _busy = true;
@@ -563,21 +602,7 @@ class DesktopSession {
     // The host commits the user message before the official turn starts;
     // live ACP echoes converge on it through the shared reducer's
     // dispatch-id rule (`<base>-ai` -> `<base>-user`).
-    _runtime.messages.insert(
-      0,
-      ChatMessageModel(
-        id: userMessageId,
-        type: 1,
-        user: 1,
-        content: <String, dynamic>{
-          'id': userMessageId,
-          'text': text,
-          if (attachments.isNotEmpty)
-            'attachments': attachments.map((a) => a.toJson()).toList(),
-          if (_currentModelId != null) 'modelId': _currentModelId,
-        },
-      ),
-    );
+    _runtime.messages.insert(0, prompt);
     coordinator.registerTask(
       taskId: taskId,
       conversationId: hostConversationId,

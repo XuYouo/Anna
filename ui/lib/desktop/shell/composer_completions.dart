@@ -226,9 +226,12 @@ extension _CompletionActions on DesktopComposerState {
       }
       return true;
     }
-    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.tab) {
+    final enter =
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    if (enter || key == LogicalKeyboardKey.tab) {
       final choice = _choices[_highlighted];
-      if (key == LogicalKeyboardKey.enter &&
+      if (enter &&
           choice.path == null &&
           choice.token == _activeTrigger?.input) {
         return false;

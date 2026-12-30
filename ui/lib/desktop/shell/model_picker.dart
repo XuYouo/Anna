@@ -253,7 +253,7 @@ class _DesktopModelPickerState extends State<DesktopModelPicker> {
         detail: effort,
         showChevron: false,
         maxWidth: 252,
-        leading: _applying
+        leading: _applying && (id == null || !c.isConnecting(id))
             ? const SizedBox.square(
                 dimension: 13,
                 child: CircularProgressIndicator(strokeWidth: 1.5),

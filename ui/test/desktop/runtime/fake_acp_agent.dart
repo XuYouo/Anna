@@ -521,7 +521,40 @@ class _FakeAgent {
         ? ((rawPrompt.first as Map?)?['text']?.toString() ?? '')
         : '';
     switch (script) {
+      case 'compact':
+        const metadata = {
+          'jetbrains': {
+            'air': {
+              'version': 1,
+              'contextCompaction': {'version': 1},
+            },
+          },
+        };
+        _sendUpdate({
+          'sessionUpdate': 'tool_call',
+          'toolCallId': 'compact-1',
+          'kind': 'think',
+          'title': 'Compact conversation',
+          'status': 'in_progress',
+          '_meta': metadata,
+        });
+        _sendUpdate({
+          'sessionUpdate': 'tool_call_update',
+          'toolCallId': 'compact-1',
+          'title': 'Compact conversation',
+          'status': 'completed',
+          '_meta': metadata,
+        });
+        _sendChunk('continued');
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
       case 'suggest':
+        if (text == 'one') {
+          _sendUpdate({
+            'sessionUpdate': 'session_info_update',
+            'title': '首轮标题',
+          });
+        }
         _sendChunk('ok');
         _respond(id, {
           'stopReason': text == 'cancel' ? 'cancelled' : 'end_turn',
@@ -529,6 +562,7 @@ class _FakeAgent {
         await Future<void>.delayed(const Duration(milliseconds: 10));
         final update = {
           'sessionUpdate': 'session_info_update',
+          if (text == 'foreign') 'title': '外部标题',
           '_meta': {
             'promptSuggestions': {
               'suggestions': [
@@ -705,7 +739,10 @@ class _FakeAgent {
         history.add(
           _HistoryEntry('agent', agentMessageId, 'Echo: $text (done)'),
         );
-        _respond(id, <String, dynamic>{'stopReason': 'end_turn'});
+        _respond(id, <String, dynamic>{
+          'stopReason': 'end_turn',
+          if (script == 'usage') 'usage': {'inputTokens': 73, 'outputTokens': 15},
+        });
         if (script == 'lateChunk') {
           await Future<void>.delayed(const Duration(milliseconds: 50));
           _sendChunk('LATE-CHUNK');

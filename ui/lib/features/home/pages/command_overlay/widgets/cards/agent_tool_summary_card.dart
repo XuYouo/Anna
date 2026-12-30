@@ -17,6 +17,7 @@ import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/agent_message_kinds.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/image_preview_overlay.dart';
+
 import 'acp_audio_card.dart';
 
 class AgentToolSummaryCard extends StatefulWidget {
@@ -815,6 +816,23 @@ bool _usesInlineToolStyle(
       (useAgentToolPresentation && _isAgentInlineTool(cardData));
 }
 
+/// A timeline can retain an open file preview while its tool batch grows.
+class InlineToolDiffScope extends InheritedWidget {
+  const InlineToolDiffScope({
+    super.key,
+    required this.expanded,
+    required this.onToggle,
+    required super.child,
+  });
+
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  @override
+  bool updateShouldNotify(InlineToolDiffScope oldWidget) =>
+      expanded != oldWidget.expanded;
+}
+
 class _InlineToolCallCard extends StatefulWidget {
   const _InlineToolCallCard({
     required this.cardData,
@@ -843,6 +861,10 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
     final toolType = (cardData['toolType'] ?? '').toString().trim();
     final isFileTool = _isInlineFileTool(cardData);
     final isAgentTool = _isAgentInlineTool(cardData);
+    final diffScope = isFileTool
+        ? context.dependOnInheritedWidgetOfExactType<InlineToolDiffScope>()
+        : null;
+    final expanded = diffScope?.expanded ?? _expanded;
     final diffSummary = isFileTool ? _resolveInlineDiffSummary(cardData) : null;
     final hasDiff =
         isFileTool && diffSummary != null && diffSummary.files.isNotEmpty;
@@ -907,7 +929,8 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
                   child: InkWell(
                     key: const ValueKey('inline-file-diff-title-toggle'),
                     onTap: hasDiff
-                        ? () => setState(() => _expanded = !_expanded)
+                        ? diffScope?.onToggle ??
+                              () => setState(() => _expanded = !_expanded)
                         : isAgentTool
                         ? () => unawaited(
                             showAgentToolDetailSheet(
@@ -977,7 +1000,7 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
                           if (hasDiff) ...[
                             const SizedBox(width: 4),
                             AnimatedRotation(
-                              turns: _expanded ? 0.5 : 0,
+                              turns: expanded ? 0.5 : 0,
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutCubic,
                               child: Icon(
@@ -996,7 +1019,7 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
                   duration: const Duration(milliseconds: 260),
                   curve: Curves.easeOutCubic,
                   alignment: Alignment.topLeft,
-                  child: _expanded && hasDiff
+                  child: expanded && hasDiff
                       ? Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: ConstrainedBox(
@@ -1349,6 +1372,9 @@ String _inlineToolTrailingLabel(
   Map<String, dynamic> cardData, {
   required String status,
 }) {
+  if (cardData['toolType'] == 'compaction') {
+    return resolveAgentToolStatusLabel(cardData);
+  }
   final label =
       status == 'running' && !isAgentToolAwaitingConfirmation(cardData)
       ? resolveAgentToolTypeLabel(cardData)

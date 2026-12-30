@@ -2,7 +2,10 @@ part of 'desktop_composer.dart';
 
 /// Controls that follow the draft's destination, including the transient
 /// pre-send selection. Neither selecting a project nor opening a menu starts ACP.
-class DesktopProjectBar extends StatelessWidget {
+class DesktopProjectBar extends StatelessWidget implements PreferredSizeWidget {
+  @override
+  Size get preferredSize => const Size.fromHeight(32);
+
   const DesktopProjectBar({
     super.key,
     required this.projects,

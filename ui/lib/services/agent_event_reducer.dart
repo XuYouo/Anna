@@ -4192,6 +4192,13 @@ class AgentEventReducer {
     Map<String, dynamic>? existingCardData,
     Map<String, dynamic> incoming,
   ) {
+    // A sparse patch can repeat "think" without the title or metadata that
+    // distinguished this call from a plan when it started.
+    if (incoming['toolType'] == 'plan' &&
+        existingCardData != null &&
+        isAgentCompactionTool(existingCardData)) {
+      incoming = {...incoming, 'type': 'tool', 'toolType': 'compaction'};
+    }
     final existingRaw = _decodeJsonValue(
       (existingCardData?['rawResultJson'] ?? '').toString(),
     );
@@ -5524,11 +5531,12 @@ Map<String, dynamic> _projectAcpToolCall(
   final allMedia = _mergeAcpMedia(standardMedia, presentationMedia);
   final standardPresentation = _acpStandardToolPresentation(standardContent);
   final kind = _string(update['kind']);
-  final officialToolType = _acpOfficialToolType(kind);
+  final compaction = isAgentCompactionTool(update);
+  final officialToolType = compaction ? 'compaction' : _acpOfficialToolType(kind);
   // Keep a generic item type on sparse updates so the shared reducer still
   // recognizes the lifecycle event as a tool. _mergeAgentToolUpdate protects
   // a more specific type from being replaced by this fallback.
-  final projectedType = _acpToolUiType(kind);
+  final projectedType = compaction ? 'tool' : _acpToolUiType(kind);
   final structuredOutput = _asStringMap(
     update['rawOutput'] is String
         ? _decodeAcpJsonValue(update['rawOutput'] as String)

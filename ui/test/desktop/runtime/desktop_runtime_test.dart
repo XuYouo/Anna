@@ -189,6 +189,35 @@ void main() {
     expect(await stopped.readAsString(), 'closed');
   });
 
+  test('ACP 压缩工具沿用同一会话和调用，完成后继续本轮回复', () async {
+    final session = await openSession('rt-compact', 'compact');
+    final states = <(String, String, bool)>{};
+    session.messages.addListener(() {
+      for (final message in session.messages) {
+        final card = message.cardData;
+        if (card?['toolCallId'] == 'compact-1') {
+          states.add((
+            card!['toolType'].toString(),
+            card['status'].toString(),
+            session.busy,
+          ));
+        }
+      }
+    });
+    await runtime.send('rt-compact', 'continue');
+    expect(states, containsAllInOrder([
+      ('compaction', 'running', true),
+      ('compaction', 'success', true),
+    ]));
+    final call = session.messages.singleWhere(
+      (m) => m.cardData?['toolCallId'] == 'compact-1',
+    );
+    expect(call.cardData?['sessionId'], session.sessionId);
+    expect(call.cardData?['status'], 'success');
+    expect(_assistantText(session), contains('continued'));
+    expect(session.lastStopReason, 'end_turn');
+  });
+
   test(
     'open + send stream into the shared runtime before the terminal',
     () async {
@@ -250,6 +279,17 @@ void main() {
     },
   );
 
+  test('desktop prompt counters and reply duration share the reserved turn', () async {
+    final session = await openSession('rt-usage', 'usage');
+    await runtime.send('rt-usage', 'question', promptId: 'desktop-sample');
+    final user = session.messages.singleWhere((m) => m.user == 1);
+    final reply = session.messages.singleWhere((m) => m.user == 2 && m.type == 1);
+    expect(user.id, 'desktop-sample-user');
+    expect(user.turnUsage, {'inputTokens': 73, 'outputTokens': 15});
+    expect(reply.runId, 'desktop-sample-ai');
+    expect(reply.turnUsage?['durationMs'], isNonNegative);
+  });
+
   test('prompt suggestion is scoped to a completed turn and disappears on the next send', () async {
     final session = await openSession('hint', 'suggest');
     await runtime.send('hint', 'one');
@@ -258,6 +298,7 @@ void main() {
       message: 'suggestion missing',
     );
     expect(session.promptSuggestion, 'Next: one');
+    expect(session.sessionTitle, '首轮标题');
     expect(_assistantText(session), isNot(contains('Next:')));
     session.dismissPromptSuggestion();
     expect(session.promptSuggestion, isNull);
@@ -266,6 +307,7 @@ void main() {
     await runtime.send('hint', 'foreign');
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(session.promptSuggestion, isNull);
+    expect(session.sessionTitle, '首轮标题');
     await runtime.send('hint', 'cancel');
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(session.promptSuggestion, isNull);

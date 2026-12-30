@@ -19,15 +19,17 @@ class AgentAcpCardNormalizer {
       return _normalizeThinking(card);
     }
 
+    final compaction = isAgentCompactionTool(card);
+    if (_isToolType(type) || (type == 'agent_tool_summary' && compaction)) {
+      if (compaction) card['toolType'] = 'compaction';
+      return _normalizeTool(card, type: type);
+    }
+
     if (_isPlanType(type) ||
         (type == 'agent_tool_summary' &&
             (_string(card['toolType']).trim().toLowerCase() == 'plan' ||
                 _string(card['toolName']).trim().toLowerCase() == 'plan'))) {
       return _normalizePlan(card);
-    }
-
-    if (_isToolType(type)) {
-      return _normalizeTool(card, type: type!);
     }
 
     return card;

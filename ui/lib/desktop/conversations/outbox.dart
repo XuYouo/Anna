@@ -148,16 +148,6 @@ extension DesktopOutbox on DesktopWorkbenchController {
     }
   }
 
-  Future<void> editQueue(String id, Future<void> Function() edit) async {
-    if (!_editingQueues.add(id)) return;
-    try {
-      await edit();
-    } finally {
-      _editingQueues.remove(id);
-      _kickOutbox(id);
-    }
-  }
-
   Future<bool> submitComposer(
     String id,
     String text, {
@@ -179,7 +169,7 @@ extension DesktopOutbox on DesktopWorkbenchController {
   }
 
   void _restoreInput(String id, String text, List<DesktopAttachment> files) {
-    if (_disposed || recordById(id) == null) return;
+    if (_disposed || !_ownsComposer(id)) return;
     final current = draftFor(id);
     _drafts[id] = [
       text,
@@ -196,13 +186,30 @@ extension DesktopOutbox on DesktopWorkbenchController {
 
   Future<void> returnQueuedToDraft(String id, String promptId) async {
     final item = queuedFor(id).where((p) => p.id == promptId).firstOrNull;
-    if (item == null) return;
-    _restoreInput(
-      id,
-      item.text,
-      item.attachments.map(DesktopAttachment.fromJson).toList(),
-    );
-    await changeQueued(id, promptId, remove: true);
+    if (item == null || !_editingQueues.add(id)) return;
+    try {
+      // Hold delivery while an unrelated draft is being saved. Editing must
+      // never append the user's other text or attachments to this prompt.
+      if (_hasInput(id)) {
+        await stashDraft(id);
+        if (_disposed || recordById(id) == null) return;
+        if (_hasInput(id)) {
+          onNotice?.call('草稿已变化，请再次取回待发消息');
+          return;
+        }
+        onNotice?.call('原草稿已暂存，清空输入框后按 ⌘S 取回');
+      }
+      if (!queuedFor(id).contains(item)) return;
+      _restoreInput(
+        id,
+        item.text,
+        item.attachments.map(DesktopAttachment.fromJson).toList(),
+      );
+      await changeQueued(id, promptId, remove: true);
+    } finally {
+      _editingQueues.remove(id);
+      _kickOutbox(id);
+    }
   }
 
   void pauseOutbox(String id) {

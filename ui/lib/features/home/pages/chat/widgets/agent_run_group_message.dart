@@ -4,6 +4,9 @@ import 'package:ui/features/home/pages/chat/tool_activity_utils.dart';
 import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
 import 'package:ui/features/home/pages/chat/widgets/agent_run_details_sheet.dart';
 import 'package:ui/features/home/pages/chat/widgets/agent_run_header.dart';
+import 'package:ui/features/home/pages/chat/widgets/desktop_tool_call_group.dart';
+import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart'
+    show InlineToolDiffScope;
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/card_widget_factory.dart'
     show OnBeforeTaskExecute, OnRequestAuthorize;
@@ -57,6 +60,7 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
   late final Animation<double> _lift;
   bool _isNotifyingParentDuringAnimation = false;
   final Set<String> _expandedToolGroupKeys = <String>{};
+  final Map<String, bool> _localDesktopExpansion = {};
   ValueNotifier<AgentRunTimelineGroup>? _detailsGroup;
   ModalRoute<void>? _detailsRoute;
 
@@ -99,6 +103,7 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
     super.didUpdateWidget(oldWidget);
     if (widget.group.taskId != oldWidget.group.taskId) {
       _expandedToolGroupKeys.clear();
+      _localDesktopExpansion.clear();
       _dismissDetails();
     } else if (_detailsGroup case final details?) {
       final group = widget.group;
@@ -399,48 +404,99 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
     String? firstThinkingMessageId,
   ) {
     final widgets = <Widget>[];
+    final desktop =
+        widget.useAcpPresentation &&
+        Theme.of(context).platform == TargetPlatform.macOS;
+    // The sliver (and its desktop host) may discard a row between updates.
+    // Store only manual choices, scoped to this conversation and turn.
+    final storage = desktop ? PageStorage.maybeOf(context) : null;
+    final storageId = ('desktop-tools', widget.key, widget.group.taskId);
+    final choices =
+        storage?.readState(context, identifier: storageId)
+            as Map<String, bool>? ??
+        _localDesktopExpansion;
+    void toggle(String key) {
+      setState(() => choices[key] = !(choices[key] ?? false));
+      storage?.writeState(context, choices, identifier: storageId);
+      widget.onStreamingTextLayoutChanged?.call();
+    }
+
+    String diffKey(ChatMessageModel item) =>
+        'diff:${item.toolCallId ?? item.id}';
+    Widget standalone(ChatMessageModel item) {
+      final bubble = _buildMessageBubble(
+        item,
+        firstThinkingMessageId: firstThinkingMessageId,
+      );
+      if (!desktop || !isAgentToolSummaryMessage(item)) return bubble;
+      final key = diffKey(item);
+      return InlineToolDiffScope(
+        key: ValueKey((widget.key, key)),
+        expanded: choices[key] ?? false,
+        onToggle: () => toggle(key),
+        child: bubble,
+      );
+    }
+
+    bool groupable(ChatMessageModel message) {
+      if (!widget.useAcpPresentation || !isAgentToolSummaryMessage(message)) {
+        return false;
+      }
+      if (!desktop) return true;
+      // Keep an inspected file in place when later calls form a batch.
+      // Closing it must not change the identity of the following group.
+      if (choices.containsKey(diffKey(message))) return false;
+      // Media previews have their own playback and full-screen controls.
+      final card = message.cardData!;
+      return card['audioDataUrl'] == null &&
+          card['audioUrl'] == null &&
+          card['imageDataUrl'] == null &&
+          card['imageUrl'] == null &&
+          card['dataUrl'] == null;
+    }
+
     var index = 0;
     while (index < processMessages.length) {
       final message = processMessages[index];
-      if (isAgentToolSummaryMessage(message) && widget.useAcpPresentation) {
+      if (groupable(message)) {
         final toolMessages = <ChatMessageModel>[message];
         var nextIndex = index + 1;
         while (nextIndex < processMessages.length &&
-            isAgentToolSummaryMessage(processMessages[nextIndex])) {
+            groupable(processMessages[nextIndex])) {
           toolMessages.add(processMessages[nextIndex]);
           nextIndex += 1;
         }
         if (toolMessages.length > 1) {
-          final groupKey = _toolGroupKey(widget.group.taskId, toolMessages);
-          final expanded = _expandedToolGroupKeys.contains(groupKey);
+          // Appending calls must keep an open desktop list and its scroll offset.
+          final groupKey = desktop
+              ? '${widget.group.taskId}-${message.toolCallId ?? message.id}'
+              : _toolGroupKey(widget.group.taskId, toolMessages);
           widgets.add(
-            _AgentToolCallGroup(
-              key: ValueKey('agent-tool-call-group-$groupKey'),
-              groupKey: groupKey,
-              messages: toolMessages,
-              expanded: expanded,
-              onToggle: () => _toggleToolGroup(groupKey),
-              buildMessageBubble: _buildMessageBubble,
-            ),
+            desktop
+                ? DesktopToolCallGroup(
+                    key: PageStorageKey((widget.key, groupKey)),
+                    groupKey: groupKey,
+                    messages: toolMessages,
+                    expanded: choices['group:$groupKey'] ?? false,
+                    onToggle: () => toggle('group:$groupKey'),
+                  )
+                : _AgentToolCallGroup(
+                    key: ValueKey('agent-tool-call-group-$groupKey'),
+                    groupKey: groupKey,
+                    messages: toolMessages,
+                    expanded: _expandedToolGroupKeys.contains(groupKey),
+                    onToggle: () => _toggleToolGroup(groupKey),
+                    buildMessageBubble: _buildMessageBubble,
+                  ),
           );
         } else {
-          widgets.add(
-            _buildMessageBubble(
-              toolMessages.single,
-              firstThinkingMessageId: firstThinkingMessageId,
-            ),
-          );
+          widgets.add(standalone(toolMessages.single));
         }
         index = nextIndex;
         continue;
       }
 
-      widgets.add(
-        _buildMessageBubble(
-          message,
-          firstThinkingMessageId: firstThinkingMessageId,
-        ),
-      );
+      widgets.add(standalone(message));
       index += 1;
     }
     return widgets;

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:ui/desktop/conversations/thread_context.dart';
 
 List<String> parseCliArguments(String source) {
@@ -138,7 +139,8 @@ String conversationTitleFromPrompt(String prompt, {int maxLength = 28}) {
   final compact = prompt.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (compact.isEmpty) return '新会话';
   if (compact.length <= maxLength) return compact;
-  return '${compact.substring(0, maxLength)}…';
+  final prefix = compact.characters.take(maxLength).toString();
+  return prefix.length < compact.length ? '$prefix…' : prefix;
 }
 
 class AgentCliPreset {
@@ -389,6 +391,11 @@ class DesktopConversationRecord {
   final bool projectless;
   final String cwd;
   final String title;
+
+  /// Only an untitled new conversation delegates its name to the session
+  /// that admitted the first message. A manual rename revokes ownership.
+  final bool autoTitle;
+  final String? titleSessionId;
   final String presetId;
   final String executable;
   final List<String> args;
@@ -409,6 +416,8 @@ class DesktopConversationRecord {
     this.projectless = false,
     required this.cwd,
     required this.title,
+    this.autoTitle = false,
+    this.titleSessionId,
     required this.presetId,
     required this.executable,
     this.args = const <String>[],
@@ -432,6 +441,8 @@ class DesktopConversationRecord {
     String? cwd,
     bool? projectless,
     String? title,
+    bool? autoTitle,
+    String? titleSessionId,
     String? presetId,
     String? executable,
     List<String>? args,
@@ -449,15 +460,27 @@ class DesktopConversationRecord {
     DesktopPermissionPolicy? permissionPolicy,
     bool? canResume,
   }) {
+    // Session IDs are local to each provider. Once the initial session is
+    // replaced, no subsequent session may claim the conversation title.
+    final nextSessionId = clearSessionId ? null : (sessionId ?? this.sessionId);
+    final keepAutoTitle =
+        (autoTitle ?? this.autoTitle) &&
+        (this.titleSessionId == null ||
+            (nextSessionId == this.titleSessionId &&
+                (presetId ?? this.presetId) == this.presetId));
     return DesktopConversationRecord(
       id: id,
       projectless: projectless ?? this.projectless,
       cwd: cwd ?? this.cwd,
       title: title ?? this.title,
+      autoTitle: keepAutoTitle,
+      titleSessionId: keepAutoTitle
+          ? titleSessionId ?? this.titleSessionId
+          : null,
       presetId: presetId ?? this.presetId,
       executable: executable ?? this.executable,
       args: args != null ? List<String>.unmodifiable(args) : this.args,
-      sessionId: clearSessionId ? null : (sessionId ?? this.sessionId),
+      sessionId: nextSessionId,
       modelId: clearModelId ? null : (modelId ?? this.modelId),
       modeId: clearModeId ? null : (modeId ?? this.modeId),
       pinned: pinned ?? this.pinned,
@@ -476,6 +499,8 @@ class DesktopConversationRecord {
     'cwd': cwd,
     if (projectless) 'projectless': true,
     'title': title,
+    'autoTitle': autoTitle,
+    if (titleSessionId != null) 'titleSessionId': titleSessionId,
     'presetId': presetId,
     'executable': executable,
     'args': args,
@@ -505,6 +530,12 @@ class DesktopConversationRecord {
       projectless: json['projectless'] == true,
       cwd: normalizeDesktopPath((json['cwd'] ?? '').toString()),
       title: (json['title'] ?? '新会话').toString(),
+      autoTitle:
+          json['autoTitle'] as bool? ??
+          (const {'新会话', '未命名会话'}.contains(json['title']) &&
+              nullableString(json['lastPreview']) == null &&
+              nullableString(json['sessionId']) == null),
+      titleSessionId: nullableString(json['titleSessionId']),
       presetId: (json['presetId'] ?? '').toString(),
       executable: (json['executable'] ?? '').toString(),
       args: rawArgs is List
@@ -556,6 +587,8 @@ class DesktopAttachment {
       'bmp',
       'svg',
       'heic',
+      'tif',
+      'tiff',
       'icns',
     };
     return DesktopAttachment(

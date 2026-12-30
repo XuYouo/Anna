@@ -15,6 +15,7 @@ class LocalSseProvider {
   final requests = <({String path, Map<String, dynamic> body, String? auth})>[];
   String get address => 'http://127.0.0.1:${server.port}';
   static const answer = 'test-reply-来自本机';
+  static const title = '本机会话验证';
   static const suggestion = '运行测试并汇总结果';
   bool reject = false;
   Future<void> Function(Map<String, dynamic> body)? beforeResponse;
@@ -108,10 +109,14 @@ class LocalSseProvider {
         });
         emit('message_stop', {});
       } else if (path.endsWith('/responses')) {
-        final predicting = raw.contains('suggested next user message');
-        final reply = predicting
-            ? jsonEncode({'suggestion': suggestion})
-            : answer;
+        final reply = switch (raw) {
+          _ when raw.contains('suggested next user message') => jsonEncode({
+            'suggestion': suggestion,
+          }),
+          _ when raw.contains('very short title for a conversation') =>
+            jsonEncode({'title': title}),
+          _ => answer,
+        };
         output.headers.contentType = ContentType(
           'text',
           'event-stream',
@@ -155,7 +160,8 @@ class LocalSseProvider {
           'item': message,
         });
         emit('response.content_part.added', {...routing, 'part': part});
-        for (final text in predicting ? [reply] : ['test-reply-', '来自本机']) {
+        for (final text
+            in reply == answer ? ['test-reply-', '来自本机'] : [reply]) {
           emit('response.output_text.delta', {...routing, 'delta': text});
           await output.flush();
         }

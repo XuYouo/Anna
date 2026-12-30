@@ -19,6 +19,7 @@ import 'package:ui/services/omnibot_resource_service.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/utils/ui.dart';
+import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_glass.dart';
 
@@ -359,7 +360,8 @@ IconData resolveAgentToolStatusIcon(String status, String toolType) {
   if (toolType == 'mcp') {
     return LucideIcons.puzzle;
   }
-  return LucideIcons.circleCheck;
+  if (status == 'pending') return LucideIcons.clock;
+  return status == 'success' ? LucideIcons.circleCheck : LucideIcons.loader;
 }
 
 String _buildTerminalPromptLine(Map<String, dynamic> cardData) {
@@ -1356,7 +1358,8 @@ class _AgentToolActionBar extends StatelessWidget {
           for (var index = 0; index < actions.length; index++)
             OutlinedButton(
               key: ValueKey('agent-tool-action-$index'),
-              onPressed: () => unawaited(_runAgentToolAction(actions[index])),
+              onPressed: () =>
+                  unawaited(_runAgentToolAction(context, actions[index])),
               style: OutlinedButton.styleFrom(
                 foregroundColor: context.omniPalette.textPrimary,
                 side: BorderSide(color: context.omniPalette.borderStrong),
@@ -1378,7 +1381,10 @@ class _AgentToolActionBar extends StatelessWidget {
   }
 }
 
-Future<void> _runAgentToolAction(Map<String, dynamic> action) async {
+Future<void> _runAgentToolAction(
+  BuildContext context,
+  Map<String, dynamic> action,
+) async {
   final type = (action['type'] ?? '').toString().trim().toLowerCase();
   final target = (action['target'] ?? '').toString().trim();
   final rawPayload = action['payload'];
@@ -1393,6 +1399,13 @@ Future<void> _runAgentToolAction(Map<String, dynamic> action) async {
           .toString()
           .trim();
 
+  if (ChatLinkScope.maybeOf(context) != null &&
+      (path.isNotEmpty || target.isNotEmpty) &&
+      const {'open', 'preview', 'workspace', 'url', 'link'}.contains(type)) {
+    final href = path.isEmpty ? target : Uri.file(path).toString();
+    await ChatLinkScope.open(context, href);
+    return;
+  }
   if (type == 'route' && target.isNotEmpty) {
     GoRouterManager.push(target);
     return;

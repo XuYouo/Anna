@@ -12,6 +12,7 @@ import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/omnibot_resource_service.dart';
 import 'package:ui/utils/ui.dart';
 import 'package:ui/widgets/chat_drawer_gesture_guard.dart';
+import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/image_preview_overlay.dart';
 import 'package:ui/widgets/omnibot_chat_sticker.dart';
 import 'package:ui/widgets/omnibot_resource_widgets.dart';
@@ -43,6 +44,13 @@ final List<md.InlineSyntax> _kInlineSyntaxesWithTrailing =
       _kOmnibotInlineLinkSyntax,
       _kOmnibotTrailingInlineSyntax,
     ]);
+
+final _chatLinkSyntax = _ChatLinkSyntax();
+final _chatInlines = [..._kInlineSyntaxesWithoutTrailing, _chatLinkSyntax];
+final _chatInlinesWithTrailing = [
+  ..._kInlineSyntaxesWithTrailing,
+  _chatLinkSyntax,
+];
 
 const List<md.BlockSyntax> _kBlockSyntaxes = <md.BlockSyntax>[
   OmnibotTableSyntax(),
@@ -691,9 +699,11 @@ class OmnibotMarkdownBody extends StatelessWidget {
           _handleMarkdownLinkTap(context, href, onResourceOpen);
         },
         blockSyntaxes: _kBlockSyntaxes,
-        inlineSyntaxes: trailingInline != null
-            ? _kInlineSyntaxesWithTrailing
-            : _kInlineSyntaxesWithoutTrailing,
+        inlineSyntaxes: ChatLinkScope.maybeOf(context) != null
+            ? (trailingInline != null ? _chatInlinesWithTrailing : _chatInlines)
+            : (trailingInline != null
+                  ? _kInlineSyntaxesWithTrailing
+                  : _kInlineSyntaxesWithoutTrailing),
         builders: buildOmnibotMarkdownBuilders(
           baseStyle: baseStyle,
           selectable: resolvedSelectable,
@@ -1277,6 +1287,26 @@ class OmnibotTableSyntax extends md.BlockSyntax {
   }
 }
 
+/// Code labels normally become copy buttons, and spaces terminate a Markdown
+/// destination. Keep these common agent links clickable without rewriting the
+/// source of code spans, code blocks, or valid links with an optional title.
+class _ChatLinkSyntax extends md.InlineSyntax {
+  _ChatLinkSyntax()
+    : super(
+        r'(?<!!)\[`([^`\n]+)`\]\(([^()<>\s]+)\)'
+        r"""|(?<!!)\[([^\]\n]+)\]\(((?:file:///|/|~/|\.{1,2}/|[\w.-]+/)[^()<>\s"]* [^()<>\n"']+)\)"""
+        r'|(?<![\w/])((?:file:///|https?://localhost\b|(?<=[：，。])https?://)[^\s<>`\[\]()，。；！？]+)',
+      );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final href = match[2] ?? match[4] ?? match[5]!;
+    final label = match[1] ?? match[3] ?? href;
+    parser.addNode(md.Element.text('a', label)..attributes['href'] = href);
+    return true;
+  }
+}
+
 class OmnibotInlineLinkSyntax extends md.InlineSyntax {
   OmnibotInlineLinkSyntax() : super(_pattern);
 
@@ -1625,9 +1655,11 @@ List<InlineSpan> _omnibotMarkdownInlineSpans(
   String source,
   TextStyle baseStyle,
 ) {
+  final chat = ChatLinkScope.maybeOf(context) != null;
   final document = md.Document(
     encodeHtml: false,
-    inlineSyntaxes: _kInlineSyntaxesWithoutTrailing,
+    inlineSyntaxes: chat ? _chatInlines : _kInlineSyntaxesWithoutTrailing,
+    extensionSet: chat ? md.ExtensionSet.gitHubFlavored : null,
   );
   final nodes = document.parseInline(source);
   return _omnibotMarkdownNodesToSpans(context, nodes, baseStyle);
@@ -1652,6 +1684,19 @@ InlineSpan _omnibotMarkdownNodeToSpan(
     return TextSpan(text: node.textContent, style: style);
   }
   if (node is md.Element) {
+    if (node.tag == 'a' && ChatLinkScope.maybeOf(context) != null) {
+      final href = node.attributes['href']!;
+      return WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: InkWell(
+          onTap: () => ChatLinkScope.open(context, href),
+          child: Text(
+            node.textContent,
+            style: style.copyWith(color: Theme.of(context).colorScheme.primary),
+          ),
+        ),
+      );
+    }
     if (node.tag == 'math-inline') {
       return _buildInlineMathSpan(context, node.textContent.trim(), style);
     }
@@ -2062,7 +2107,7 @@ Future<void> _handleMarkdownLinkTap(
       return;
     }
   }
-  await OmnibotResourceService.handleLinkTap(href);
+  if (context.mounted) await ChatLinkScope.open(context, href);
 }
 
 class OmnibotTrailingInlineSyntax extends md.InlineSyntax {

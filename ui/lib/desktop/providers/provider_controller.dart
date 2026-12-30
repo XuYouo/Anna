@@ -300,12 +300,27 @@ extension DesktopProviders on DesktopWorkbenchController {
   Future<Duration> testProviderModel(
     DesktopProvider profile,
     String model,
-  ) async {
+  ) async => (await _requestModelText(
+    profile,
+    model,
+    'Reply with just OK. Do not use tools.',
+  )).elapsed;
+
+  /// The temporary session has a private native history and no workspace
+  /// tools, instructions, skills, MCP servers or conversation history.
+  Future<({Duration elapsed, String text})> _requestModelText(
+    DesktopProvider profile,
+    String model,
+    String prompt, {
+    Completer<void>? cancelled,
+    Duration timeout = const Duration(seconds: 75),
+    int? maxOutput,
+  }) async {
     if (providerFor(profile.id) != profile || !profile.models.contains(model)) {
       throw StateError('模型提供商已经变化，请重新选择');
     }
     final temp = await Directory.systemTemp.createTemp('omni-model-check-');
-    final probe = DesktopRuntime();
+    final probe = DesktopRuntime.inspection();
     const id = 'model-check';
     DesktopProviderLaunch? launch;
     var requestedTool = false;
@@ -319,14 +334,21 @@ extension DesktopProviders on DesktopWorkbenchController {
 
     try {
       probe.addListener(guard);
-      launch = await providerService.launch(profile, model);
+      final chat = DesktopProvider.fromJson({
+        ...profile.toJson(),
+        'tools': false,
+        if (maxOutput != null && profile.maxOutput > maxOutput)
+          'maxOutput': maxOutput,
+      });
+      launch = await providerService.launch(chat, model);
+      if (cancelled?.isCompleted == true) throw StateError('请求已取消');
       await probe.open(
         conversationId: id,
         cwd: temp.path,
         executable: launch.executable,
         args: const [],
         resources: launch,
-        environment: launch.environment,
+        environment: {...launch.environment, 'PI_CODING_AGENT_DIR': temp.path},
       );
       final session = probe.lookup(id);
       if (session == null || !session.isReady) {
@@ -340,27 +362,35 @@ extension DesktopProviders on DesktopWorkbenchController {
           session.currentModelId != model) {
         throw StateError('Agent 未确认模型或审批模式');
       }
+      if (cancelled?.isCompleted == true ||
+          providerFor(profile.id) != profile) {
+        throw StateError('请求已取消');
+      }
       final watch = Stopwatch()..start();
-      await probe
-          .send(id, 'Reply with just OK. Do not use tools.')
-          .timeout(
-            const Duration(seconds: 75),
-            onTimeout: () async {
-              await probe.cancel(id);
-              throw StateError('模型请求超时');
-            },
-          );
+      await Future.any<void>([
+        probe.send(id, prompt),
+        if (cancelled != null) cancelled.future,
+      ]).timeout(timeout, onTimeout: () => throw StateError('模型请求超时'));
       watch.stop();
+      if (cancelled?.isCompleted == true) throw StateError('请求已取消');
       if (requestedTool) throw StateError('测试请求尝试使用工具，已停止');
+      final answer = DesktopHandoff.latestAnswer(session.messages);
       if (session.error != null ||
           session.lastStopReason != 'end_turn' ||
-          DesktopHandoff.latestAnswer(session.messages) == null) {
+          answer == null) {
         throw StateError(session.error ?? '模型未返回文字回复');
       }
-      return watch.elapsed;
+      return (elapsed: watch.elapsed, text: answer);
     } finally {
       probe.removeListener(guard);
-      await probe.disposeAll();
+      if (probe.lookup(id)?.busy == true) {
+        try {
+          await probe.cancel(id);
+        } on Object {
+          // Close still reaps a failed transport.
+        }
+      }
+      await probe.close(id);
       probe.dispose();
       await launch?.close();
       try {
@@ -523,13 +553,13 @@ extension DesktopProviders on DesktopWorkbenchController {
       );
       openErrors.remove(id);
       _persistConversations();
-      _changed();
-      final next = await ensureSessionOpen(id);
-      return next?.isReady == true && openErrors[id] == null;
     } finally {
       _switching.remove(id);
       _changed();
     }
+    // The destination is now fixed. Sends can share this opening future.
+    final next = await ensureSessionOpen(id);
+    return next?.isReady == true && openErrors[id] == null;
   }
 
   void setPermissionPolicy(String id, DesktopPermissionPolicy policy) {

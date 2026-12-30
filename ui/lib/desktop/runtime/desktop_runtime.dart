@@ -515,7 +515,7 @@ class DesktopRuntime extends ChangeNotifier {
       if (sessionUpdate == 'session_info_update' &&
           result.handled &&
           !session._replaying) {
-        session._readPromptSuggestion();
+        session._readSessionInfo();
       }
     }
     // Always surface here too: the desktop UI listens on this runtime, while

@@ -92,6 +92,59 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     .urlReadingFileURLsOnly: true
   ]
 
+  @IBAction func pasteFromMenu(_ sender: Any?) {
+    let paste = #selector(NSText.paste(_:))
+    guard isKeyWindow, let channel = windowChannel else {
+      NSApp.sendAction(paste, to: nil, from: sender)
+      return
+    }
+    let original = firstResponder
+    channel.invokeMethod("pasteFromMenu", arguments: nil) { [weak self] handled in
+      guard handled as? Bool != true, let self, self.isKeyWindow,
+            self.firstResponder === original else { return }
+      NSApp.sendAction(paste, to: nil, from: sender)
+    }
+  }
+
+  // Read only in response to an explicit paste in a focused chat composer.
+  // Finder can also publish a thumbnail; keep the original file URLs instead.
+  private func readClipboardImages(_ board: NSPasteboard, result: @escaping FlutterResult) {
+    if board.availableType(from: [.fileURL]) != nil {
+      let urls = board.readObjects(forClasses: [NSURL.self], options: fileOptions) as? [URL]
+      result(urls?.filter { $0.isFileURL && !$0.hasDirectoryPath }.map(\.path))
+      return
+    }
+    // A copied image may also advertise its source URL as plain text.
+    // Keep rich text selections on the platform text paste path.
+    guard board.availableType(from: [.rtf, .rtfd]) == nil,
+          let type = board.availableType(from: [.png, .tiff]),
+          let data = board.data(forType: type) else {
+      result(nil)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let png = type == .png ? data : NSBitmapImageRep(data: data)?
+          .representation(using: .png, properties: [:])
+        guard let png, !png.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        let directory = try FileManager.default.url(
+          for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        ).appendingPathComponent(Bundle.main.bundleIdentifier ?? "Anna")
+          .appendingPathComponent("PastedImages")
+        try FileManager.default.createDirectory(
+          at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let url = directory.appendingPathComponent("Paste-\(UUID().uuidString).png")
+        try png.write(to: url, options: .atomic)
+        DispatchQueue.main.async { result([url.path]) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "paste_image", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
   // AppKit's draggingLocation is in window points. Flutter hit-tests in
   // logical pixels from the top left, even on a Retina screen.
   private func fileDragPosition(_ sender: NSDraggingInfo) -> [String: Any]? {
@@ -201,6 +254,8 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         return
       }
       switch call.method {
+      case "readClipboardImages":
+        self.readClipboardImages(.general, result: result)
       case "startDragging":
         if let event = self.resolveDragEvent() {
           self.performDrag(with: event)

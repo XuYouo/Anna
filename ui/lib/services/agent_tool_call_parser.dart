@@ -179,6 +179,31 @@ String? canonicalAgentToolName(String? toolName) {
   return normalized;
 }
 
+/// Some ACP adapters expose compaction as a standard think tool. The exact
+/// title is the only discriminator on clients without extension metadata.
+/// Earlier snapshots classified every think call as a plan. Never infer
+/// progress or completion from this display classification.
+bool isAgentCompactionTool(Map<String, dynamic> card) {
+  if (card['toolType'] == 'compaction') return true;
+  final legacy =
+      card['toolType'] == 'plan' &&
+      card['toolCallId'] != null &&
+      card['planId'] == null &&
+      (card['planEntries'] is! List || (card['planEntries'] as List).isEmpty);
+  if (!legacy && card['kind'] != 'think') return false;
+  final meta = card['_meta'];
+  if (meta is Map) {
+    final namespace = meta['jetbrains'];
+    final air = namespace is Map ? namespace['air'] : null;
+    if (air is Map && air['contextCompaction'] is Map) return true;
+    final tool = meta['claudeCode'];
+    if (tool is Map && tool['toolName'] == 'compact') return true;
+  }
+  final title = card['toolTitle'] ?? card['title'];
+  return title is String &&
+      title.trim().toLowerCase() == 'compact conversation';
+}
+
 String normalizeAgentToolStatus(
   Map<String, dynamic> raw, {
   String fallbackStatus = 'running',

@@ -352,6 +352,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('按 Enter 发送消息'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('按 Enter 发送消息'));
       await tester.pumpAndSettle();
       expect(controller.themeMode, ThemeMode.dark);

@@ -69,6 +69,7 @@ bool isAgentPlanMessage(ChatMessageModel message) {
   final type = (card['type'] ?? '').toString().trim().toLowerCase();
   if (type == 'plan' || type == 'todo_list') return true;
   if (type != kAgentToolSummaryCardType) return false;
+  if (isAgentCompactionTool(card)) return false;
   return (card['toolType'] ?? '').toString().trim().toLowerCase() == 'plan' ||
       (card['toolName'] ?? '').toString().trim().toLowerCase() == 'plan';
 }

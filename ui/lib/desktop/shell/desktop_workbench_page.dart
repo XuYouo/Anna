@@ -22,6 +22,7 @@ import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/shell/desktop_chat_header.dart';
+import 'package:ui/desktop/shell/desktop_chat_link.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/shell/desktop_message_item.dart';
@@ -41,6 +42,7 @@ import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
+import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/omni_header_body.dart';
 
 part 'workbench_actions.dart';
@@ -84,7 +86,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     }
   }
 
-  final FocusNode _workbenchFocusNode = FocusNode();
+  // Outside clicks release a field to its enclosing scope. Keep that scope
+  // inside this route so its shortcuts survive without intercepting overlays.
+  final _workbenchFocusNode = FocusScopeNode();
   final GlobalKey<DesktopComposerState> _composerKey =
       GlobalKey<DesktopComposerState>();
 
@@ -119,14 +123,13 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       _scheduleKey.currentState?.back();
       return;
     }
-    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _schedulesVisited = true;
       _schedulesOpen = true;
       _narrowPaneIndex = 1;
     });
     _syncPanesFromController();
-    _workbenchFocusNode.requestFocus();
+    _workbenchFocusNode.requestScopeFocus();
   }
 
   Future<bool> _proposeSchedule(
@@ -259,7 +262,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   void dismissPaneFocus() {
     // Keep the workbench keyboard target alive across tablet pane toggles.
     // The desktop composer has no software keyboard to dismiss.
-    if (!_composerFocusNode.hasFocus) _workbenchFocusNode.requestFocus();
+    if (!_composerFocusNode.hasFocus) _workbenchFocusNode.requestScopeFocus();
   }
 
   void _handleControllerChanged() {
@@ -361,6 +364,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     messenger?.hideCurrentSnackBar();
     messenger?.showSnackBar(
       SnackBar(
+        behavior: SnackBarBehavior.floating,
+        width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 360.0),
         content: Text(message, style: const TextStyle(fontSize: 12.5)),
         duration: const Duration(seconds: 4),
       ),
@@ -373,44 +378,54 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (route != null && !route.isCurrent) return KeyEventResult.ignored;
 
     final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isControlPressed) {
+      return KeyEventResult.ignored;
+    }
     if (keyboard.isMetaPressed) {
-      switch (event.logicalKey) {
-        case LogicalKeyboardKey.keyL:
-          if (keyboard.isShiftPressed &&
-              controller.selectedConversationId != null) {
-            unawaited(_newRelated(controller.selectedConversationId!));
-            return KeyEventResult.handled;
+      switch ((event.logicalKey, keyboard.isShiftPressed)) {
+        case (LogicalKeyboardKey.keyL, true):
+          final id = controller.selectedConversationId;
+          if (id == null) {
+            _showSnack('请先发送一条消息或选择已有会话');
+          } else {
+            unawaited(_newRelated(id));
           }
-          break;
-        case LogicalKeyboardKey.backquote:
+          return KeyEventResult.handled;
+        case (LogicalKeyboardKey.backquote, false):
           _presentWorkspace(2);
           return KeyEventResult.handled;
-        case LogicalKeyboardKey.keyG:
-          if (keyboard.isShiftPressed) {
-            _presentWorkspace(1);
-            return KeyEventResult.handled;
-          }
-          break;
-        case LogicalKeyboardKey.keyN:
-          unawaited(
-            keyboard.isShiftPressed ? _scratch() : _createConversationFlow(),
-          );
+        case (LogicalKeyboardKey.keyG, true):
+          _presentWorkspace(1);
           return KeyEventResult.handled;
-        case LogicalKeyboardKey.keyO:
+        case (LogicalKeyboardKey.keyN, final shift):
+          unawaited(shift ? _scratch() : _createConversationFlow());
+          return KeyEventResult.handled;
+        case (LogicalKeyboardKey.keyO, false):
           unawaited(_openDirectoryFlow());
           return KeyEventResult.handled;
-        case LogicalKeyboardKey.keyB:
+        case (LogicalKeyboardKey.keyB, false):
           _toggleLeftPaneUser();
           return KeyEventResult.handled;
-        case LogicalKeyboardKey.keyK:
+        case (LogicalKeyboardKey.keyS, false)
+            when node.hasPrimaryFocus &&
+                !_schedulesOpen &&
+                controller.sideConversation == null &&
+                _composerKey.currentState != null:
+          unawaited(
+            _useStash(controller.selectedConversationId ?? _homeDraftKey),
+          );
+          return KeyEventResult.handled;
+        case (LogicalKeyboardKey.keyK, false):
           unawaited(_openQuickSearch());
           return KeyEventResult.handled;
-        case LogicalKeyboardKey.comma:
+        case (LogicalKeyboardKey.comma, false):
           unawaited(_openSettings());
           return KeyEventResult.handled;
       }
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    if (!keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
       if (_schedulesOpen) {
         _scheduleKey.currentState?.back();
         return KeyEventResult.handled;
@@ -534,7 +549,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       if (id == null || !mounted) return;
       _showChatPane();
       _homeActionInFlight = false;
-      await _sendFromComposer(id, parseCommands: false);
+      unawaited(_sendFromComposer(id, parseCommands: false));
       if (mounted &&
           controller.selectedConversationId == id &&
           !_sideFocus.hasFocus) {
@@ -851,8 +866,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    return Focus(
-      focusNode: _workbenchFocusNode,
+    return FocusScope(
+      node: _workbenchFocusNode,
       autofocus: true,
       onKeyEvent: _handleGlobalKeyEvent,
       child: Scaffold(
@@ -956,14 +971,11 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             rightHidden: rightHidden,
             padHeader: true,
           ),
-          body: OmniContentWidth(
-            maxWidth: 840,
-            child: _buildChatColumnBody(
-              record: record,
-              session: record == null
-                  ? null
-                  : controller.runtime.lookup(record.id),
-            ),
+          body: _buildChatColumnBody(
+            record: record,
+            session: record == null
+                ? null
+                : controller.runtime.lookup(record.id),
           ),
         ),
       ),
@@ -1145,10 +1157,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final messages = record == null
         ? const <ChatMessageModel>[]
         : controller.messagesFor(record.id);
-    final usingCached =
-        record != null && controller.isUsingCachedHistory(record.id);
+    final pending = record == null
+        ? null
+        : controller.pendingPromptFor(record.id);
+    final visibleMessages = pending == null ? messages : [pending, ...messages];
+    final usageByTurn = desktopUsageByTurn(messages);
     final busy = session?.busy ?? false;
-    final connecting = record != null && controller.isConnecting(record.id);
     final compacting = record != null && controller.isCompacting(record.id);
     final queued = record != null && controller.queuedFor(record.id).isNotEmpty;
     final modeInConfig =
@@ -1230,65 +1244,64 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                   : () => unawaited(_recoverConversation(record)),
               carryHistory: controller.messagesFor(record.id).isNotEmpty,
             ),
-          if (usingCached && connecting)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 2),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: palette.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '本地缓存历史 · 正在连接或恢复会话',
-                    style: TextStyle(fontSize: 11, color: palette.textTertiary),
-                  ),
-                ),
-              ),
-            ),
           Expanded(
             child: ChatMessageList(
               key: ValueKey('message-list-${record?.id ?? 'home'}'),
-              messages: messages,
+              messages: visibleMessages,
               scrollController: side ? _sideScroll : _messageScrollController,
               onBeforeTaskExecute: () async {},
               onCancelTask: record == null
                   ? null
                   : (_) => unawaited(controller.cancel(record.id)),
-              onLatestUserMessageEditTap: record == null
+              onLatestUserMessageEditTap: record == null || pending != null
                   ? null
                   : (message) => _recallMessage(record.id, message),
               messageDecorator: record == null
                   ? null
-                  : (message, row) => DesktopMessageActions(
-                      message: message,
-                      onQuote: (selected) => _quote(record.id, selected),
-                      onReview: message == null
-                          ? null
-                          : () => _reviewTurn(record, message),
-                      onRecall: () {
-                        if (message != null) _recallMessage(record.id, message);
-                      },
-                      onSide: (selected) => _newRelated(
-                        record.id,
-                        throughMessageId: message?.id,
-                        prompt: selected == null ? null : _quotedText(selected),
+                  : (message, row) => OmniContentWidth(
+                      maxWidth: DesktopComposer.maxContentWidth,
+                      child: DesktopMessageActions(
+                        message: message,
+                        pending: pending != null && message?.id == pending.id,
+                        promptUsage: usageByTurn[message?.runId],
+                        onQuote: (selected) => _quote(record.id, selected),
+                        onReview: message == null
+                            ? null
+                            : () => _reviewTurn(record, message),
+                        onRecall: () {
+                          if (message != null) {
+                            _recallMessage(record.id, message);
+                          }
+                        },
+                        onSide: (selected) => _newRelated(
+                          record.id,
+                          throughMessageId: message?.id,
+                          prompt: selected == null
+                              ? null
+                              : _quotedText(selected),
+                        ),
+                        onFork: () {
+                          if (message != null) {
+                            unawaited(_forkAt(record.id, message));
+                          }
+                        },
+                        child: ChatLinkScope(
+                          onOpen: (context, href) => openDesktopChatLink(
+                            context,
+                            href,
+                            cwd: record.cwd,
+                          ),
+                          child: row,
+                        ),
                       ),
-                      onFork: () {
-                        if (message != null) {
-                          unawaited(_forkAt(record.id, message));
-                        }
-                      },
-                      child: row,
                     ),
               onUserMessageLongPressStart: record == null
                   ? null
-                  : (message, details) =>
-                        unawaited(_messageActions(record.id, message)),
+                  : (message, details) {
+                      if (message.id != pending?.id) {
+                        unawaited(_messageActions(record.id, message));
+                      }
+                    },
               useAcpPresentation: true,
               activeAgentTurnIds: _resolveActiveTurnIds(session),
               activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
@@ -1335,7 +1348,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 },
               ),
             ),
-          if (queued) DesktopQueueStrip(controller: controller, id: record.id),
           DesktopComposer(
             key: side ? _sideKey : _composerKey,
             commands: session?.commands ?? const [],
@@ -1343,12 +1355,11 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             onMention: cwd == null
                 ? null
                 : (path) => controller.addAttachmentPath(inputId, path),
+            onPasteImages: record?.archived == true
+                ? null
+                : (images) => controller.addAttachmentList(inputId, images),
             queueEnabled: record != null,
-            activity: compacting
-                ? '正在生成压缩摘要…'
-                : connecting
-                ? '正在连接 Agent…'
-                : null,
+            activity: compacting ? 'compacting' : null,
             contextControl: record == null
                 ? null
                 : DesktopContextButton(
@@ -1374,7 +1385,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               onManage: (presetId) => _openProviders(record?.id, presetId),
               onFocus: () => (side ? _sideKey : _composerKey).currentState
                   ?.requestComposerFocus(),
-              readOnly: busy || queued || connecting || compacting,
+              readOnly: busy || queued || compacting,
             ),
             conversationId: inputId,
             initialDraft: controller.draftFor(inputId),
@@ -1407,7 +1418,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 : () {
                     final latest = controller.queuedFor(record.id).lastOrNull;
                     if (latest != null) {
-                      controller.returnQueuedToDraft(record.id, latest.id);
+                      unawaited(_editQueued(record.id, latest.id));
                     }
                   },
             onRunQueued: !queued
@@ -1425,12 +1436,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               if (record != null) unawaited(controller.cancel(record.id));
             },
             sendWithEnter: controller.sendWithEnter,
+            renderMarkdown: controller.composerMarkdown,
             preferSteer: controller.preferSteer,
-            onStash: record == null ? null : () => _useStash(record.id),
-            onBrowseStash:
-                record == null || controller.stashedDrafts(record.id).isEmpty
+            onStash: () => _useStash(inputId),
+            onBrowseStash: controller.stashedDrafts(inputId).isEmpty
                 ? null
-                : () => _useStash(record.id, browse: true),
+                : () => _useStash(inputId, browse: true),
             modeOptions: record == null || modeInConfig
                 ? const <DesktopChoiceOption>[]
                 : controller.modeOptionsFor(record.id),
@@ -1440,12 +1451,20 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             onModeChanged: record == null
                 ? null
                 : (modeId) => unawaited(controller.setMode(record.id, modeId)),
-            projectBar: side || (record != null && !record.projectless)
+            topBar: queued
+                ? DesktopQueueStrip(
+                    key: ValueKey('queue-bar-$inputId'),
+                    controller: controller,
+                    id: inputId,
+                    onEdit: (promptId) =>
+                        unawaited(_editQueued(inputId, promptId)),
+                  )
+                : side || visibleMessages.isNotEmpty
                 ? null
                 : DesktopProjectBar(
                     key: ValueKey('project-bar-$inputId'),
                     projects: controller.projects,
-                    selected: controller.newChatCwd,
+                    selected: record?.projectless == true ? null : cwd,
                     onPair: () => unawaited(_openPhoneBridgePage()),
                     pick: _homeActionInFlight
                         ? null
@@ -1562,6 +1581,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       cwd: source.projectless ? null : source.cwd,
       preset: preset,
     );
+  }
+
+  Future<void> _editQueued(String id, String promptId) async {
+    try {
+      await controller.returnQueuedToDraft(id, promptId);
+      if (mounted) _focusThread(id);
+    } catch (error) {
+      if (mounted) _showSnack(workbenchError(error));
+    }
   }
 
   Future<void> _sendFromComposer(

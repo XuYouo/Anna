@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
@@ -25,6 +27,7 @@ import 'package:ui/models/chat_message_model.dart';
 part 'providers/provider_controller.dart';
 part 'providers/catalog_controller.dart';
 part 'conversations/thread_controller.dart';
+part 'conversations/thread_title.dart';
 part 'conversations/new_chat.dart';
 part 'conversations/outbox.dart';
 part 'conversations/stash.dart';
@@ -33,6 +36,13 @@ part 'tools/tool_controller.dart';
 
 typedef DesktopPickDirectoryFn = Future<String?> Function();
 typedef DesktopPickFilesFn = Future<List<DesktopAttachment>> Function();
+
+typedef _DesktopSend = ({
+  String? submissionId,
+  String? initialTitle,
+  Completer<void> withdrawn,
+  ChatMessageModel? preview,
+});
 
 class DesktopDispatchSummary {
   final List<String> createdConversationIds;
@@ -175,6 +185,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool workspacePanelOpen = false;
   double workspacePanelWidth = 420;
   bool sendWithEnter = true;
+  bool composerMarkdown = true;
+  bool generateApiTitles = true;
   bool preferSteer = false;
   bool recordTurnChanges = true;
   String defaultPresetId = '';
@@ -229,9 +241,22 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   // A draft can be withdrawn while a process is starting. Once admitted,
   // only the live ACP session can cancel the turn.
-  final _sends =
-      <String, ({String? submissionId, Completer<void> withdrawn})>{};
+  final _sends = <String, _DesktopSend>{};
+  final _titleProbes = <String, Completer<void>>{};
   bool isSending(String conversationId) => _sends.containsKey(conversationId);
+
+  /// A local preview never enters history, search, or Agent handoff.
+  ChatMessageModel? pendingPromptFor(String id) {
+    final send = _sends[id];
+    final preview = send?.preview;
+    if (send == null ||
+        preview == null ||
+        send.withdrawn.isCompleted ||
+        runtime.lookup(id)?.lastPromptMessageId == preview.id) {
+      return null;
+    }
+    return preview;
+  }
 
   void _withdrawPendingSend(String id) {
     final send = _sends[id]?.withdrawn;
@@ -318,6 +343,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
     workspacePanelOpen = prefs.workspacePanelOpen;
     workspacePanelWidth = prefs.workspacePanelWidth.clamp(370.0, 520.0);
     sendWithEnter = prefs.sendWithEnter;
+    composerMarkdown = prefs.composerMarkdown;
+    generateApiTitles = prefs.generateApiTitles;
     preferSteer = prefs.preferSteer;
     recordTurnChanges = prefs.recordTurnChanges;
     final savedDefaultPresetId = prefs.defaultPresetId.trim();
@@ -398,6 +425,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
     // runtime notification can enqueue more writes or timers after the final
     // flush is issued.
     _disposed = true;
+    for (final id in _titleProbes.keys.toList()) {
+      _stopTitleProbe(id);
+    }
     _scheduleTimer?.cancel();
     for (final waiter in _subagentWaits.toList()) {
       if (!waiter.isCompleted) waiter.complete();
@@ -439,6 +469,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
       newChatProject: selectedConversationId == null ? _newChatCwd ?? '' : null,
       defaultPresetId: defaultPresetId,
       sendWithEnter: sendWithEnter,
+      composerMarkdown: composerMarkdown,
+      generateApiTitles: generateApiTitles,
       preferSteer: preferSteer,
       recordTurnChanges: recordTurnChanges,
     );
@@ -860,6 +892,23 @@ class DesktopWorkbenchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setComposerMarkdown(bool value) {
+    composerMarkdown = value;
+    _persistPreferences();
+    _changed();
+  }
+
+  void setGenerateApiTitles(bool value) {
+    generateApiTitles = value;
+    if (!value) {
+      for (final id in _titleProbes.keys.toList()) {
+        _stopTitleProbe(id);
+      }
+    }
+    _persistPreferences();
+    _changed();
+  }
+
   void toggleSidebar() {
     sidebarCollapsed = !sidebarCollapsed;
     _persistPreferences();
@@ -949,6 +998,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   Future<void> removeProject(String rawCwd) async {
     final cwd = normalizeDesktopPath(rawCwd);
+    _clearStash(_pendingKey(cwd));
     final toRemove = _conversations.where((c) => c.cwd == cwd).toList();
     for (final record in toRemove) {
       _discardThreadLinks(record.id);
@@ -1033,6 +1083,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
       cwd: folder,
       projectless: projectless,
       title: (title == null || title.trim().isEmpty) ? '新会话' : title.trim(),
+      autoTitle:
+          (title == null || title.trim().isEmpty) &&
+          nativeSessionId == null &&
+          thread.kind == DesktopThreadKind.main,
       presetId: chosenPreset.id,
       thread:
           modelId == null &&
@@ -1099,10 +1153,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
   void renameConversation(String id, String newTitle) {
     final trimmed = newTitle.trim();
     if (trimmed.isEmpty) return;
-    _updateRecord(
-      id,
-      (r) => r.copyWith(title: trimmed, updatedAt: r.updatedAt),
-    );
+    _stopTitleProbe(id);
+    _updateRecord(id, (r) => r.copyWith(title: trimmed, autoTitle: false));
     _persistConversations();
     notifyListeners();
   }
@@ -1455,7 +1507,19 @@ class DesktopWorkbenchController extends ChangeNotifier {
     final payload = buildPromptWithAttachments(text, files);
     if (payload.trim().isEmpty) return false;
     final withdrawn = Completer<void>();
-    _sends[id] = (submissionId: queuedId, withdrawn: withdrawn);
+    final promptId =
+        queuedId ??
+        (fromComposer ? 'desktop-${_generateConversationId()}' : null);
+    _sends[id] = (
+      submissionId: queuedId,
+      initialTitle: record.autoTitle && record.titleSessionId == null
+          ? _initialTitle(text, files)
+          : null,
+      withdrawn: withdrawn,
+      preview: fromComposer && promptId != null
+          ? DesktopSession.promptMessage(promptId, payload, files)
+          : null,
+    );
     if (fromComposer) {
       _drafts.remove(id);
       _draftAttachments.remove(id);
@@ -1515,7 +1579,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
         id,
         payload,
         attachments: files,
-        promptId: queuedId,
+        promptId: promptId,
         context: pending.isEmpty ? null : pending,
       );
       // Admission is committed by DesktopSession before the wire request.
@@ -1525,9 +1589,23 @@ class DesktopWorkbenchController extends ChangeNotifier {
           identical(session, runtime.lookup(id)) &&
           session.error == null &&
           session.lastStopReason == 'end_turn';
+      if (succeeded &&
+          provider != null &&
+          generateApiTitles &&
+          _sends[id]?.initialTitle != null &&
+          text.trim().isNotEmpty &&
+          session.sessionTitle == null &&
+          _ownsTitle(session)) {
+        _trackBackground(_generateTitle(session, provider, text));
+      }
       if (queuedId?.startsWith('scheduled-') == true) {
         // The official response is final even while its status is being saved.
-        _sends[id] = (submissionId: null, withdrawn: withdrawn);
+        _sends[id] = (
+          submissionId: null,
+          initialTitle: null,
+          withdrawn: withdrawn,
+          preview: null,
+        );
         await _finishScheduled(queuedId!, session, succeeded);
         if (_disposed || recordById(id) == null) return true;
       }
@@ -1568,9 +1646,6 @@ class DesktopWorkbenchController extends ChangeNotifier {
       _updateRecord(
         id,
         (r) => r.copyWith(
-          title: const {'新会话', '未命名会话'}.contains(r.title)
-              ? conversationTitleFromPrompt(payload)
-              : r.title,
           archived: false,
           updatedAt: DateTime.now().millisecondsSinceEpoch,
           lastPreview: DesktopHandoff.clipped(
@@ -1639,6 +1714,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   Future<void> closeSession(String id) async {
     if (!_closing.add(id)) return;
+    _stopTitleProbe(id);
     _openingFutures.remove(id);
     _withdrawPendingSend(id);
     try {
@@ -2085,6 +2161,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
       final busy = session.busy;
       final wasBusy = _lastBusy[id] ?? false;
+      if (record.autoTitle &&
+          _syncTitle(session, record, admitted: busy && !wasBusy)) {
+        metaChanged = true;
+      }
       if (wasBusy &&
           !busy &&
           selectedConversationId != id &&

@@ -25,7 +25,7 @@ enum DesktopSettingsSection {
   general(
     '通用',
     LucideIcons.slidersHorizontal,
-    '主题 外观 浅色 深色 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 发送 默认 输入 回车 Git 改动 文件历史',
+    '主题 外观 浅色 深色 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 发送 默认 输入 回车 Markdown 实时渲染 富文本 会话标题 自动命名 Git 改动 文件历史',
   ),
   phrases('快捷短语', LucideIcons.textQuote, '首页 问候语 指令 提示词 固定 prompt'),
   shortcuts('键盘快捷键', LucideIcons.keyboard, '按键 快捷操作 keyboard'),
@@ -79,6 +79,7 @@ class DesktopSettingsPage extends StatefulWidget {
 class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   late DesktopSettingsSection section = widget.initial;
   final _query = TextEditingController();
+  final _scope = FocusScopeNode();
   final _search = FocusNode();
   final _providers = GlobalKey<DesktopProvidersPageState>();
   final _phrases = GlobalKey<_QuickPhrasesState>();
@@ -98,6 +99,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   @override
   void dispose() {
+    _scope.dispose();
     _search.dispose();
     _query.dispose();
     super.dispose();
@@ -135,7 +137,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
       return;
     }
     if (!await _canLeave() || !mounted) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+    _scope.requestScopeFocus();
     if (section == next) {
       _providers.currentState?.closeEditor();
       _phrases.currentState?.closeEditor();
@@ -168,7 +170,11 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
     if (event is! KeyDownEvent || ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
     }
-    if (HardwareKeyboard.instance.isMetaPressed) {
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed || keys.isAltPressed || keys.isControlPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (keys.isMetaPressed) {
       if (event.logicalKey == LogicalKeyboardKey.keyF ||
           event.logicalKey == LogicalKeyboardKey.keyK) {
         _search.requestFocus();
@@ -184,7 +190,10 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
         return KeyEventResult.handled;
       }
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    if (!keys.isMetaPressed && event.logicalKey == LogicalKeyboardKey.escape) {
+      if (_search.hasFocus && !_query.value.composing.isCollapsed) {
+        return KeyEventResult.skipRemainingHandlers;
+      }
       if (_search.hasFocus && _query.text.isNotEmpty) {
         _query.clear();
       } else {
@@ -276,7 +285,9 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   Widget _body() => switch (section) {
     DesktopSettingsSection.general => _GeneralSettings(controller: c),
     DesktopSettingsSection.phrases => _QuickPhrases(key: _phrases),
-    DesktopSettingsSection.shortcuts => const _Shortcuts(),
+    DesktopSettingsSection.shortcuts => _Shortcuts(
+      sendWithEnter: c.sendWithEnter,
+    ),
     DesktopSettingsSection.providers when _registry => AgentRegistryPage(
       controller: c,
       onFinish: (id) {
@@ -312,7 +323,8 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   };
 
   @override
-  Widget build(BuildContext context) => Focus(
+  Widget build(BuildContext context) => FocusScope(
+    node: _scope,
     autofocus: true,
     onKeyEvent: _key,
     child: Scaffold(
@@ -423,6 +435,18 @@ class _GeneralSettings extends StatelessWidget {
                   ),
                 ),
                 OmniSettingsTile(
+                  title: '输入框实时渲染 Markdown',
+                  subtitle: '编辑时显示排版，复制和发送时保留原文。',
+                  translateText: false,
+                  padding: padding,
+                  onTap: () => c.setComposerMarkdown(!c.composerMarkdown),
+                  trailing: OmniSettingsSwitch(
+                    compact: true,
+                    value: c.composerMarkdown,
+                    onToggle: c.setComposerMarkdown,
+                  ),
+                ),
+                OmniSettingsTile(
                   title: '按 Enter 发送消息',
                   subtitle: '关闭后按 ⌘Enter 发送，Enter 换行。',
                   translateText: false,
@@ -451,6 +475,18 @@ class _GeneralSettings extends StatelessWidget {
                     onChanged: (value) {
                       if (value != null) c.setPreferSteer(value);
                     },
+                  ),
+                ),
+                OmniSettingsTile(
+                  title: '用 API 模型自动命名新会话',
+                  subtitle: '根据首条消息生成标题，可能额外消耗一次模型请求。本机智能体使用自身提供的标题。',
+                  translateText: false,
+                  padding: padding,
+                  onTap: () => c.setGenerateApiTitles(!c.generateApiTitles),
+                  trailing: OmniSettingsSwitch(
+                    compact: true,
+                    value: c.generateApiTitles,
+                    onToggle: c.setGenerateApiTitles,
                   ),
                 ),
               ],
@@ -505,7 +541,8 @@ class _GeneralSettings extends StatelessWidget {
 }
 
 class _Shortcuts extends StatelessWidget {
-  const _Shortcuts();
+  const _Shortcuts({required this.sendWithEnter});
+  final bool sendWithEnter;
   @override
   Widget build(BuildContext context) {
     Widget group(String title, List<(String, String)> entries) =>
@@ -538,16 +575,16 @@ class _Shortcuts extends StatelessWidget {
             ('搜索会话', '⌘ K'),
             ('打开设置', '⌘ ,'),
           ]),
-          group('会话与工具', const [
-            ('发送消息', '⌘ Enter'),
-            ('输入框换行', '⇧ Enter'),
+          group('会话与工具', [
+            ('发送消息', sendWithEnter ? 'Enter' : '⌘ Enter'),
+            ('输入框换行', sendWithEnter ? '⇧ Enter' : 'Enter'),
             ('搜索快捷短语', '//'),
             ('补全短语或接受预测', 'Tab'),
             ('忽略输入预测', 'Esc'),
             ('在选模器中快速选择', '⌘ 1 – 9'),
             ('暂存或取回草稿', '⌘ S'),
             ('取回最后一条待发消息', '⌥ ↑'),
-            ('切换追加方式', '⌘ Enter 或 ⇧⌘ Enter'),
+            ('切换追加方式', sendWithEnter ? '⌘ Enter' : '⇧⌘ Enter'),
             ('新建侧聊', '⌘ ⇧ L'),
             ('打开 Git 面板', '⌘ ⇧ G'),
             ('打开终端', '⌘ `'),

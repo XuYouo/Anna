@@ -8,6 +8,7 @@ import 'package:ui/services/omnibot_resource_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/utils/ui.dart';
 import 'package:ui/widgets/omni_glass.dart';
+import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/omnibot_markdown_body.dart';
 import 'package:ui/widgets/omnibot_resource_widgets.dart';
 
@@ -27,6 +28,7 @@ String get kSummaryCompleteText => LegacyTextLocalizer.localize('总结如下');
 final RegExp _structuredMarkdownInlineLinkPattern = RegExp(
   r'!?\[[^\]]+\]\([^\)]+\)',
 );
+final _bareLink = RegExp(r'(?:https?://|file:///|www\.)', caseSensitive: false);
 final RegExp _structuredMarkdownReferenceLinkPattern = RegExp(
   r'\[[^\]]+\]\[[^\]]*\]',
 );
@@ -229,6 +231,11 @@ class _StreamingTextState extends State<StreamingText> {
       return _wrapSelectable(child);
     }
 
+    final linkify =
+        widget.enableMarkdown &&
+        ChatLinkScope.maybeOf(context) != null &&
+        _bareLink.hasMatch(widget.fullText);
+    if (linkify) return _buildMarkdownContent();
     if (widget.enableMarkdown && _requiresStructuredMarkdown) {
       if (omnibotTextCanUseStableBoldStreaming(
         widget.fullText,

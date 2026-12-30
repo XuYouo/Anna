@@ -300,6 +300,7 @@ void main() {
       List<DesktopAttachment> attachments = const [],
       bool busy = false,
       bool sendWithEnter = true,
+      bool renderMarkdown = true,
       VoidCallback? onSend,
       VoidCallback? onCancel,
       ValueChanged<String>? onModelChanged,
@@ -325,6 +326,7 @@ void main() {
                 onSend: onSend ?? () {},
                 onCancel: onCancel ?? () {},
                 sendWithEnter: sendWithEnter,
+                renderMarkdown: renderMarkdown,
                 presets: kDefaultAgentCliPresets,
                 presetId: 'claude-code',
                 onPresetChanged: (_) {},
@@ -344,7 +346,114 @@ void main() {
       );
     }
 
-    testWidgets('草稿同步、发送、忙碌时切换停止按钮', (tester) async {
+    testWidgets('空编辑区预留两行，实时排版保留原文、选区和中文组词', (tester) async {
+      final draft = ValueNotifier('');
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      var sends = 0;
+      await pumpComposer(
+        tester,
+        draft: draft,
+        focusNode: focus,
+        onSend: () => sends++,
+      );
+      final field = find.byKey(const ValueKey('desktop-composer-field'));
+      final editor = tester.widget<TextField>(field).controller!;
+      final editable = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      TextSpan rendered() =>
+          tester.state<EditableTextState>(editable).buildTextSpan();
+      final emptyHeight = tester.getSize(field).height;
+      expect(emptyHeight, greaterThanOrEqualTo(40));
+      await tester.enterText(field, '**待办**');
+      await tester.pump();
+      expect(tester.getSize(field).height, emptyHeight);
+      const text =
+          '# 计划\n**待办** *事项* ~~旧~~ `代码` [链接](https://example.org)\n'
+          '> 说明\n- 列表\n```dart\n**保留**\n```\n拼音';
+      await tester.enterText(field, text);
+      await tester.pump();
+      expect(rendered().toPlainText(), text);
+      expect(draft.value, text);
+      TextStyle spanStyle(String part) => rendered().children!
+          .whereType<TextSpan>()
+          .firstWhere((s) => s.text == part)
+          .style!;
+      expect(spanStyle('计划').fontSize, greaterThan(14));
+      expect(spanStyle('待办').fontWeight, FontWeight.w700);
+      expect(spanStyle('事项').fontStyle, FontStyle.italic);
+      expect(spanStyle('旧').decoration, TextDecoration.lineThrough);
+      expect(spanStyle('链接').decoration, TextDecoration.underline);
+      expect(spanStyle('**保留**').fontFamily, spanStyle('代码').fontFamily);
+      expect(spanStyle('**').color, Colors.transparent);
+      editor.selection = TextSelection.collapsed(offset: text.indexOf('办'));
+      await tester.pump();
+      expect(spanStyle('**').color, isNot(Colors.transparent));
+      editor.value = TextEditingValue(
+        text: text,
+        selection: const TextSelection.collapsed(offset: text.length),
+        composing: TextRange(start: text.length - 2, end: text.length),
+      );
+      await tester.pump();
+      expect(spanStyle('拼音').decoration, TextDecoration.underline);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(sends, 0);
+      final before = editor.value;
+      await pumpComposer(
+        tester,
+        draft: draft,
+        renderMarkdown: false,
+        focusNode: focus,
+      );
+      expect(tester.widget<TextField>(field).controller, same(editor));
+      expect(editor.value, before);
+      expect(rendered().toPlainText(), text);
+      editor.clearComposing();
+      await tester.pump();
+      expect(rendered().text, text);
+    });
+
+    testWidgets('未闭合、转义、文件名和嵌套强调在编辑时保持可用', (tester) async {
+      final draft = ValueNotifier('');
+      await pumpComposer(tester, draft: draft);
+      final field = find.byKey(const ValueKey('desktop-composer-field'));
+      for (final text in [
+        r'\*原样\*',
+        'snake_case_name',
+        'src/__init__.py',
+        '**未闭合',
+        '***嵌套***',
+        '**a `b**` c**',
+      ]) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        final span = tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .buildTextSpan();
+        expect(span.toPlainText(), text);
+        final parts = span.children!.whereType<TextSpan>();
+        if (text == '***嵌套***') {
+          final body = parts.firstWhere((s) => s.text == '嵌套');
+          expect(body.style?.fontStyle, FontStyle.italic);
+          expect(body.style?.fontWeight, FontWeight.w700);
+        } else if (text.contains('`')) {
+          expect(
+            parts.firstWhere((s) => s.text == 'b**').style?.fontFamily,
+            isNotNull,
+          );
+          expect(
+            parts.firstWhere((s) => s.text == ' c').style?.fontWeight,
+            FontWeight.w700,
+          );
+        } else {
+          expect(parts.every((s) => s.style == null), isTrue, reason: text);
+        }
+      }
+    });
+
+    testWidgets('草稿同步、发送、忙碌时根据草稿切换排队和停止', (tester) async {
       final draft = ValueNotifier<String>('');
       var sent = 0;
       var cancelled = 0;
@@ -371,6 +480,15 @@ void main() {
         busy: true,
         onCancel: () => cancelled++,
       );
+      expect(
+        find.byKey(const ValueKey('desktop-enqueue-button')),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('desktop-composer-field')),
+        ' ',
+      );
+      await tester.pump();
       expect(find.byKey(const ValueKey('desktop-stop-button')), findsOneWidget);
       expect(find.byKey(const ValueKey('desktop-send-button')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('desktop-stop-button')));
@@ -423,6 +541,11 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pump();
       expect(sent, 2);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(sent, 3);
     });
 
     testWidgets('附件展示与移除、模型选择', (tester) async {

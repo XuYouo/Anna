@@ -20,6 +20,7 @@ class MockOpenCodeRequest {
   bool get isTitleRequest {
     final system = systemPrompt ?? '';
     return system.contains('You name conversations') ||
+        lastUserText?.startsWith('You name conversations.') == true ||
         system.contains('Reply with a title');
   }
 
@@ -149,7 +150,7 @@ class MockOpenCodeProvider {
         systemPrompt: systemPrompt,
       );
       requests.add(record);
-      final tool = toolRequest?.call(record);
+      final tool = record.isTitleRequest ? null : toolRequest?.call(record);
       if (tool != null) {
         final delta = {
           'role': 'assistant',

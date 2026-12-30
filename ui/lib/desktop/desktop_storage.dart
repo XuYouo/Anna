@@ -445,6 +445,8 @@ class DesktopPreferences {
   final String? newChatProject;
   final String defaultPresetId;
   final bool sendWithEnter;
+  final bool composerMarkdown;
+  final bool generateApiTitles;
   final bool preferSteer;
   final bool recordTurnChanges;
 
@@ -457,6 +459,8 @@ class DesktopPreferences {
     this.newChatProject,
     this.defaultPresetId = '',
     this.sendWithEnter = true,
+    this.composerMarkdown = true,
+    this.generateApiTitles = true,
     this.preferSteer = false,
     this.recordTurnChanges = true,
   });
@@ -471,6 +475,8 @@ class DesktopPreferences {
     bool clearSelectedConversation = false,
     String? defaultPresetId,
     bool? sendWithEnter,
+    bool? composerMarkdown,
+    bool? generateApiTitles,
     bool? preferSteer,
     bool? recordTurnChanges,
   }) {
@@ -489,6 +495,8 @@ class DesktopPreferences {
           : (newChatProject ?? this.newChatProject),
       defaultPresetId: defaultPresetId ?? this.defaultPresetId,
       sendWithEnter: sendWithEnter ?? this.sendWithEnter,
+      composerMarkdown: composerMarkdown ?? this.composerMarkdown,
+      generateApiTitles: generateApiTitles ?? this.generateApiTitles,
       preferSteer: preferSteer ?? this.preferSteer,
       recordTurnChanges: recordTurnChanges ?? this.recordTurnChanges,
     );
@@ -503,6 +511,8 @@ class DesktopPreferences {
     if (newChatProject != null) 'newChatProject': newChatProject,
     'defaultPresetId': defaultPresetId,
     'sendWithEnter': sendWithEnter,
+    'composerMarkdown': composerMarkdown,
+    'generateApiTitles': generateApiTitles,
     'preferSteer': preferSteer,
     'recordTurnChanges': recordTurnChanges,
   };
@@ -522,6 +532,8 @@ class DesktopPreferences {
       newChatProject: json['newChatProject'] as String?,
       defaultPresetId: (json['defaultPresetId'] ?? '').toString(),
       sendWithEnter: json['sendWithEnter'] as bool? ?? true,
+      composerMarkdown: json['composerMarkdown'] != false,
+      generateApiTitles: json['generateApiTitles'] != false,
       preferSteer: json['preferSteer'] == true,
       recordTurnChanges: json['recordTurnChanges'] != false,
     );

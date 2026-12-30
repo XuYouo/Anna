@@ -44,7 +44,16 @@ void main() {
           await runtime.disposeAll();
           await endpoint.close();
           ChatConversationRuntimeCoordinator.instance.resetForTest();
-          await temp.delete(recursive: true);
+          // A CLI child can finish writing its plugin cache during shutdown.
+          for (var attempt = 0; ; attempt++) {
+            try {
+              await temp.delete(recursive: true);
+              break;
+            } on FileSystemException catch (error) {
+              if (attempt >= 3 || error.osError?.errorCode != 66) rethrow;
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+            }
+          }
         });
         expect(cli, isNotNull);
         await File('${codex.path}/config.toml').writeAsString('''
@@ -287,10 +296,12 @@ stream_max_retries = 0
               isTrue,
             );
             final timer = Stopwatch()..start();
-            while (session.promptSuggestion == null &&
+            while ((session.promptSuggestion == null ||
+                    session.sessionTitle != LocalSseProvider.title) &&
                 timer.elapsed < const Duration(seconds: 6)) {
               await Future<void>.delayed(const Duration(milliseconds: 30));
             }
+            expect(session.sessionTitle, LocalSseProvider.title);
             expect(
               session.promptSuggestion,
               LocalSseProvider.suggestion,

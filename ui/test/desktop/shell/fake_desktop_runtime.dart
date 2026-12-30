@@ -69,6 +69,8 @@ class FakeDesktopSession implements DesktopSession {
   @override
   String? promptSuggestion;
   @override
+  String? sessionTitle;
+  @override
   void dismissPromptSuggestion() => promptSuggestion = null;
   @override
   String? activePromptId;

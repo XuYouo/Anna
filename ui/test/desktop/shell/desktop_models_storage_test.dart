@@ -90,6 +90,18 @@ void main() {
       expect(restored.pinned, isTrue);
       expect(restored.copyWith(clearSessionId: true).sessionId, isNull);
       expect(restored.copyWith(sessionId: 'sess-2').sessionId, 'sess-2');
+      final named = restored.copyWith(
+        autoTitle: true,
+        titleSessionId: 'sess-1',
+      );
+      final saved = DesktopConversationRecord.fromJson(named.toJson());
+      expect(saved.copyWith(pinned: false).titleSessionId, 'sess-1');
+      expect(saved.copyWith(sessionId: 'sess-2').autoTitle, isFalse);
+      expect(saved.copyWith(clearSessionId: true).autoTitle, isFalse);
+      final switched = saved.copyWith(presetId: 'other', sessionId: 'sess-1');
+      expect(switched.autoTitle, isFalse);
+      expect(switched.titleSessionId, isNull);
+      expect(switched.copyWith(presetId: 'codex').autoTitle, isFalse);
     });
 
     test('偏好宽度限制在 370~520', () {
@@ -181,6 +193,8 @@ void main() {
           themeMode: 'dark',
           sidebarCollapsed: true,
           sendWithEnter: false,
+          composerMarkdown: false,
+          generateApiTitles: false,
           defaultPresetId: 'kimi-code',
         ),
       );
@@ -198,6 +212,9 @@ void main() {
       expect(prefs.themeMode, 'dark');
       expect(prefs.sidebarCollapsed, isTrue);
       expect(prefs.sendWithEnter, isFalse);
+      expect(prefs.copyWith(themeMode: 'system').composerMarkdown, isFalse);
+      expect(prefs.generateApiTitles, isFalse);
+      expect(DesktopPreferences.fromJson({}).composerMarkdown, isTrue);
     });
 
     test('消息快照按会话独立文件完整保存、跨实例恢复与清除', () async {

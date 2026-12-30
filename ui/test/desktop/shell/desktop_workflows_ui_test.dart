@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/shell/desktop_message_actions.dart';
 import 'package:ui/widgets/streaming_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/desktop/desktop_app.dart';
 import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
 import 'package:ui/desktop/providers/agent_registry.dart';
@@ -179,6 +181,33 @@ void main() {
     );
     return reply.future;
   }
+
+  workbenchTest('桌面工具栏和选模弹层悬停不显示提示，按钮仍可操作', (tester) async {
+    await boot(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    Future<void> hover(Finder button, String label) async {
+      expect(button.hitTestable(), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(button));
+      await settle(24);
+      expect(find.text(label, findRichText: true), findsNothing);
+      expect(
+        find.descendant(of: button, matching: find.bySemanticsLabel(label)),
+        findsOneWidget,
+      );
+    }
+
+    await hover(key('chat-app-bar-more-button'), '对话选项');
+    final preset = c.recordById(id)!.presetId;
+    await tap(key('desktop-model-selector'));
+    final favorite = key('favorite-$preset-model-a');
+    await hover(favorite, '收藏模型');
+    await tap(favorite);
+    expect(c.modelPreferences(preset).favorites, contains('model-a'));
+    await close();
+  });
 
   workbenchTest('Finder 拖入目标会话只追加附件，侧聊和设置不会把文件交给主会话', (tester) async {
     await boot(tester);
@@ -762,8 +791,8 @@ void main() {
     expect(c.schedules.single.cwd, isEmpty);
     expect(c.projects, isEmpty);
     await tap(find.text('每日项目进展').first);
-    await tap(find.byTooltip('编辑任务'));
-    final choose = find.byTooltip('选择其他项目目录');
+    await tap(find.bySemanticsLabel('编辑任务'));
+    final choose = find.widgetWithIcon(IconButton, LucideIcons.folderPlus);
     await tester.ensureVisible(choose);
     await tap(choose);
     await tap(key('schedule-save'));
@@ -880,14 +909,20 @@ void main() {
     await waitFor(key('git-branches'));
     await enter(key('desktop-composer-field'), '原有说明');
     await tap(key('git-branches'));
-    await waitFor(find.byTooltip('与当前分支对比'));
+    final compare = find.widgetWithIcon(IconButton, LucideIcons.gitCompare);
+    await waitFor(compare);
     expect(find.byType(BottomSheet), findsNothing);
-    await tap(find.byTooltip('与当前分支对比'));
+    await tap(compare);
     await waitFor(find.text('+alpha'));
     expect(key('git-review'), findsOneWidget);
-    await tap(find.byTooltip('点击行号选择，按住 ⇧ 点击可选多行').first);
+    final lines = find.byWidgetPredicate((widget) {
+      if (widget is! InkWell || widget.onTap == null) return false;
+      final key = widget.key;
+      return key is ValueKey<String> && key.value.startsWith('review-line-');
+    });
+    await tap(lines.first);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await tap(find.byTooltip('点击行号选择，按住 ⇧ 点击可选多行').last);
+    await tap(lines.last);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tap(find.text('添加评论'));
     expect(find.text('添加审阅意见 · 2 行'), findsOneWidget);
@@ -922,7 +957,7 @@ void main() {
     expect(c.schedules, hasLength(1));
     final task = c.schedules.single.id;
     expect(key('schedule-$task'), findsOneWidget);
-    await tap(find.byTooltip('立即运行'));
+    await tap(find.bySemanticsLabel('立即运行'));
     for (var i = 0; i < 30 && c.scheduleById(task)!.pending; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 12)),
@@ -933,18 +968,122 @@ void main() {
     expect(run.status, DesktopRunStatus.succeeded);
     expect(runtime.sentPrompts.single, (run.conversationId, '请生成进展摘要'));
     expect(c.selectedConversationId, id);
-    await tap(find.byTooltip('编辑任务'));
+    await tap(find.bySemanticsLabel('编辑任务'));
     await enter(key('schedule-title'), '每日检查修改');
     await tap(key('schedule-save'));
     expect(c.schedules.single.title, '每日检查修改');
     expect(c.schedules.single.latest!.id, run.id);
-    await tap(find.byTooltip('删除任务'));
+    await tap(find.bySemanticsLabel('删除任务'));
     await tap(find.text('删除').last);
     expect(c.schedules, isEmpty);
     expect(c.recordById(run.conversationId), isNotNull);
     await tap(key('sidebar-conv-$id'));
     expect(key('schedules-page'), findsNothing);
     expect(c.draftFor(id), '未发送的草稿');
+    await close();
+  });
+
+  workbenchTest('首页粘贴图片可预览和移除，选区、文字和空会话状态保持不变', (tester) async {
+    await boot(tester, blank: true);
+    final source = File('assets/images/memory_logo_mark.png').absolute;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(desktopHostChannel, (call) async {
+      if (call.method == 'readClipboardImages') return [source.path];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(desktopHostChannel, null),
+    );
+    final field = key('desktop-composer-field');
+    await enter(field, '请看图片');
+    final editor = tester.widget<TextField>(field).controller!;
+    editor.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
+    final before = editor.value;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await settle();
+    expect(editor.value, before);
+    expect(c.attachmentsFor(c.newChatDraftKey).single.path, source.path);
+    final preview = key('preview-attachment-${source.path}');
+    expect(preview, findsOneWidget);
+    await tap(preview);
+    expect(Navigator.of(tester.element(field)).canPop(), isTrue);
+    Navigator.of(tester.element(field)).pop();
+    await settle();
+    await tap(key('remove-attachment-${source.path}'));
+    expect(c.attachmentsFor(c.newChatDraftKey), isEmpty);
+    expect(c.conversations, isEmpty);
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('队列贴在输入框顶部，取回编辑恢复附件并独立保留原草稿', (tester) async {
+    await boot(tester);
+    runtime.autoRespond = false;
+    final field = key('desktop-composer-field');
+    await enter(field, '先做这件事');
+    await tap(key('desktop-send-button'));
+    final stop = ui.getRect(key('desktop-stop-button'));
+    await enter(field, '**补充**\n保留格式');
+    expect(key('desktop-stop-button'), findsNothing);
+    expect(key('desktop-send-button'), findsNothing);
+    expect(ui.getRect(key('desktop-enqueue-button')), stop);
+    final picture = '${cwd.path}/备忘.png';
+    c.addAttachmentPath(id, picture);
+    await settle();
+    await tap(key('desktop-enqueue-button'));
+    final prompt = c.queuedFor(id).single;
+    final strip = key('queue-bar-$id');
+    expect(ui.getSize(strip).height, 32);
+    expect(
+      ui.getRect(strip).bottom,
+      closeTo(ui.getRect(key('chat-minimal-composer')).top, 3),
+    );
+    expect(key('desktop-stop-button'), findsOneWidget);
+    await enter(field, '临时想法');
+    await tap(key('edit-queued-${prompt.id}'));
+    expect(strip, findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.queuedFor(id), isEmpty);
+    expect(c.stashedDrafts(id).single.text, '临时想法');
+    expect(c.attachmentsFor(id).single.path, picture);
+    expect(ui.widget<TextField>(field).controller!.text, prompt.text);
+    expect(ui.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await enter(field, '已改好');
+    await tap(key('desktop-enqueue-button'));
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(c.queuedFor(id).single.text, '已改好');
+    runtime.finishTurn(id, assistantText: '收到');
+    await settle();
+    expect(runtime.sentPrompts, hasLength(2));
+    expect(runtime.sentPrompts.last.$2, contains('已改好'));
+    runtime.finishTurn(id, assistantText: '完成');
+    await settle();
+    await close();
+  });
+
+  workbenchTest('窗口拉宽后消息居中，滚动条仍在聊天区域右沿', (tester) async {
+    await boot(tester, size: const Size(1680, 840));
+    await c.sendMessage(id, '第一条消息');
+    await settle();
+    final chat = key('message-list-$id');
+    final scroll = find
+        .descendant(of: chat, matching: find.byType(CustomScrollView))
+        .first;
+    final scrollbar = find.descendant(
+      of: chat,
+      matching: find.byType(Scrollbar),
+    );
+    expect(scrollbar, findsWidgets);
+    final bounds = ui.getRect(scroll);
+    expect(bounds.right, closeTo(1680, 1));
+    expect(ui.getRect(scrollbar.first).right, closeTo(bounds.right, 1));
+    final row = ui.getRect(find.byType(DesktopMessageActions).first);
+    final composer = ui.getRect(key('chat-minimal-composer'));
+    expect(row.width, 820);
+    expect(row.left, closeTo(composer.left, 1));
+    expect(row.right, closeTo(composer.right, 1));
     await close();
   });
 
@@ -1039,7 +1178,7 @@ void main() {
     await enter(key('desktop-composer-field'), '原主会话');
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(tester.getCenter(target));
+    await mouse.moveTo(tester.getCenter(key('reply-footer-${reply.id}')));
     await settle();
     expect(key('quote-${reply.id}'), findsOneWidget);
     await tap(key('quote-${reply.id}'));
@@ -1068,7 +1207,7 @@ void main() {
     expect(key('sidebar-conv-${side.id}'), findsOneWidget);
     c.hideRelated(revealWorkspace: false);
     await settle();
-    await mouse.moveTo(tester.getCenter(target));
+    await mouse.moveTo(tester.getCenter(key('reply-footer-${reply.id}')));
     await settle();
     await tap(key('fork-${reply.id}'));
     final fork = c.selectedConversation!;
@@ -1107,6 +1246,128 @@ void main() {
     await close();
   });
 
+  workbenchTest('冷启动发送立即显示一条消息，切换会话不串消息，连接就绪后只提交一次', (tester) async {
+    await boot(tester, blank: true);
+    final gate = runtime.openBarrier = Completer<void>();
+    runtime.autoRespond = false;
+    final field = key('desktop-composer-field');
+    final projectBar = key('welcome-open-directory-button');
+    await enter(field, '先做这件事');
+    expect(projectBar, findsOneWidget);
+    await tap(key('desktop-send-button'));
+    expect(projectBar, findsNothing);
+    final target = c.selectedConversationId!;
+    final preview = c.pendingPromptFor(target)!;
+    final bubble = key('user-message-bubble-${preview.id}');
+    expect(bubble, findsOneWidget);
+    expect(c.messagesFor(target), isEmpty);
+    expect(runtime.sentPrompts, isEmpty);
+    expect(key('desktop-stop-button'), findsOneWidget);
+    expect(find.textContaining('正在连接'), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    await enter(field, '下一条草稿');
+    await tap(key('new-conversation-button'));
+    expect(bubble, findsNothing);
+    expect(projectBar, findsOneWidget);
+    await tap(key('sidebar-conv-$target'));
+    expect(projectBar, findsNothing);
+    expect(bubble, findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, '下一条草稿');
+    gate.complete();
+    await settle();
+    expect(c.pendingPromptFor(target), isNull);
+    expect(bubble, findsOneWidget);
+    expect(c.messagesFor(target).single.id, preview.id);
+    expect(runtime.openCalls, hasLength(1));
+    expect(runtime.sentPrompts.single, (target, '先做这件事'));
+    runtime.finishTurn(target, assistantText: '做完了');
+    await settle();
+    expect(bubble, findsOneWidget);
+    expect(c.draftFor(target), '下一条草稿');
+    await close();
+  });
+
+  workbenchTest('恢复历史时可直接输入和发送，停止待发消息会恢复草稿', (tester) async {
+    await boot(tester);
+    await c.sendMessage(id, '先前的问题');
+    await c.closeSession(id);
+    final gate = runtime.openBarrier = Completer<void>();
+    c.selectConversation(id);
+    await settle();
+    expect(c.isConnecting(id), isTrue);
+    expect(find.textContaining('正在连接'), findsNothing);
+    expect(find.text('先前的问题'), findsWidgets);
+    expect(key('desktop-computer-button'), findsNothing);
+    final field = key('desktop-composer-field');
+    expect(
+      tester.widget<TextField>(field).decoration?.hintText,
+      isNot(contains('连接')),
+    );
+    await enter(field, '后续的问题');
+    await tap(key('desktop-send-button'));
+    final bubble = key('user-message-bubble-${c.pendingPromptFor(id)!.id}');
+    expect(bubble, findsOneWidget);
+    await tap(key('desktop-stop-button'));
+    expect(bubble, findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, '后续的问题');
+    gate.complete();
+    await settle();
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(c.messagesFor(id).where((m) => m.user == 1), hasLength(1));
+    await close();
+  });
+
+  workbenchTest('每轮用量和操作仅在回复底部悬停时显示，移出后位置不变', (tester) async {
+    await boot(tester);
+    await c.sendMessage(id, '第一条');
+    await c.sendMessage(id, '第二条');
+    final items = runtime.requireFake(id).messages;
+    for (final i in [0, 2]) {
+      items[i + 1] = items[i + 1].copyWith(
+        turnUsage: {'inputTokens': 1234 + i, 'outputTokens': 56 + i},
+      );
+      items[i] = items[i].copyWith(
+        turnUsage: {'durationMs': 2500 + i * 1000, 'endedAt': 1730000000000},
+      );
+    }
+    await settle();
+    final reply = items.first;
+    final footer = key('reply-footer-${reply.id}');
+    final copy = key('copy-${reply.id}');
+    final stats = find.text('输入 1234 · 输出 56 tokens');
+    final duration = find.text('2.5s');
+    expect(stats, findsOneWidget);
+    for (final child in [copy, stats, duration]) {
+      expect(find.descendant(of: footer, matching: child), findsOneWidget);
+    }
+    expect(
+      find.descendant(
+        of: footer,
+        matching: find.text('输入 1236 · 输出 58 tokens'),
+      ),
+      findsNothing,
+    );
+    final bounds = tester.getRect(footer);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(bounds.topCenter - const Offset(0, 16));
+    await settle();
+    expect(copy.hitTestable(), findsNothing);
+    await mouse.moveTo(bounds.topCenter + const Offset(0, 2));
+    await settle();
+    expect(copy.hitTestable(), findsOneWidget);
+    expect(
+      tester.getCenter(stats).dy,
+      closeTo(tester.getCenter(duration).dy, 1),
+    );
+    await mouse.moveTo(Offset.zero);
+    await settle();
+    expect(copy.hitTestable(), findsNothing);
+    expect(tester.getRect(footer), bounds);
+    await mouse.removePointer();
+    await close();
+  });
+
   workbenchTest('首次启动不会发消息，首次连接失败显示具体原因并保留草稿', (tester) async {
     await boot(tester, blank: true);
     await tester.pump(const Duration(seconds: 3));
@@ -1118,6 +1379,8 @@ void main() {
     await tap(key('desktop-send-button'));
     expect(c.conversations, hasLength(1));
     expect(c.draftFor(c.selectedConversationId!), '稍后发送');
+    expect(key('desktop-computer-button'), findsOneWidget);
+    expect(find.text('选择项目'), findsOneWidget);
     expect(key('error-provider-button'), findsOneWidget);
     expect(find.textContaining('模拟 open 异常'), findsWidgets);
     expect(find.textContaining('消息未发出'), findsNothing);

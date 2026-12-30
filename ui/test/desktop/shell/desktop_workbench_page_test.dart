@@ -148,6 +148,55 @@ void main() {
     );
   }
 
+  workbenchTest('回复里的应用链接使用消息所在会话的工作目录', (tester) async {
+    useSurface(tester, 1280);
+    final runtime = FakeDesktopRuntime();
+    final controller = await makeController(runtime: runtime, seed: false);
+    final project = Directory.systemTemp.createTempSync('anna-project-');
+    addTearDown(() => project.deleteSync(recursive: true));
+    final app = Directory('${project.path}/Release/Anna.app')
+      ..createSync(recursive: true);
+    final id = (await controller.createConversation(
+      cwd: project.path,
+      title: '下载',
+      startSession: false,
+    ))!;
+    controller.selectConversation(id, ensureOpen: false);
+    runtime.seedSession(id, sessionId: 'link');
+    runtime
+        .requireFake(id)
+        .messages
+        .insert(
+          0,
+          ChatMessageModel.assistantMessage(
+            '[打开新版 Anna.app](Release/Anna.app)',
+            id: 'link-ai',
+          ),
+        );
+    await tester.pumpWidget(
+      wrapPage(DesktopWorkbenchPage(controller: controller)),
+    );
+    await pumpFrames(tester);
+    await tester.tap(find.text('打开新版 Anna.app', findRichText: true).last);
+    for (
+      var i = 0;
+      i < 50 && find.byType(AlertDialog).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    await pumpFrames(tester);
+    expect(find.text(app.resolveSymbolicLinksSync()), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await pumpFrames(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(controller.selectedConversationId, id);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   workbenchTest('1280 宽复用共享平板聊天组件与嵌入工作区，长文本截断不溢出', (tester) async {
     useSurface(tester, 1280);
     final runtime = FakeDesktopRuntime();
@@ -525,6 +574,7 @@ void main() {
     final project = c.selectedConversation!;
     expect(project.cwd, old.cwd);
     expect(project.projectless, isFalse);
+    expect(find.byType(DesktopProjectBar), findsNothing);
     expect(
       runtime.requireFake(project.id).permissionPolicy,
       DesktopPermissionPolicy.edits,
@@ -537,10 +587,14 @@ void main() {
     await tap('desktop-send-button');
     final single = c.selectedConversation!;
     expect(single.projectless, isTrue);
+    expect(find.byType(DesktopProjectBar), findsNothing);
     expect(runtime.openCalls.last.cwd, single.cwd);
     expect(runtime.sentPrompts.last.$2, contains('稍后单独发送'));
     expect(Directory(c.scratchDirectory!).listSync(), hasLength(1));
     expect(c.conversations, hasLength(3));
+    await tap('new-conversation-button');
+    expect(find.byType(DesktopProjectBar), findsOneWidget);
+    expect(find.text('选择项目'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -566,6 +620,7 @@ void main() {
     expect(c.newChatCwd, isNull);
     expect(c.draftFor(c.newChatDraftKey), '保留草稿');
     await tester.enterText(field, '/new 追加草稿');
+    await tester.pump();
     await tap(find.byKey(const ValueKey('desktop-send-button')));
     expect(c.draftFor(c.newChatDraftKey), '追加草稿');
     expect(runtime.sentPrompts, isEmpty);

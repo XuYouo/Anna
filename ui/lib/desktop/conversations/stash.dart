@@ -25,11 +25,17 @@ class DesktopStashedDraft {
 }
 
 extension DesktopDraftShelf on DesktopWorkbenchController {
+  // Pending project drafts contain an absolute path. Keep the store's
+  // per-key filename bounded while retaining existing conversation keys.
+  String _stashKey(String id) => id.startsWith('new-chat:')
+      ? 'stash.new.${sha256.convert(utf8.encode(id))}'
+      : 'stash.$id';
+
   List<DesktopStashedDraft> stashedDrafts(String id) {
-    if (recordById(id) == null) return const [];
+    if (!_ownsComposer(id)) return const [];
     return _stashes.putIfAbsent(id, () {
       final entries = <DesktopStashedDraft>[];
-      for (final item in store.loadWorkbenchItems('stash.$id')) {
+      for (final item in store.loadWorkbenchItems(_stashKey(id))) {
         try {
           entries.add(DesktopStashedDraft.fromJson(item));
         } on Object {
@@ -45,14 +51,14 @@ extension DesktopDraftShelf on DesktopWorkbenchController {
     // removal uses this same write tail to prevent resurrection on close.
     var saved = false;
     await _safeStoreWrite(() async {
-      if (recordById(id) == null || !_stashes.containsKey(id)) return;
-      await store.saveWorkbenchItems('stash.$id', [
+      if (!_stashes.containsKey(id)) return;
+      await store.saveWorkbenchItems(_stashKey(id), [
         for (final draft in items) draft.toJson(),
       ]);
       saved = true;
     });
     if (!saved) throw StateError('无法保存暂存列表，原文已保留');
-    if (_disposed || recordById(id) == null || !_stashes.containsKey(id)) {
+    if (_disposed || !_stashes.containsKey(id)) {
       return;
     }
     _stashes[id] = List.unmodifiable(items);
@@ -69,7 +75,7 @@ extension DesktopDraftShelf on DesktopWorkbenchController {
     try {
       final stash = DesktopStashedDraft(_generateConversationId(), text, files);
       await _saveStash(id, [stash, ...before]);
-      if (_disposed || recordById(id) == null) return;
+      if (_disposed || !_ownsComposer(id)) return;
       final current = attachmentsFor(id);
       if (draftFor(id) == text &&
           current.length == files.length &&
@@ -115,7 +121,7 @@ extension DesktopDraftShelf on DesktopWorkbenchController {
   void _clearStash(String id) {
     _stashes.remove(id);
     unawaited(
-      _safeStoreWrite(() => store.saveWorkbenchItems('stash.$id', const [])),
+      _safeStoreWrite(() => store.saveWorkbenchItems(_stashKey(id), const [])),
     );
   }
 }

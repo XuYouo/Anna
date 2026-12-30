@@ -101,6 +101,7 @@ void main() {
   });
 
   Future<void> close() async {
+    await controller.drainBackgroundTasks();
     await controller.flushAll();
     await controller.runtime.disposeAll();
     controller.dispose();
@@ -431,6 +432,47 @@ void main() {
     } finally {
       await server.close(force: true);
     }
+  }, skip: executable == null);
+
+  test('首条 API 消息后台命名一次，标题请求不带项目、工具、附件或后续消息', () async {
+    final file = File('${dir.path}/private.txt')
+      ..writeAsStringSync('file-body-not-for-title');
+    final id = (await controller.createConversation(
+      cwd: dir.path,
+      modelId: 'test-b',
+    ))!;
+    controller.addAttachmentPath(id, file.path);
+    expect(await controller.sendMessage(id, '整理购物清单'), isTrue);
+    expect(await controller.sendMessage(id, '只买蔬菜'), isTrue);
+    await controller.drainBackgroundTasks();
+    await controller.drainBackgroundWrites();
+    expect(provider.chatRequests, hasLength(2));
+    final naming = provider.titleRequests.single;
+    expect(naming.model, 'test-b');
+    expect(naming.body['tools'] ?? const [], isEmpty);
+    expect(naming.userTexts.single, contains('整理购物清单'));
+    expect(naming.userTexts.single, isNot(contains('只买蔬菜')));
+    expect(naming.userTexts.single, isNot(contains(file.path)));
+    expect(naming.userTexts.single, isNot(contains('file-body-not-for-title')));
+    expect(naming.systemPrompt, isNot(contains(dir.path)));
+    expect(
+      store.loadConversations().single.title,
+      MockOpenCodeProvider.titleReply,
+    );
+    expect(
+      controller.messagesFor(id).where((item) => item.user == 1),
+      hasLength(2),
+    );
+    expect(controller.runtime.sessions.keys, [id]);
+    // The import list excludes the current session.
+    expect(await controller.runtime.listSessions(id, dir.path), isEmpty);
+
+    controller.setGenerateApiTitles(false);
+    final second = (await controller.createConversation(cwd: dir.path))!;
+    expect(await controller.sendMessage(second, '本地标题'), isTrue);
+    await controller.drainBackgroundTasks();
+    expect(controller.recordById(second)!.title, '本地标题');
+    expect(provider.titleRequests, hasLength(1));
   }, skip: executable == null);
 
   test('提供商握手不计费，主动测试仅发送测试消息给选定模型', () async {

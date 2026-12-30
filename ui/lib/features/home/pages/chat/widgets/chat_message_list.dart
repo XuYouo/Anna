@@ -633,6 +633,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
       final row = _ChatTimelineListRow(
         key: decorate == null ? key : null,
         entry: rowEntry,
+        timelineKey: widget.key,
         latestUserMessageId: latestUserMessageId,
         onLatestUserMessageEditTap: widget.onLatestUserMessageEditTap,
         padding: padding,
@@ -894,6 +895,7 @@ class _ChatTimelineListRow extends StatelessWidget {
   const _ChatTimelineListRow({
     super.key,
     required this.entry,
+    this.timelineKey,
     required this.padding,
     required this.onBeforeTaskExecute,
     this.latestUserMessageId,
@@ -911,6 +913,7 @@ class _ChatTimelineListRow extends StatelessWidget {
   });
 
   final AgentRunTimelineEntry entry;
+  final Key? timelineKey;
   final EdgeInsets padding;
   final Future<void> Function() onBeforeTaskExecute;
   final String? latestUserMessageId;
@@ -936,6 +939,13 @@ class _ChatTimelineListRow extends StatelessWidget {
     return Padding(
       padding: padding,
       child: AgentRunGroupMessage(
+        // Desktop list keys include the conversation, even if two sessions
+        // reuse the same turn and tool ids.
+        key:
+            useAcpPresentation &&
+                Theme.of(context).platform == TargetPlatform.macOS
+            ? ValueKey((timelineKey, group.taskId))
+            : null,
         group: group,
         useAcpPresentation: useAcpPresentation,
         onBeforeTaskExecute: onBeforeTaskExecute,

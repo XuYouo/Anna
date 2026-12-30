@@ -428,6 +428,7 @@ String resolveAgentToolStatusLabel(Map<String, dynamic> cardData) {
       if (isAgentToolAwaitingConfirmation(cardData)) {
         return LegacyTextLocalizer.localize('等待确认');
       }
+      if (toolType == 'compaction' && status == 'running') return 'compacting';
       if (toolType == 'terminal') return LegacyTextLocalizer.localize('运行中');
       if (toolType == 'browser') return LegacyTextLocalizer.localize('浏览中');
       if (toolType == 'search') return LegacyTextLocalizer.localize('搜索中');
@@ -470,6 +471,8 @@ String resolveAgentToolTypeLabel(Map<String, dynamic> cardData) {
     return LegacyTextLocalizer.localize(explicitTypeLabel);
   }
   switch ((cardData['toolType'] ?? '').toString()) {
+    case 'compaction':
+      return LegacyTextLocalizer.localize('上下文');
     case 'terminal':
       return LegacyTextLocalizer.localize('终端');
     case 'browser':

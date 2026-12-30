@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:ui/features/home/pages/command_overlay/services/tool_card_detail_gesture_gate.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/streaming_text.dart';
+
 import './bot_status.dart';
 
 /// 深度思考卡片组件
@@ -438,17 +440,33 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
         .split('\n')
         .map(LegacyTextLocalizer.localize)
         .join('\n');
+    final style = TextStyle(
+      color: textColor,
+      fontSize: 12 * widget.textScale,
+      fontFamily: 'PingFang SC',
+      fontWeight: FontWeight.w400,
+      height: 1.50,
+      letterSpacing: 0.33,
+    );
+    if (Theme.of(context).platform == TargetPlatform.macOS) {
+      return StreamingText(
+        fullText: localizedText,
+        style: style,
+        enableMarkdown: true,
+        selectable: true,
+        isFinal: !_isActivelyThinking(widget),
+        onDisplayedTextChanged: () {
+          if (!mounted) return;
+          _scrollToLatestIfNeeded();
+          _checkOverflow();
+          widget.onStreamingTextLayoutChanged?.call();
+        },
+      );
+    }
     return OmnibotPacedRevealText(
       key: const ValueKey('deep-thinking-paced-reveal'),
       text: localizedText,
-      style: TextStyle(
-        color: textColor,
-        fontSize: 12 * widget.textScale,
-        fontFamily: 'PingFang SC',
-        fontWeight: FontWeight.w400,
-        height: 1.50,
-        letterSpacing: 0.33,
-      ),
+      style: style,
     );
   }
 
@@ -651,7 +669,12 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
             ),
           )
         : const SizedBox.shrink();
-    final content = canCollapse
+    // Keep the streaming document mounted as the desktop header switches
+    // from progress to its completed state.
+    final keepFold =
+        widget.isCollapsible &&
+        Theme.of(context).platform == TargetPlatform.macOS;
+    final content = canCollapse || keepFold
         ? AnimatedBuilder(
             animation: _collapseController,
             child: RepaintBoundary(child: contentChild),

@@ -202,6 +202,15 @@ void main() {
         final field = find.byKey(const ValueKey('desktop-composer-field'));
         await tester.enterText(field, '新要求');
         await tester.pump();
+        expect(
+          find.byKey(const ValueKey('desktop-steer-button')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('desktop-stop-button')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('desktop-enqueue-button')),
+          findsOneWidget,
+        );
         Future<void> key(bool opposite) async {
           final meta = opposite || !enter;
           final shift = opposite && !enter;
@@ -602,7 +611,7 @@ void main() {
     expect(sent, 3);
   });
 
-  testWidgets('sending 与无会话时禁用发送，忙碌时取消可用', (tester) async {
+  testWidgets('发送前禁用重复提交，运行时有内容改成排队按钮，清空后可停止', (tester) async {
     var sent = 0;
     var cancelled = 0;
     await pumpComposer(
@@ -666,9 +675,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('desktop-send-button')), findsNothing);
+    expect(find.byKey(const ValueKey('desktop-stop-button')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('desktop-enqueue-button')));
+    expect(sent, 1);
+    expect(cancelled, 0);
+    await tester.enterText(
+      find.byKey(const ValueKey('desktop-composer-field')),
+      '',
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('desktop-enqueue-button')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('desktop-stop-button')));
     expect(cancelled, 1);
-    expect(sent, 0);
+    expect(sent, 1);
   });
 
   testWidgets('附件入口、自定义模型、Agent 预设与模式回调完整', (tester) async {

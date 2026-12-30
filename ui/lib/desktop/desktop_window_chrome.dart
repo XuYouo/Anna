@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ui/desktop/desktop_host_channel.dart';
+import 'package:ui/desktop/shell/composer_paste.dart';
 import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/theme/theme_context.dart';
 
@@ -87,6 +88,9 @@ class DesktopWindowChrome extends ChangeNotifier {
   }
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (call.method == 'pasteFromMenu') {
+      return ComposerPaste.pasteFromMenu();
+    }
     if (call.method == 'fileDrag' || call.method == 'fileDrop') {
       final input = call.arguments;
       if (input is! Map || input['x'] is! num || input['y'] is! num) {

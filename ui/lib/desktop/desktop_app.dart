@@ -350,7 +350,10 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
       child: Builder(
         builder: (context) {
           _scopeContext = context;
-          return _buildAppContent(context);
+          return TooltipVisibility(
+            visible: false,
+            child: _buildAppContent(context),
+          );
         },
       ),
     );

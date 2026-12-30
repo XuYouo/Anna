@@ -499,8 +499,17 @@ void main() {
     await pumpFrames(tester);
     expect(controller.selectedConversationId, id2);
 
-    // Click neutral area to ensure focus is inside workbench page.
-    await tester.tap(find.byKey(const ValueKey('chat-app-bar-title')));
+    // Clicking outside a macOS text field leaves focus on the nearest scope.
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    await tester.enterText(field, '保留这段草稿');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+    expect(controller.sidebarCollapsed, isFalse);
+    tester.widget<TextField>(field).focusNode!.unfocus();
     await pumpFrames(tester, frames: 2);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -520,14 +529,82 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
     await pumpFrames(tester, frames: 10);
     expect(find.byKey(const ValueKey('quick-search-field')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(controller.selectedConversationId, id2);
 
     await tester.enterText(
       find.byKey(const ValueKey('quick-search-field')),
       'Alpha',
     );
     await pumpFrames(tester, frames: 4);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await pumpFrames(tester, frames: 2);
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
     await pumpFrames(tester, frames: 10);
     expect(controller.selectedConversationId, id1);
+  });
+
+  workbenchTest('首页暂存不创建会话，设置换页后搜索和返回仍可用', (tester) async {
+    useLargeDesktopSurface(tester);
+    final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+    final runtime = FakeDesktopRuntime();
+    final controller = DesktopWorkbenchController(
+      store: store,
+      runtime: runtime,
+    );
+    addTearDown(controller.dispose);
+    await controller.init(restoreSelectedSession: false);
+    await tester.pumpWidget(
+      OmniDesktopApp(
+        controller: controller,
+        initializeStorage: () async {},
+        initializeBackground: () async {},
+        probeCliOnLaunch: false,
+      ),
+    );
+    await pumpFrames(tester);
+    Future<void> command(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await pumpFrames(tester);
+    }
+
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    final editor = tester.widget<TextField>(field).controller!;
+    await tester.enterText(field, '**首页**');
+    tester.widget<TextField>(field).focusNode!.unfocus();
+    await pumpFrames(tester, frames: 2);
+    await command(LogicalKeyboardKey.keyS);
+    expect(editor.text, isEmpty);
+    await command(LogicalKeyboardKey.keyS);
+    expect(editor.text, '**首页**');
+    expect(runtime.openCalls, isEmpty);
+    expect(controller.conversations, isEmpty);
+    await command(LogicalKeyboardKey.comma);
+    await tester.tap(find.byKey(const ValueKey('settings-shortcuts')));
+    await pumpFrames(tester);
+    await command(LogicalKeyboardKey.keyF);
+    final search = find.descendant(
+      of: find.byKey(const ValueKey('settings-search')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(search).focusNode.hasFocus, isTrue);
+    await tester.enterText(search, 'markdown');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-shortcuts')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-general')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('输入框实时渲染 Markdown'));
+    await pumpFrames(tester);
+    await command(LogicalKeyboardKey.bracketLeft);
+    expect(find.byKey(const ValueKey('desktop-settings-page')), findsNothing);
+    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(editor.text, '**首页**');
+    await controller.drainBackgroundWrites();
+    expect(store.loadPreferences().composerMarkdown, isFalse);
   });
 }

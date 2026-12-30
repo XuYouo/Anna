@@ -43,16 +43,12 @@ class DesktopContextButton extends StatelessWidget {
     final ratio = limit != null && limit > 0 && used != null
         ? (used / limit).clamp(0.0, 1.0)
         : null;
-    final working =
-        controller.isCompacting(record.id) ||
-        controller.isConnecting(record.id);
+    final working = controller.isCompacting(record.id);
     final palette = context.omniPalette;
     final chatOnly = controller.providerFor(record.presetId)?.tools == false;
     final detail = chatOnly ? '纯对话' : record.permissionPolicy.label;
-    final hint = controller.isCompacting(record.id)
+    final hint = working
         ? '正在压缩上下文'
-        : working
-        ? '正在连接 Agent'
         : ratio != null
         ? '上下文 $used / $limit tokens · $detail'
         : chatOnly
@@ -317,154 +313,138 @@ Future<void> showNativeSessions(
   }
 }
 
-class DesktopQueueStrip extends StatelessWidget {
+class DesktopQueueStrip extends StatelessWidget implements PreferredSizeWidget {
   const DesktopQueueStrip({
     super.key,
     required this.controller,
     required this.id,
+    required this.onEdit,
   });
+
   final DesktopWorkbenchController controller;
   final String id;
+  final ValueChanged<String> onEdit;
+  static const _rowHeight = 32.0;
+
+  @override
+  Size get preferredSize =>
+      Size.fromHeight(_rowHeight * controller.queuedFor(id).length.clamp(1, 3));
+
   @override
   Widget build(BuildContext context) {
-    final c = controller;
-    final queue = c.queuedFor(id);
-    if (queue.isEmpty) return const SizedBox.shrink();
-    final paused = c.queuePaused(id);
+    final queue = controller.queuedFor(id);
+    final paused = controller.queuePaused(id);
     final palette = context.omniPalette;
-    return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 820),
-        margin: const EdgeInsets.fromLTRB(16, 2, 16, 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: palette.surfaceSecondary,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: _rowHeight,
+            child: Row(
               children: [
-                Icon(
-                  LucideIcons.listOrdered,
-                  size: 14,
-                  color: palette.textSecondary,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${paused ? '已暂停' : '待发送'} · ${queue.length}',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
                 DesktopToolbarIconButton(
+                  key: ValueKey('toggle-queue-$id'),
                   icon: paused ? LucideIcons.play : LucideIcons.pause,
                   tooltip: paused ? '继续队列' : '暂停队列',
                   size: 24,
                   iconSize: 14,
-                  onPressed: () =>
-                      paused ? c.resumeOutbox(id) : c.pauseOutbox(id),
+                  onPressed: () => paused
+                      ? controller.resumeOutbox(id)
+                      : controller.pauseOutbox(id),
                 ),
+                if (box.maxWidth >= 420)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 3, right: 10),
+                    child: Text(
+                      '${paused ? '已暂停' : '待发送'} · ${queue.length}',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
               ],
             ),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height < 620 ? 36 : 88,
-              ),
-              child: ListView.builder(
-                shrinkWrap: true,
-                primary: false,
-                padding: EdgeInsets.zero,
-                itemCount: queue.length,
-                itemBuilder: (context, i) {
-                  final prompt = queue[i];
-                  final label = prompt.text.isEmpty
-                      ? '${prompt.attachments.length} 个附件'
-                      : prompt.text;
-                  Future<void> edit() async {
-                    await c.editQueue(id, () async {
-                      final text = await editWorkbenchText(
-                        context,
-                        title: '修改待发消息',
-                        initial: prompt.text,
-                        lines: 6,
-                      );
-                      if (text != null) {
-                        await c.changeQueued(id, prompt.id, text: text);
-                      }
-                    });
-                  }
-
-                  return Row(
-                    key: ValueKey(prompt.id),
-                    children: [
-                      Expanded(
-                        child: Tooltip(
-                          message: label,
-                          child: InkWell(
-                            onTap: edit,
-                            child: Text(
-                              '${i + 1}. $label',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 12.5,
-                              ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              primary: false,
+              padding: EdgeInsets.zero,
+              itemExtent: _rowHeight,
+              itemCount: queue.length,
+              itemBuilder: (context, i) {
+                final prompt = queue[i];
+                final label = prompt.text.trim().isEmpty
+                    ? '${prompt.attachments.length} 个附件'
+                    : prompt.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+                void edit() => onEdit(prompt.id);
+                return Row(
+                  key: ValueKey(prompt.id),
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: edit,
+                        borderRadius: BorderRadius.circular(7),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 5,
+                          ),
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 13,
                             ),
                           ),
                         ),
                       ),
-                      if (i != 0)
-                        DesktopToolbarIconButton(
-                          icon: LucideIcons.arrowUp,
-                          tooltip: '上移一位',
-                          size: 24,
-                          iconSize: 14,
-                          onPressed: () =>
-                              c.changeQueued(id, prompt.id, position: i - 1),
+                    ),
+                    if (prompt.attachments.isNotEmpty &&
+                        prompt.text.trim().isNotEmpty)
+                      Icon(
+                        LucideIcons.paperclip,
+                        size: 13,
+                        color: palette.textSecondary,
+                      ),
+                    if (i != 0)
+                      DesktopToolbarIconButton(
+                        icon: LucideIcons.arrowUp,
+                        tooltip: '上移一位',
+                        size: 24,
+                        iconSize: 14,
+                        onPressed: () => controller.changeQueued(
+                          id,
+                          prompt.id,
+                          position: i - 1,
                         ),
-                      DesktopToolbarIconButton(
-                        icon: LucideIcons.pencil,
-                        tooltip: '编辑待发消息',
-                        size: 24,
-                        iconSize: 13,
-                        onPressed: edit,
                       ),
-                      DesktopToolbarIconButton(
-                        icon: LucideIcons.cornerDownLeft,
-                        tooltip: '取回到草稿',
-                        size: 24,
-                        iconSize: 14,
-                        onPressed: () => c.returnQueuedToDraft(id, prompt.id),
-                      ),
-                      DesktopToolbarIconButton(
-                        icon: LucideIcons.fastForward,
-                        tooltip: '停止当前任务并立即发送',
-                        size: 24,
-                        iconSize: 14,
-                        onPressed: () => c.prioritizeQueued(id, prompt.id),
-                      ),
-                      DesktopToolbarIconButton(
-                        icon: LucideIcons.x,
-                        tooltip: '移除待发消息',
-                        size: 24,
-                        iconSize: 14,
-                        onPressed: () =>
-                            c.changeQueued(id, prompt.id, remove: true),
-                      ),
-                    ],
-                  );
-                },
-              ),
+                    DesktopToolbarIconButton(
+                      key: ValueKey('edit-queued-${prompt.id}'),
+                      icon: LucideIcons.pencil,
+                      tooltip: '取回到输入框编辑',
+                      size: 24,
+                      iconSize: 13,
+                      onPressed: edit,
+                    ),
+                    DesktopToolbarIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: '移除待发消息',
+                      size: 24,
+                      iconSize: 14,
+                      onPressed: () =>
+                          controller.changeQueued(id, prompt.id, remove: true),
+                    ),
+                  ],
+                );
+              },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

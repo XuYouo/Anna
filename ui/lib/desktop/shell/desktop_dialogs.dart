@@ -123,7 +123,15 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || !_controller.value.composing.isCollapsed) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!_controller.value.composing.isCollapsed) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isMetaPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed ||
+        keyboard.isControlPressed) {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
@@ -143,7 +151,8 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
       }
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter) {
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       _confirmHighlighted();
       return KeyEventResult.handled;
     }
@@ -165,7 +174,8 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
-    return Focus(
+    return FocusScope(
+      autofocus: true,
       onKeyEvent: _onKeyEvent,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),

@@ -586,7 +586,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       if (!browse && current) {
         await controller.stashDraft(id);
         if (!mounted) return;
-        final key = controller.selectedConversationId == id
+        final key = (controller.selectedConversationId ?? _homeDraftKey) == id
             ? _composerKey
             : _sideKey;
         if (controller.draftFor(id).isEmpty &&
@@ -734,6 +734,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         !const {
           'new',
           'scratch',
+          'stash',
           'move',
           'schedule',
           'models',

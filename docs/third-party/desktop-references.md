@@ -48,6 +48,8 @@
 
 ### 本仓库实现
 
+桌面输入框、快捷键与自动命名参考 [T3 Code 9d46d34](https://github.com/pingdotgg/t3code/tree/9d46d340eabc749001add3321c48e7c54b0dcac6) 的 `ComposerPromptEditorTiptap.tsx`、`shortcuts/dispatcher.ts` 和 `ThreadTitleRegenerationService.ts`。本仓库通过 Flutter 文本样式、页面焦点作用域和 ACP 会话元数据实现。
+
 对照 [T3 Code 源码版本](https://github.com/pingdotgg/t3code/tree/7651953862dca9fbde8a8a3eb44d6a92ac65929a) 中的 [ACP](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/providers-acp.md)、[上下文交接](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/portable-handoffs.md)、[子智能体](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/subagents.md) 和 [差异审阅](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/diffs.md)。
 
 - Flutter `DesktopRuntime` 为每个会话启动本机 ACP stdio 程序。`Conversation → ACP Session → Turn → Item` 由共享 `AgentEventReducer` 与 `ChatConversationRuntimeCoordinator` 处理。工作台持久化草稿、队列、会话书签与交接摘要。定时任务由 Mac 应用进程调度。MCP 工具按会话授权子任务、历史读取和计划提议。

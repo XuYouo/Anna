@@ -171,6 +171,91 @@ void main() {
     );
   });
 
+  test('首页暂存跨重启按项目隔离，长路径不影响草稿写盘', () async {
+    final project = '/work/${List.filled(40, '项目').join('/')}';
+    final directory = '${historyDir.path}/kv';
+    DesktopWorkbenchController openWorkbench() => DesktopWorkbenchController(
+      store: DesktopLocalStore(FileDesktopKeyValueBackend(directory)),
+      runtime: FakeDesktopRuntime(),
+    );
+    final first = openWorkbench();
+    await first.init(restoreSelectedSession: false);
+    first.beginNewChat(cwd: project);
+    first.setDraft(first.newChatDraftKey, '**草稿**');
+    await first.stashDraft(first.newChatDraftKey);
+    expect(first.draftFor(first.newChatDraftKey), isEmpty);
+    first.dispose();
+    await first.drainBackgroundWrites();
+    final next = openWorkbench();
+    addTearDown(next.dispose);
+    await next.init(restoreSelectedSession: false);
+    next.beginNewChat();
+    expect(next.stashedDrafts(next.newChatDraftKey), isEmpty);
+    next.beginNewChat(cwd: project);
+    final key = next.newChatDraftKey;
+    await next.takeStash(key, next.stashedDrafts(key).single.id);
+    expect(next.draftFor(key), '**草稿**');
+    expect(next.conversations, isEmpty);
+    await next.drainBackgroundWrites();
+  });
+
+  test('首条消息提交时即显示临时标题，后台元数据和手动标题按会话隔离', () async {
+    await controller.init(restoreSelectedSession: false);
+    runtime.autoRespond = false;
+    final id = (await controller.createConversation(cwd: '/p1'))!;
+    final sending = controller.sendMessage(id, '# **排查崩溃**\n日志如下');
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(controller.recordById(id)!.title, '排查崩溃');
+    final session = runtime.requireFake(id);
+    expect(session.busy, isTrue);
+    final other = (await controller.createConversation(cwd: '/p2'))!;
+    runtime.finishTurn(id, assistantText: 'ok');
+    expect(await sending, isTrue);
+    final updatedAt = controller.recordById(id)!.updatedAt;
+    session.sessionTitle = '标题：错误定位';
+    runtime.configurationChanged();
+    expect(controller.recordById(id)!.title, '错误定位');
+    expect(controller.recordById(id)!.updatedAt, updatedAt);
+    expect(controller.recordById(other)!.title, '新会话');
+    session.sessionTitle = '无效标题\n额外说明';
+    runtime.configurationChanged();
+    expect(controller.recordById(id)!.title, '错误定位');
+    controller.renameConversation(id, '新会话');
+    session.sessionTitle = '迟到的标题';
+    runtime.configurationChanged();
+    expect(controller.recordById(id)!.title, '新会话');
+    await controller.drainBackgroundWrites();
+    final saved = store.loadConversations().singleWhere((r) => r.id == id);
+    expect(saved.autoTitle, isFalse);
+    expect(runtime.sentPrompts, hasLength(1));
+    await controller.deleteConversation(id);
+    runtime.configurationChanged();
+    expect(controller.recordById(id), isNull);
+  });
+
+  test('仅附件使用文件名，手动指定的标题始终保留', () async {
+    await controller.init(restoreSelectedSession: false);
+    final id = (await controller.createConversation(cwd: '/p1'))!;
+    await controller.pickAndAddAttachments(id);
+    expect(await controller.sendMessage(id, ''), isTrue);
+    expect(controller.recordById(id)!.title, 'a.png');
+    runtime.requireFake(id).sessionTitle = '附件文件路径： - /private/a.png';
+    runtime.configurationChanged();
+    expect(controller.recordById(id)!.title, 'a.png');
+    await controller.sendMessage(id, '第二条消息');
+    expect(controller.recordById(id)!.title, 'a.png');
+    final manual = (await controller.createConversation(
+      cwd: '/p2',
+      title: '新会话',
+    ))!;
+    await controller.sendMessage(manual, '首条消息');
+    runtime.requireFake(manual).sessionTitle = '自动命名';
+    runtime.configurationChanged();
+    expect(controller.recordById(manual)!.title, '新会话');
+  });
+
   test('发送前会话启动失败时保留并恢复草稿', () async {
     runtime.openFailureForCwd = '/Users/test/bad';
     await controller.init(restoreSelectedSession: false);
@@ -179,6 +264,7 @@ void main() {
     final ok = await controller.sendMessage(id!, '这条消息不应丢失');
     expect(ok, isFalse);
     expect(controller.draftFor(id), '这条消息不应丢失');
+    expect(controller.recordById(id)!.title, '新会话');
     expect(runtime.sentPrompts, isEmpty);
     expect(controller.openErrors[id], isNotNull);
   });

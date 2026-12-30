@@ -374,6 +374,26 @@ void main() {
     expect(runtime.sentPrompts.last.$2, contains('AppKit'));
   });
 
+  test('提供商切换后无需等待新进程启动即可提交，启动失败恢复草稿', () async {
+    final original = c.recordById(id)!.presetId;
+    final next = c.effectivePresets.firstWhere((p) => p.id != original);
+    final gate = runtime.openBarrier = Completer<void>();
+    final change = c.updateConversationPreset(id, next);
+    expect(c.recordById(id)!.presetId, next.id);
+    final submitted = c.submitComposer(id, '新问题');
+    expect(c.pendingPromptFor(id)?.text, '新问题');
+    c.setDraft(id, '后续内容');
+    runtime.throwOnOpen = true;
+    gate.complete();
+    expect(await change, isFalse);
+    expect(await submitted, isFalse);
+    expect(c.pendingPromptFor(id), isNull);
+    expect(c.messagesFor(id), isEmpty);
+    expect(c.draftFor(id), '新问题\n后续内容');
+    expect(runtime.openCalls, hasLength(1));
+    expect(runtime.sentPrompts, isEmpty);
+  });
+
   test('切换提供商保持原会话，切回时只补交缺失内容，冷恢复仍按会话选模型', () async {
     final first = c.presetById(c.recordById(id)!.presetId);
     final other = c.effectivePresets.firstWhere((p) => p.id != first.id);
@@ -401,19 +421,42 @@ void main() {
     expect(c.messagesFor(id).where((m) => m.user == 1), hasLength(3));
   });
 
+  test('达到阈值后自动压缩，只有正在生成摘要的会话显示进行中', () async {
+    c.setAutoCompact(id, true);
+    runtime.autoRespond = false;
+    final send = c.sendMessage(id, '目标 A');
+    await sent(1);
+    runtime.controlledSessions[id]!
+      ..contextUsed = 85
+      ..contextLimit = 100;
+    runtime.finishTurn(id, assistantText: '已处理');
+    await send;
+    await sent(2);
+    expect(c.isCompacting(id), isTrue);
+    expect(c.isCompacting('other'), isFalse);
+    runtime.finishTurn(id, assistantText: '第一段摘要');
+    await c.drainBackgroundTasks();
+    expect(c.isCompacting(id), isFalse);
+    expect(c.recordById(id)!.thread.summary, '第一段摘要');
+  });
+
   test('压缩仅在生成新摘要后换会话，失败不删除历史，清空后旧消息不会进入侧聊', () async {
     await c.sendMessage(id, '目标 A');
     final original = c.recordById(id)!.sessionId;
     runtime.autoRespond = false;
     final failed = c.compactContext(id);
     await sent(2);
+    expect(c.isCompacting(id), isTrue);
     runtime.finishTurn(id, error: '摘要失败');
     expect(await failed, isFalse);
+    expect(c.isCompacting(id), isFalse);
     expect(c.recordById(id)!.sessionId, original);
     final success = c.compactContext(id);
     await sent(3);
+    expect(c.isCompacting(id), isTrue);
     runtime.finishTurn(id, assistantText: '已完成第一步，待测试');
     expect(await success, isTrue);
+    expect(c.isCompacting(id), isFalse);
     runtime.autoRespond = true;
     await c.sendMessage(id, '请继续');
     expect(runtime.sentPrompts.last.$2, contains('已完成第一步，待测试'));

@@ -11,6 +11,7 @@ import 'package:ui/l10n/l10n.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_link_preview.dart';
 import 'package:ui/services/omnibot_resource_service.dart';
+import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/image_preview_overlay.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -28,6 +29,27 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 export 'package:ui/widgets/streaming_text.dart'
     show kThinkingText, kSummarizingText, kSummaryCompleteText;
+
+/// Lets a timeline row place its own controls alongside the reply metrics.
+class MessageFooterScope extends InheritedWidget {
+  const MessageFooterScope({
+    super.key,
+    required this.builder,
+    required super.child,
+  });
+
+  final Widget Function(
+    ChatMessageModel message,
+    int? input,
+    int? output,
+    List<Widget> details,
+  )
+  builder;
+
+  @override
+  bool updateShouldNotify(MessageFooterScope oldWidget) =>
+      builder != oldWidget.builder;
+}
 
 /// 消息气泡组件
 ///
@@ -906,7 +928,7 @@ class MessageBubble extends StatelessWidget {
         return;
       }
     }
-    await OmnibotResourceService.handleLinkTap(url);
+    if (context.mounted) await ChatLinkScope.open(context, url);
   }
 
   Widget _buildLinkPreviewImageFallback(BuildContext context) {
@@ -1448,6 +1470,8 @@ class MessageBubble extends StatelessWidget {
     String? voiceText,
     double topSpacing = 0,
   }) {
+    final footer = context
+        .dependOnInheritedWidgetOfExactType<MessageFooterScope>();
     final usage = message.turnUsage;
     final input = usage == null ? null : _readIntValue(usage['in']);
     final output = usage == null ? null : _readIntValue(usage['out']);
@@ -1466,10 +1490,10 @@ class MessageBubble extends StatelessWidget {
         message.type == 1 &&
         !message.isLoading &&
         !message.isSummarizing;
-    if (!hasUsageMetrics && !canHostVoice) return null;
+    if (footer == null && !hasUsageMetrics && !canHostVoice) return null;
 
     Widget buildRow({Widget? voiceAction}) {
-      if (!hasUsageMetrics && voiceAction == null) {
+      if (footer == null && !hasUsageMetrics && voiceAction == null) {
         return const SizedBox.shrink();
       }
       final textColor = _resolvedAiSecondaryTextColor(context)
@@ -1484,6 +1508,34 @@ class MessageBubble extends StatelessWidget {
           : seconds < 60
           ? '${(durationMs! / 1000).toStringAsFixed(1)}s'
           : '${seconds ~/ 60}m ${seconds % 60}s';
+      final details = <Widget>[
+        if (cache != null)
+          _buildTurnUsageMetric(
+            icon: LucideIcons.databaseZap,
+            value: cache,
+            color: textColor,
+          ),
+        if (ended != null && duration != null && durationMs! >= 0)
+          _buildTurnUsageMetric(
+            icon: LucideIcons.timer,
+            text: duration,
+            color: textColor,
+          ),
+        if (ended != null)
+          Tooltip(
+            message: ended.toString(),
+            child: _buildTurnUsageMetric(
+              icon: LucideIcons.circleCheck,
+              text:
+                  '${two(ended.hour)}:${two(ended.minute)}:${two(ended.second)}',
+              color: textColor,
+            ),
+          ),
+        ?voiceAction,
+      ];
+      if (footer != null) {
+        return footer.builder(message, input, output, details);
+      }
       return Padding(
         padding: EdgeInsets.only(top: topSpacing + 4, bottom: 4),
         child: Wrap(
@@ -1503,29 +1555,7 @@ class MessageBubble extends StatelessWidget {
                 value: output,
                 color: textColor,
               ),
-            if (cache != null)
-              _buildTurnUsageMetric(
-                icon: LucideIcons.databaseZap,
-                value: cache,
-                color: textColor,
-              ),
-            if (ended != null && duration != null && durationMs! >= 0)
-              _buildTurnUsageMetric(
-                icon: LucideIcons.timer,
-                text: duration,
-                color: textColor,
-              ),
-            if (ended != null)
-              Tooltip(
-                message: ended.toString(),
-                child: _buildTurnUsageMetric(
-                  icon: LucideIcons.circleCheck,
-                  text:
-                      '${two(ended.hour)}:${two(ended.minute)}:${two(ended.second)}',
-                  color: textColor,
-                ),
-              ),
-            ?voiceAction,
+            ...details,
           ],
         ),
       );
