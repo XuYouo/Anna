@@ -29,11 +29,11 @@ object AgentToolDefinitions {
 
         // Key tool descriptions in English for when app language is English
         return when (zhDescription) {
-            "读取 workspace 或 Omnibot 白名单目录中的文件。文本默认每次返回最多 65536 个字符，可用 maxChars 缩小读取量（例如 2048），适用于长单行文件或上下文预算较小时；hasMore=true 时用 nextOffset 作为 offset 继续，不要同时传 lineStart，原文件不截断。图片返回元数据与可视预览；PDF、音视频、压缩包等二进制文件返回文件信息，请用相应解析工具提取内容。" ->
-                "Read files from workspace or Omnibot whitelist directories. Text files return up to 65536 characters by default; use maxChars to reduce (e.g. 2048) for long single-line files or tight context budgets. When hasMore=true, pass the returned nextOffset as offset to continue; do not also pass lineStart, and the original file is not truncated. Images return metadata and visual preview; PDFs, audio/video, archives and other binary files return file info—use appropriate parsing tools to extract content."
+            "读取 workspace 或 Anna 白名单目录中的文件。文本默认每次返回最多 65536 个字符，可用 maxChars 缩小读取量（例如 2048），适用于长单行文件或上下文预算较小时；hasMore=true 时用 nextOffset 作为 offset 继续，不要同时传 lineStart，原文件不截断。图片返回元数据与可视预览；PDF、音视频、压缩包等二进制文件返回文件信息，请用相应解析工具提取内容。" ->
+                "Read files from workspace or Anna whitelist directories. Text files return up to 65536 characters by default; use maxChars to reduce (e.g. 2048) for long single-line files or tight context budgets. When hasMore=true, pass the returned nextOffset as offset to continue; do not also pass lineStart, and the original file is not truncated. Images return metadata and visual preview; PDFs, audio/video, archives and other binary files return file info—use appropriate parsing tools to extract content."
 
-            "将内容写入指定路径。写入总是完整覆盖（若文件已存在，则清空重写）。路径需在 workspace 或 Omnibot 白名单范围内；如父目录不存在，会自动创建。请检查返回的写入结果（成功或错误），不要凭假设继续。" ->
-                "Write content to a specified path. Writing always performs a full overwrite (if the file exists, it is cleared and rewritten). The path must be within workspace or Omnibot whitelist; parent directories are created automatically if they don't exist. Check the returned write result (success or error); do not proceed based on assumptions."
+            "将内容写入指定路径。写入总是完整覆盖（若文件已存在，则清空重写）。路径需在 workspace 或 Anna 白名单范围内；如父目录不存在，会自动创建。请检查返回的写入结果（成功或错误），不要凭假设继续。" ->
+                "Write content to a specified path. Writing always performs a full overwrite (if the file exists, it is cleared and rewritten). The path must be within workspace or Anna whitelist; parent directories are created automatically if they don't exist. Check the returned write result (success or error); do not proceed based on assumptions."
 
             "在已有文件中插入、删除或替换多处内容。此工具首次调用前先用 file_read 确认当前内容，保证 insert/delete/replace 锚点正确；若锚点不存在或重复，操作会失败。不要尝试全文覆盖：全文替换请用 file_write。" ->
                 "Insert, delete, or replace multiple sections in an existing file. Before first use, confirm current content with file_read to ensure insert/delete/replace anchors are correct; if an anchor doesn't exist or is duplicated, the operation will fail. Do not attempt full-file replacement: use file_write for complete rewrites."
@@ -300,8 +300,8 @@ object AgentToolDefinitions {
             "Key name to simulate for the press_key action, such as Enter, Escape, Tab, or ArrowDown.",
         "wait_for_selector 的可选超时毫秒数；省略时由浏览器执行环境决定。" to
             "Optional timeout in milliseconds for wait_for_selector. The browser execution environment decides when omitted.",
-        "读取 workspace 或 Omnibot 白名单目录中的文件内容。" to
-            "Read file contents from the workspace or Omnibot allowlisted directories.",
+        "读取 workspace 或 Anna 白名单目录中的文件内容。" to
+            "Read file contents from the workspace or Anna allowlisted directories.",
         "文件路径，可使用相对 workspace 路径或 omnibot:// uri。" to
             "File path. May use a workspace-relative path or an `omnibot://` URI.",
         "可选：最多读取字符数。省略时返回执行环境允许的内容。" to
@@ -436,7 +436,7 @@ object AgentToolDefinitions {
         "事件 ID。" to "Event ID.",
         "按 eventId 删除日历事件。" to "Delete a calendar event by eventId.",
         "控制安卓系统级音乐播放。action=play 且提供 source 时，会由应用前台媒体会话播放本地文件、omnibot workspace/public 文件、file/content Uri 或 http(s) 直链音频；play 不提供 source 时，退化为向系统当前播放器发送播放媒体键。pause/resume/stop/next/previous 会优先控制当前由本应用托管的音频播放，若没有本地会话则退化为发送系统媒体键；seek 和 status 仅针对本应用托管的播放会话。" to
-            "Control Android system-level music playback. When action=play and source is provided, the app's foreground media session plays local files, Omnibot workspace/public files, file/content URIs, or direct http(s) audio links. If play is called without a source, it falls back to sending a play media key to the current system player. pause/resume/stop/next/previous prefer the playback session hosted by this app and fall back to system media keys when no local session exists. seek and status only apply to playback sessions hosted by this app.",
+            "Control Android system-level music playback. When action=play and source is provided, the app's foreground media session plays local files, Anna workspace/public files, file/content URIs, or direct http(s) audio links. If play is called without a source, it falls back to sending a play media key to the current system player. pause/resume/stop/next/previous prefer the playback session hosted by this app and fall back to system media keys when no local session exists. seek and status only apply to playback sessions hosted by this app.",
         "执行后等待工具结果，再决定是否继续调整播放。" to
             "Wait for the tool result after execution before deciding whether to keep adjusting playback.",
         "要执行的播放控制动作。" to "Playback control action to perform.",
@@ -1358,7 +1358,7 @@ object AgentToolDefinitions {
             put("name", "file_read")
             put("displayName", "读取文件")
             put("toolType", "workspace")
-            put("description", "读取 workspace 或 Omnibot 白名单目录中的文件。文本默认每次返回最多 65536 个字符，可用 maxChars 缩小读取量（例如 2048），适用于长单行文件或上下文预算较小时；hasMore=true 时用 nextOffset 作为 offset 继续，不要同时传 lineStart，原文件不截断。图片返回元数据与可视预览；PDF、音视频、压缩包等二进制文件返回文件信息，请用相应解析工具提取内容。")
+            put("description", "读取 workspace 或 Anna 白名单目录中的文件。文本默认每次返回最多 65536 个字符，可用 maxChars 缩小读取量（例如 2048），适用于长单行文件或上下文预算较小时；hasMore=true 时用 nextOffset 作为 offset 继续，不要同时传 lineStart，原文件不截断。图片返回元数据与可视预览；PDF、音视频、压缩包等二进制文件返回文件信息，请用相应解析工具提取内容。")
             putJsonObject("parameters") {
                 put("type", "object")
                 putJsonObject("properties") {

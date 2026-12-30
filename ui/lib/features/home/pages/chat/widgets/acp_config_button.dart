@@ -8,6 +8,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/services/agent_runtime_service.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/conversation_model_selector.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
+import 'package:ui/services/model_brand.dart';
 import 'package:ui/services/model_provider_config_service.dart';
 import 'package:ui/theme/theme_context.dart';
 
@@ -43,6 +45,21 @@ List<Map<String, dynamic>> acpConfigOptions(Map<String, dynamic> response) =>
         .map((option) => Map<String, dynamic>.from(option))
         .toList();
 
+bool _isModel(Map<String, dynamic> option) =>
+    option['category'] == 'model' || option['id'] == 'model';
+
+Iterable<Map> _choices(Map<String, dynamic> option) sync* {
+  for (final item
+      in (option['options'] as List? ?? const []).whereType<Map>()) {
+    final group = item['options'];
+    if (group is List) {
+      yield* group.whereType<Map>();
+    } else {
+      yield item;
+    }
+  }
+}
+
 typedef AcpConfigWriter = Future<Map<String, dynamic>> Function(
   String sessionId,
   String configId,
@@ -60,7 +77,9 @@ class AcpConfigButton extends StatefulWidget {
     this.configureModel,
     this.presentationIdentity,
     this.modelLabel,
-  });
+    this.actionLabel,
+    this.fallbackBrand,
+  }) : assert(modelLabel == null || actionLabel == null);
   final Future<Map<String, dynamic>> Function() load;
   final Future<Map<String, dynamic>> Function()? refresh;
   final AcpConfigWriter write;
@@ -73,13 +92,17 @@ class AcpConfigButton extends StatefulWidget {
   /// value is shown as “Model”, never as an invented automatic selection.
   final String? modelLabel;
 
+  /// Fixed title when the composer has a separate model picker.
+  final String? actionLabel;
+  final ModelBrand? fallbackBrand;
+
   @override
   State<AcpConfigButton> createState() => AcpConfigButtonState();
 }
 
 class AcpConfigButtonState extends State<AcpConfigButton> {
   OverlayGlassPopupHandle<void>? _popup;
-  String? _returnedModelLabel;
+  ({String id, String label})? _returnedModel;
   bool _openingSharedSelector = false;
 
   Future<Map<String, dynamic>> _projectConfigResponse(
@@ -89,24 +112,18 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
     final result = await response;
     if (!mounted || identity != widget.presentationIdentity) return result;
     for (final option in acpConfigOptions(result)) {
-      if (option['category'] != 'model' && option['id'] != 'model') continue;
+      if (!_isModel(option) || widget.actionLabel != null) continue;
       final value = option['currentValue']?.toString().trim() ?? '';
       if (value.isEmpty) continue;
-      final choices = <Map>[];
-      for (final item
-          in (option['options'] as List? ?? const []).whereType<Map>()) {
-        if (item['options'] is List) {
-          choices.addAll((item['options'] as List).whereType<Map>());
-        } else {
-          choices.add(item);
-        }
-      }
-      final current = choices
+      final current = _choices(option)
           .where((item) => item['value']?.toString() == value)
           .firstOrNull;
       final label = current?['name']?.toString().trim();
       setState(
-        () => _returnedModelLabel = label?.isNotEmpty == true ? label : value,
+        () => _returnedModel = (
+          id: value,
+          label: label?.isNotEmpty == true ? label! : value,
+        ),
       );
       break;
     }
@@ -118,7 +135,7 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
     super.didUpdateWidget(oldWidget);
     if (widget.modelLabel != oldWidget.modelLabel ||
         widget.presentationIdentity != oldWidget.presentationIdentity) {
-      _returnedModelLabel = null;
+      _returnedModel = null;
     }
     if (widget.isRunning != oldWidget.isRunning ||
         widget.presentationIdentity != oldWidget.presentationIdentity) {
@@ -160,6 +177,7 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
           identity,
         ),
         readOnly: widget.isRunning,
+        fallbackBrand: widget.fallbackBrand,
         configureModel: widget.configureModel == null
             ? null
             : () async {
@@ -195,12 +213,14 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
   @override
   Widget build(BuildContext context) {
     final english = Localizations.localeOf(context).languageCode == 'en';
-    final rawLabel = (_returnedModelLabel ?? widget.modelLabel ?? '').trim();
+    final rawLabel = (_returnedModel?.label ?? widget.modelLabel ?? '').trim();
     // Provider prefixes are redundant in this narrow control; the complete
     // value remains available to accessibility and in the configuration panel.
-    final label = rawLabel.isEmpty
-        ? (english ? 'Model' : '模型')
-        : rawLabel.split('/').last;
+    final label =
+        widget.actionLabel ??
+        (rawLabel.isEmpty
+            ? (english ? 'Model' : '模型')
+            : rawLabel.split('/').last);
     final palette = context.omniPalette;
     return TextFieldTapRegion(
       child: FlClashPopupSource(
@@ -208,9 +228,13 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
         color: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         builder: (anchor) => Tooltip(
-          message: rawLabel.isEmpty
-              ? (english ? 'Model & settings' : '模型与参数')
-              : (english ? 'Model & settings: $rawLabel' : '模型与参数：$rawLabel'),
+          message:
+              widget.actionLabel ??
+              (rawLabel.isEmpty
+                  ? (english ? 'Model & settings' : '模型与参数')
+                  : (english
+                        ? 'Model & settings: $rawLabel'
+                        : '模型与参数：$rawLabel')),
           child: InkWell(
             key: const ValueKey('chat-acp-config-button'),
             borderRadius: BorderRadius.circular(10),
@@ -223,6 +247,15 @@ class AcpConfigButtonState extends State<AcpConfigButton> {
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    if (widget.actionLabel == null && rawLabel.isNotEmpty) ...[
+                      ProviderVendorIcon.model(
+                        _returnedModel?.id ?? rawLabel,
+                        displayName: rawLabel,
+                        fallbackBrand: widget.fallbackBrand,
+                        size: 15,
+                      ),
+                      const SizedBox(width: 5),
+                    ],
                     Flexible(
                       child: Text(
                         label,
@@ -259,12 +292,14 @@ class AcpConfigPanel extends StatefulWidget {
     this.refresh,
     required this.write,
     this.readOnly = false,
+    this.fallbackBrand,
     this.configureModel,
   });
   final Future<Map<String, dynamic>> Function() load;
   final Future<Map<String, dynamic>> Function()? refresh;
   final AcpConfigWriter write;
   final bool readOnly;
+  final ModelBrand? fallbackBrand;
   final Future<void> Function()? configureModel;
   @override
   State<AcpConfigPanel> createState() => _AcpConfigPanelState();
@@ -354,22 +389,14 @@ class _AcpConfigPanelState extends State<AcpConfigPanel> {
         ),
       );
     }
-    final values = <Map>[];
-    for (final item
-        in (option['options'] as List? ?? const []).whereType<Map>()) {
-      if (item['options'] is List) {
-        values.addAll((item['options'] as List).whereType<Map>());
-      } else {
-        values.add(item);
-      }
-    }
+    final isModel = _isModel(option);
+    final values = _choices(option);
     final current = values.where((item) => item['value'] == value).firstOrNull;
     final currentLabel = current == null
         ? value?.toString() ?? '—'
         : _valueLabel(option, current);
     final expandable =
-        option['type'] == 'select' &&
-        (values.isNotEmpty || option['category'] == 'model');
+        option['type'] == 'select' && (values.isNotEmpty || isModel);
     final expanded = expandable && _expandedId == id;
     final isThought =
         option['category'] == 'thought_level' || id == 'reasoning_effort';
@@ -378,26 +405,27 @@ class _AcpConfigPanelState extends State<AcpConfigPanel> {
       enabled: !_loading && !_saving && expandable,
       onTap: !_loading && !_saving && expandable
           ? () {
-              if (option['category'] == 'model' &&
-                  widget.configureModel != null) {
+              if (isModel && widget.configureModel != null) {
                 if (!widget.readOnly) unawaited(widget.configureModel!());
                 return;
               }
               setState(() => _expandedId = expanded ? null : id);
-              if (!expanded && option['category'] == 'model') {
+              if (!expanded && isModel) {
                 unawaited(_load(refresh: true));
               }
             }
           : null,
       child: Row(
         children: [
-          Icon(
-            isThought
-                ? LucideIcons.brain
-                : option['category'] == 'model'
-                ? LucideIcons.sparkles
-                : LucideIcons.slidersHorizontal,
-          ),
+          if (isModel)
+            ProviderVendorIcon.model(
+              value?.toString() ?? '',
+              displayName: currentLabel,
+              fallbackBrand: widget.fallbackBrand,
+              size: OmniMenuStyle.iconSize,
+            )
+          else
+            Icon(isThought ? LucideIcons.brain : LucideIcons.slidersHorizontal),
           const SizedBox(width: OmniMenuStyle.iconGap),
           Expanded(child: Text(label)),
           const SizedBox(width: 8),
@@ -425,20 +453,12 @@ class _AcpConfigPanelState extends State<AcpConfigPanel> {
         .where((item) => item['id'].toString() == _expandedId)
         .firstOrNull;
     if (selected != null) {
-      final choices = <Map>[];
-      for (final item
-          in (selected['options'] as List? ?? const []).whereType<Map>()) {
-        if (item['options'] is List) {
-          choices.addAll((item['options'] as List).whereType<Map>());
-        } else {
-          choices.add(item);
-        }
-      }
+      final isModel = _isModel(selected);
       return ConversationModelSelectorContent(
         key: ValueKey('acp-config-choices-$_expandedId'),
         width: 280,
         maxHeight: 420,
-        options: (_loading ? <Map>[] : choices)
+        options: (_loading ? const <Map>[] : _choices(selected))
             .map(
               (item) => ProviderModelOption(
                 id: item['value'].toString(),
@@ -448,8 +468,9 @@ class _AcpConfigPanelState extends State<AcpConfigPanel> {
             .toList(),
         selectedValue: selected['currentValue']?.toString(),
         modelRowKeyPrefix: 'acp-config-$_expandedId-value',
-        showVendorIcons: selected['category'] == 'model',
-        showSearchField: selected['category'] == 'model',
+        showVendorIcons: isModel,
+        fallbackBrand: widget.fallbackBrand,
+        showSearchField: isModel,
         emptyMatchesLabel: _loading
             ? (_english ? 'Loading models…' : '正在实时获取模型…')
             : null,

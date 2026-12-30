@@ -376,7 +376,7 @@ object EmbeddedRuntimeInstaller {
         val request = Request.Builder()
             .url(manifestUrl)
             .header("Accept", "application/json")
-            .header("User-Agent", "OpenOmniBot-TerminalRuntime")
+            .header("User-Agent", "Anna-TerminalRuntime")
             .get()
             .build()
         return executeHttps(request) { response ->
@@ -483,7 +483,7 @@ object EmbeddedRuntimeInstaller {
         val builder = Request.Builder()
             .url(entry.downloadUrl)
             .header("Accept", "application/octet-stream")
-            .header("User-Agent", "OpenOmniBot-TerminalRuntime")
+            .header("User-Agent", "Anna-TerminalRuntime")
             .get()
         if (existing > 0L) builder.header("Range", "bytes=$existing-")
         executeHttps(builder.build()) { response ->

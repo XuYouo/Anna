@@ -22,9 +22,9 @@ class QuickLogWidgetBridgeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (intent.action == QuickLogWidgetProvider.ACTION_OPEN_SHORT_MEMORIES) {
-            setTheme(R.style.Theme_OmnibotApp_Transparent)
+            setTheme(R.style.Theme_Anna_Transparent)
         } else {
-            setTheme(R.style.Theme_OmnibotApp)
+            setTheme(R.style.Theme_Anna)
         }
         super.onCreate(savedInstanceState)
         routeWidgetAction(intent)

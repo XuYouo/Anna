@@ -36,7 +36,7 @@ void main() {
     expect(autoPt.locale, const Locale('pt', 'BR'));
     expect(autoPt.isPortuguese, isTrue);
     expect(autoPt.isChinese, isFalse);
-    expect(autoPt.brandName, 'Omnibot');
+    expect(autoPt.brandName, 'Anna');
 
     final explicitPt = resolveAppLocale(
       mode: AppLanguageMode.ptBr,
@@ -53,10 +53,10 @@ void main() {
     );
     expect(
       LegacyTextLocalizer.localize(
-        '小万正在思考...',
+        'Anna 正在思考...',
         locale: const Locale('pt', 'BR'),
       ),
-      'Omnibot is thinking...',
+      'Anna is thinking...',
     );
     expect(
       LegacyTextLocalizer.localize(
@@ -82,7 +82,7 @@ void main() {
     expect(autoAr.locale, const Locale('ar'));
     expect(autoAr.isArabic, isTrue);
     expect(autoAr.isChinese, isFalse);
-    expect(autoAr.brandName, 'Omnibot');
+    expect(autoAr.brandName, 'Anna');
 
     final explicitAr = resolveAppLocale(
       mode: AppLanguageMode.ar,
@@ -99,10 +99,10 @@ void main() {
     );
     expect(
       LegacyTextLocalizer.localize(
-        '小万正在思考...',
+        'Anna 正在思考...',
         locale: const Locale('ar'),
       ),
-      'Omnibot is thinking...',
+      'Anna is thinking...',
     );
     expect(
       LegacyTextLocalizer.localize(

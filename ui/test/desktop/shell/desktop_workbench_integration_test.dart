@@ -391,7 +391,7 @@ void main() {
     runtime.openFailureForCwd = '/tmp/dispatch-fail-wt';
 
     String? dialogCwd;
-    List<String>? dialogAgents;
+    List<AgentCliPreset>? dialogAgents;
     String? dialogInitialPrompt;
 
     await tester.pumpWidget(

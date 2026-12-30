@@ -1,4 +1,4 @@
 // Application-level settings for the Runner target.
-PRODUCT_NAME = OmniBot
-PRODUCT_BUNDLE_IDENTIFIER = com.omnimind.omnibot.macos
+PRODUCT_NAME = Anna
+PRODUCT_BUNDLE_IDENTIFIER = com.xuyouo.anna.macos
 PRODUCT_COPYRIGHT = Copyright © 2026 OmniMind. All rights reserved.

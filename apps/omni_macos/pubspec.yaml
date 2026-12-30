@@ -1,5 +1,5 @@
 name: omni_macos
-description: "Standalone macOS host for OmniBot embedding the shared ui package."
+description: "Standalone macOS host for Anna embedding the shared ui package."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -13,6 +13,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   pty2: ^0.10.3
+  speech_to_text: ^7.5.0
   ui:
     path: ../../ui
 
@@ -55,4 +56,3 @@ flutter:
     - assets/loading/
     - assets/chatbot/
     - assets/provider_icons/
-    - assets/agents/

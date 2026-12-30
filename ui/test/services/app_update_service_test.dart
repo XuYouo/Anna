@@ -29,9 +29,9 @@ void main() {
               'releaseUrl':
                   'https://github.com/XuYouo/Anna/releases/tag/v0.0.2',
               'releaseNotes': 'notes',
-              'apkName': 'OpenOmniBot-v0.0.2.apk',
+              'apkName': 'Anna-v0.0.2.apk',
               'apkDownloadUrl':
-                  'https://github.com/XuYouo/Anna/releases/download/v0.0.2/OpenOmniBot-v0.0.2.apk',
+                  'https://github.com/XuYouo/Anna/releases/download/v0.0.2/Anna-v0.0.2.apk',
             };
           }
           return null;
@@ -43,7 +43,7 @@ void main() {
     expect(status!.hasUpdate, isTrue);
     expect(
       status.apkDownloadUrl,
-      'https://github.com/XuYouo/Anna/releases/download/v0.0.2/OpenOmniBot-v0.0.2.apk',
+      'https://github.com/XuYouo/Anna/releases/download/v0.0.2/Anna-v0.0.2.apk',
     );
     expect(AppUpdateService.statusNotifier.value?.latestVersion, '0.0.2');
   });
@@ -63,7 +63,7 @@ void main() {
               'publishedAt': 4,
               'releaseUrl': 'https://example.com/release',
               'releaseNotes': 'beta notes',
-              'apkName': 'OpenOmniBot-v1.6.1.2.apk',
+              'apkName': 'Anna-v1.6.1.2.apk',
               'apkDownloadUrl': 'https://example.com/app.apk',
             };
           }
@@ -89,7 +89,7 @@ void main() {
       publishedAt: 2,
       releaseUrl: 'https://example.com/release',
       releaseNotes: 'notes',
-      apkName: 'OpenOmniBot-v0.0.3.apk',
+      apkName: 'Anna-v0.0.3.apk',
       apkDownloadUrl: 'https://example.com/app.apk',
     );
 
@@ -108,7 +108,7 @@ void main() {
           publishedAt: 2,
           releaseUrl: 'https://example.com/release',
           releaseNotes: 'notes',
-          apkName: 'OpenOmniBot-v0.0.4.apk',
+          apkName: 'Anna-v0.0.4.apk',
           apkDownloadUrl: 'https://example.com/app.apk',
         ),
       ),

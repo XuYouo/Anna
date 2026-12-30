@@ -15,6 +15,8 @@ import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
 import 'package:ui/models/conversation_model.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/app_icon.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_menu.dart';
@@ -247,6 +249,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   bool _archivedExpanded = false;
+  bool _projectlessCollapsed = false;
   _ConversationScope _scope = _ConversationScope.all;
   bool get _filtering => _scope != _ConversationScope.all;
 
@@ -353,10 +356,11 @@ class DesktopSidebarState extends State<DesktopSidebar> {
         .where((c) => !_filtering && c.archived)
         .toList(growable: false);
 
+    final standalone = activeConversations.where((r) => r.projectless).toList();
     final projects = <DesktopProjectGroup>[...widget.projects];
     final knownCwds = projects.map((p) => p.cwd).toSet();
     for (final conversation in activeConversations) {
-      if (knownCwds.add(conversation.cwd)) {
+      if (!conversation.projectless && knownCwds.add(conversation.cwd)) {
         projects.add(
           DesktopProjectGroup(
             cwd: conversation.cwd,
@@ -368,6 +372,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     }
 
     final avatarColorIndices = HomeConversationAvatarColors.assign(<String>[
+      for (final record in standalone) record.id,
       for (final project in projects)
         for (final record in activeConversations)
           if (record.cwd == project.cwd) record.id,
@@ -413,6 +418,9 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                   child: Column(
                     children: [
                       _NewConversationSplitButton(
+                        selected:
+                            widget.selectedConversationId == null &&
+                            !widget.showingSchedules,
                         onPressed: cb.onNewConversation,
                         presets: widget.presets,
                         onSelectPreset: cb.onNewConversationWithPreset,
@@ -480,7 +488,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                       16,
                     ),
                     children: [
-                      if (projects.isNotEmpty &&
+                      if (widget.conversations.isNotEmpty &&
                           (_filtering || _query.trim().isNotEmpty) &&
                           _filtered(activeConversations).isEmpty &&
                           _filtered(archivedConversations).isEmpty)
@@ -497,18 +505,27 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                             ),
                           ),
                         ),
-                      if (projects.isEmpty)
+                      if (projects.isEmpty && widget.conversations.isEmpty)
                         _buildEmptyProjects(
                           context,
                           palette,
                           cb.onOpenDirectory,
+                        ),
+                      if (standalone.isNotEmpty)
+                        _buildProjectGroup(
+                          context,
+                          null,
+                          standalone,
+                          avatarColorIndices,
                         ),
                       for (final project in projects)
                         _buildProjectGroup(
                           context,
                           project,
                           activeConversations
-                              .where((c) => c.cwd == project.cwd)
+                              .where(
+                                (c) => !c.projectless && c.cwd == project.cwd,
+                              )
                               .toList(growable: false),
                           avatarColorIndices,
                         ),
@@ -565,19 +582,11 @@ class DesktopSidebarState extends State<DesktopSidebar> {
               ),
               child: Row(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: Image.asset(
-                      'assets/common/omnibot_launcher.png',
-                      width: 19,
-                      height: 19,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
+                  const AppIconImage(size: 21),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
-                      'Omnibot',
+                      'Anna',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -624,7 +633,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
           ),
           const SizedBox(height: 4),
           Text(
-            '打开目录后即可并行启动多个 Agent 会话。',
+            '直接聊天会为每个会话创建独立目录。',
             style: TextStyle(
               fontSize: 11.5,
               height: 1.4,
@@ -693,14 +702,15 @@ class DesktopSidebarState extends State<DesktopSidebar> {
 
   Widget _buildProjectGroup(
     BuildContext context,
-    DesktopProjectGroup project,
+    DesktopProjectGroup? project,
     List<DesktopConversationRecord> groupConversations,
     Map<String, int> avatarColorIndices,
   ) {
     final cb = widget.callbacks;
     final filtered = _filtered(groupConversations);
     final queryActive = _filtering || _query.trim().isNotEmpty;
-    final expanded = !project.collapsed || queryActive;
+    final expanded =
+        !(project?.collapsed ?? _projectlessCollapsed) || queryActive;
     if (queryActive && filtered.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -720,9 +730,16 @@ class DesktopSidebarState extends State<DesktopSidebar> {
             project: project,
             count: groupConversations.length,
             expanded: expanded,
-            onToggle: () => cb.onToggleProjectCollapsed(project.cwd),
-            onAdd: () => cb.onNewConversationInProject(project.cwd),
+            onToggle: project == null
+                ? () => setState(
+                    () => _projectlessCollapsed = !_projectlessCollapsed,
+                  )
+                : () => cb.onToggleProjectCollapsed(project.cwd),
+            onAdd: project == null
+                ? cb.onNewConversation
+                : () => cb.onNewConversationInProject(project.cwd),
             onAction: (value) {
+              if (project == null) return;
               switch (value) {
                 case 'add':
                   cb.onNewConversationInProject(project.cwd);
@@ -841,28 +858,13 @@ class DesktopSidebarState extends State<DesktopSidebar> {
 }
 
 String _desktopAgentIdFor(DesktopConversationRecord record) {
-  final preset = record.presetId.trim().toLowerCase();
-  final mapped = switch (preset) {
-    'claude' || 'claude-code' => 'claude-code-acp',
-    'codex' => 'codex-acp',
-    'kimi' || 'kimi-code' => 'kimi-code-acp',
-    'opencode' => 'opencode-acp',
-    'antigravity' => 'antigravity-acp',
-    'deepseek' || 'deepseek-harness' => 'deepseek-harness-acp',
-    'pi' => 'pi-acp',
-    _ => '',
-  };
-  if (mapped.isNotEmpty) return mapped;
-  if (preset.isNotEmpty && preset != 'xiaowan-acp' && preset != 'xiaowan') {
-    return preset;
+  final id = record.presetId.trim();
+  if (id.isNotEmpty && AgentBrandIcon.normalizeAgentId(id) != 'xiaowan-acp') {
+    return id;
   }
-  final executable = desktopFileName(record.executable).toLowerCase();
-  if (executable.contains('claude')) return 'claude-code-acp';
-  if (executable.contains('codex')) return 'codex-acp';
-  if (executable.contains('kimi')) return 'kimi-code-acp';
-  if (executable.contains('opencode')) return 'opencode-acp';
-  if (executable.contains('antigravity')) return 'antigravity-acp';
-  return 'desktop-agent';
+  // Only legacy rows without a desktop preset need the executable hint.
+  final command = desktopAdapterName(record.executable);
+  return AgentBrandIcon.hasKnownBrand(command) ? command : 'desktop-agent';
 }
 
 ConversationModel _desktopConversationModel(DesktopConversationRecord record) {
@@ -887,11 +889,13 @@ ConversationModel _desktopConversationModel(DesktopConversationRecord record) {
 }
 
 class _NewConversationSplitButton extends StatelessWidget {
+  final bool selected;
   final VoidCallback onPressed;
   final List<AgentCliPreset> presets;
   final void Function(AgentCliPreset preset) onSelectPreset;
 
   const _NewConversationSplitButton({
+    required this.selected,
     required this.onPressed,
     required this.presets,
     required this.onSelectPreset,
@@ -902,6 +906,7 @@ class _NewConversationSplitButton extends StatelessWidget {
     final palette = context.omniPalette;
     return DesktopNavigationRow(
       actionKey: const ValueKey('new-conversation-button'),
+      selected: selected,
       label: '新建会话',
       icon: LucideIcons.squarePen,
       onTap: onPressed,
@@ -934,6 +939,8 @@ class _NewConversationSplitButton extends StatelessWidget {
             value: preset,
             child: Row(
               children: [
+                AgentBrandIcon(agentId: preset.id, size: 17),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -945,7 +952,9 @@ class _NewConversationSplitButton extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        preset.shortCommandLabel,
+                        preset.id.startsWith('provider-')
+                            ? preset.description
+                            : preset.shortCommandLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -969,7 +978,7 @@ class _NewConversationSplitButton extends StatelessWidget {
 }
 
 class _ProjectHeader extends StatefulWidget {
-  final DesktopProjectGroup project;
+  final DesktopProjectGroup? project;
   final int count;
   final bool expanded;
   final VoidCallback onToggle;
@@ -1043,7 +1052,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
-          key: ValueKey('project-header-${project.cwd}'),
+          key: ValueKey('project-header-${project?.cwd ?? 'none'}'),
           onTap: widget.onToggle,
           borderRadius: BorderRadius.circular(10),
           child: Padding(
@@ -1059,6 +1068,8 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                         ? (widget.expanded
                               ? LucideIcons.chevronDown
                               : LucideIcons.chevronRight)
+                        : project == null
+                        ? LucideIcons.messagesSquare
                         : (widget.expanded
                               ? LucideIcons.folderOpen
                               : LucideIcons.folder),
@@ -1070,9 +1081,9 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Tooltip(
-                    message: project.cwd,
+                    message: project?.cwd ?? '每个会话使用独立目录',
                     child: Text(
-                      project.name,
+                      project?.name ?? '无项目',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1084,7 +1095,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   ),
                 ),
                 OmniCircleButton(
-                  key: ValueKey('project-add-${project.cwd}'),
+                  key: ValueKey('project-add-${project?.cwd ?? 'none'}'),
                   icon: LucideIcons.plus,
                   tooltip: '新建会话',
                   onPressed: widget.onAdd,
@@ -1093,17 +1104,18 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   foregroundColor: palette.textSecondary,
                   surfaceOpacity: 0,
                 ),
-                OmniCircleButton.popup(
-                  key: ValueKey('project-menu-${project.cwd}'),
-                  icon: LucideIcons.ellipsis,
-                  tooltip: '项目菜单',
-                  size: 26,
-                  iconSize: 14,
-                  foregroundColor: palette.textSecondary,
-                  surfaceOpacity: 0,
-                  onOpen: (sourceContext) =>
-                      unawaited(_openMenu(sourceContext)),
-                ),
+                if (project != null)
+                  OmniCircleButton.popup(
+                    key: ValueKey('project-menu-${project.cwd}'),
+                    icon: LucideIcons.ellipsis,
+                    tooltip: '项目菜单',
+                    size: 26,
+                    iconSize: 14,
+                    foregroundColor: palette.textSecondary,
+                    surfaceOpacity: 0,
+                    onOpen: (sourceContext) =>
+                        unawaited(_openMenu(sourceContext)),
+                  ),
               ],
             ),
           ),

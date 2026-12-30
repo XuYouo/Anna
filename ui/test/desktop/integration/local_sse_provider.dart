@@ -15,6 +15,7 @@ class LocalSseProvider {
   final requests = <({String path, Map<String, dynamic> body, String? auth})>[];
   String get address => 'http://127.0.0.1:${server.port}';
   static const answer = 'test-reply-来自本机';
+  static const suggestion = '运行测试并汇总结果';
   bool reject = false;
   Future<void> Function(Map<String, dynamic> body)? beforeResponse;
   Future<void> close() => server.close(force: true);
@@ -107,6 +108,10 @@ class LocalSseProvider {
         });
         emit('message_stop', {});
       } else if (path.endsWith('/responses')) {
+        final predicting = raw.contains('suggested next user message');
+        final reply = predicting
+            ? jsonEncode({'suggestion': suggestion})
+            : answer;
         output.headers.contentType = ContentType(
           'text',
           'event-stream',
@@ -139,7 +144,7 @@ class LocalSseProvider {
         final finished = {
           ...message,
           'content': [
-            {...part, 'text': answer},
+            {...part, 'text': reply},
           ],
           'status': 'completed',
         };
@@ -150,14 +155,14 @@ class LocalSseProvider {
           'item': message,
         });
         emit('response.content_part.added', {...routing, 'part': part});
-        for (final text in ['test-reply-', '来自本机']) {
+        for (final text in predicting ? [reply] : ['test-reply-', '来自本机']) {
           emit('response.output_text.delta', {...routing, 'delta': text});
           await output.flush();
         }
-        emit('response.output_text.done', {...routing, 'text': answer});
+        emit('response.output_text.done', {...routing, 'text': reply});
         emit('response.content_part.done', {
           ...routing,
-          'part': {...part, 'text': answer},
+          'part': {...part, 'text': reply},
         });
         emit('response.output_item.done', {
           'output_index': 0,

@@ -3,7 +3,7 @@
     <!-- 外部存储下载目录 -->
     <external-path
         name="downloads"
-        path="Download/OmnibotApp/" />
+        path="Download/Anna/" />
     
     <!-- 外部存储根目录 -->
     <external-path

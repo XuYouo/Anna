@@ -62,7 +62,7 @@ class TailnetConnectionTest {
                 executable.absolutePath,
                 "--mode", "dial",
                 "--state-dir", stateDir.absolutePath,
-                "--hostname", "omnibot-phone",
+                "--hostname", "anna-phone",
                 "--target", "100.64.0.1:17321",
             ),
             args,

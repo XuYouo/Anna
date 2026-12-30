@@ -16,7 +16,12 @@ import 'package:ui/desktop/shell/desktop_workbench_page.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/app_background_service.dart';
+import 'package:ui/services/model_brand.dart';
+import 'package:ui/services/model_vendor_catalog.dart';
 import 'package:ui/services/storage_service.dart';
+import 'package:ui/theme/app_icon_controller.dart';
+import 'package:ui/widgets/app_icon.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
 import 'package:ui/theme/app_theme_controller.dart';
 import 'package:ui/theme/app_theme_mode.dart';
 import 'package:ui/theme/liquid_glass_controller.dart';
@@ -30,6 +35,7 @@ Future<void> runOmniDesktop() async {
   // using ChatTabletLayout (pane drag handlers call StorageService directly).
   try {
     await StorageService.init();
+    AppIconController.syncFromStorage();
   } catch (error, stack) {
     // Surface a retryable startup screen from OmniDesktopApp rather than
     // mounting views that would crash mid-drag on uninitialized preferences.
@@ -218,6 +224,9 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
       throw StateError('StorageService 初始化失败，无法安全加载会话分栏与拖拽视图：$error');
     }
 
+    AppIconController.syncFromStorage();
+    await AppIconController.syncFromNative();
+
     // 2. Desktop conversation/draft/history store (falls back to file backend).
     final store = await _openDesktopStore();
 
@@ -351,7 +360,7 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
     if (!_ready || _controller == null) {
       final themeMode = _controller?.themeMode ?? ThemeMode.system;
       return MaterialApp(
-        title: 'Omnibot 桌面工作台',
+        title: 'Anna',
         debugShowCheckedModeBanner: false,
         theme: desktopThemeData(Brightness.light),
         darkTheme: desktopThemeData(Brightness.dark),
@@ -396,7 +405,7 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
           valueListenable: AppBackgroundService.notifier,
           builder: (context, backgroundConfig, _) {
             return MaterialApp(
-              title: 'Omnibot 桌面工作台',
+              title: 'Anna',
               debugShowCheckedModeBanner: false,
               theme: desktopThemeData(
                 Brightness.light,
@@ -439,7 +448,27 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
                   backgroundConfig: backgroundConfig,
                   glassSettings: glass,
                   glassEffectsEnabled: widget.enableGlassEffects,
-                  child: child,
+                  child: ListenableBuilder(
+                    listenable: controller,
+                    child: child,
+                    builder: (context, navigator) => ModelBrandScope(
+                      brands: {
+                        for (final profile in controller.providers)
+                          profile.id: ?ModelVendorCatalog.providerBrand(
+                            name: profile.name,
+                            baseUrl: profile.baseUrl,
+                          ),
+                        for (final preset in controller.customPresets)
+                          preset.id:
+                              ?(ModelBrand.forAgent(preset.brandId) ??
+                              ModelBrand.forAgent(
+                                desktopAdapterName(preset.executable),
+                              ) ??
+                              ModelBrand.forAgent(preset.name)),
+                      },
+                      child: navigator!,
+                    ),
+                  ),
                 );
               },
             );
@@ -460,22 +489,10 @@ class DesktopBootstrapLoadingView extends StatelessWidget {
         key: const ValueKey('desktop-bootstrap-loading'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary
-                  .withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              Icons.terminal_rounded,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
+          const AppIconImage(size: 52),
           const SizedBox(height: 18),
           const Text(
-            'Omnibot 桌面工作台',
+            'Anna',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 14),

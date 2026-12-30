@@ -47,9 +47,9 @@ internal object ModernMcpProtocol {
     private const val META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 
     private val serverInfo = buildJsonObject {
-        put("name", "omnibot")
+        put("name", "anna")
         put("version", "1.0.0")
-        put("title", "OmniBot")
+        put("title", "Anna")
     }
 
     internal fun isModernRequest(call: ApplicationCall): Boolean =

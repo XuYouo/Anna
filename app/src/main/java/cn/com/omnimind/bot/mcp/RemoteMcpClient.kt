@@ -110,7 +110,7 @@ object RemoteMcpClient {
                 params = mapOf(
                     "protocolVersion" to DEFAULT_PROTOCOL_VERSION,
                     "capabilities" to mapOf("tools" to emptyMap<String, Any>()),
-                    "clientInfo" to mapOf("name" to "omnibot-android", "version" to "1.0")
+                    "clientInfo" to mapOf("name" to "anna-android", "version" to "1.0")
                 )
             )
             if (!usesSseTransport(config)) {
@@ -651,7 +651,7 @@ object RemoteMcpClient {
                     "params" to mapOf(
                         "protocolVersion" to DEFAULT_PROTOCOL_VERSION,
                         "capabilities" to mapOf("tools" to emptyMap<String, Any>()),
-                        "clientInfo" to mapOf("name" to "omnibot-android", "version" to "1.0"),
+                        "clientInfo" to mapOf("name" to "anna-android", "version" to "1.0"),
                     ),
                 )
             )
@@ -847,7 +847,7 @@ object RemoteMcpClient {
         requestParams["_meta"] = callerMeta + mapOf(
             "io.modelcontextprotocol/protocolVersion" to MODERN_PROTOCOL_VERSION,
             "io.modelcontextprotocol/clientInfo" to mapOf(
-                "name" to "omnibot-android",
+                "name" to "anna-android",
                 "version" to "1.0",
             ),
             "io.modelcontextprotocol/clientCapabilities" to emptyMap<String, Any?>(),

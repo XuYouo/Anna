@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/desktop_storage.dart';
+import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
@@ -145,6 +148,47 @@ void main() {
     return runtime.lookup(conversationId)!;
   }
 
+  test('从 ACP 目录安装的官方适配器与内置版本共用账号和能力识别', () {
+    const prefix = '/tmp/Agent Library/node_modules/@agentclientprotocol';
+    const codex = AgentCliPreset(
+      id: 'registry-codex-acp',
+      name: 'Codex',
+      executable: '$prefix/codex-acp/dist/index.js',
+      configHome: '/tmp/agent home',
+    );
+    expect(isCodexAdapter(codex.executable), isTrue);
+    expect(codex.brandId, 'codex');
+    expect(codex.launchEnvironment, {'CODEX_HOME': codex.configHome});
+    final claude = codex.copyWith(
+      executable: '$prefix/claude-agent-acp/dist/index.js',
+      configHome: '/tmp/second home',
+    );
+    expect(claude.brandId, 'claude-code');
+    expect(claude.launchEnvironment, {'CLAUDE_CONFIG_DIR': claude.configHome});
+    expect(isCodexAdapter(claude.executable), isFalse);
+    final other = codex.copyWith(executable: '/tmp/codex-acp/dist/index.js');
+    expect(isCodexAdapter(other.executable), isFalse);
+    expect(other.homeVariable, isNull);
+    expect(other.launchEnvironment, isEmpty);
+  });
+
+  test('关闭 ACP 时允许启动器在 stdin 结束后收尾子进程', () async {
+    final stopped = File('${workspace.path}/child-stopped');
+    final connection = await DesktopAcpConnection.start(
+      executable: '/usr/bin/env',
+      args: [
+        '/bin/sh',
+        '-c',
+        'cat >/dev/null && printf closed >child-stopped',
+        'codex-acp',
+      ],
+      cwd: workspace.path,
+    );
+    await connection.terminate();
+    expect(await connection.process.exitCode, 0);
+    expect(await stopped.readAsString(), 'closed');
+  });
+
   test(
     'open + send stream into the shared runtime before the terminal',
     () async {
@@ -205,6 +249,219 @@ void main() {
       );
     },
   );
+
+  test('prompt suggestion is scoped to a completed turn and disappears on the next send', () async {
+    final session = await openSession('hint', 'suggest');
+    await runtime.send('hint', 'one');
+    await _pumpUntil(
+      () => session.promptSuggestion != null,
+      message: 'suggestion missing',
+    );
+    expect(session.promptSuggestion, 'Next: one');
+    expect(_assistantText(session), isNot(contains('Next:')));
+    session.dismissPromptSuggestion();
+    expect(session.promptSuggestion, isNull);
+    await runtime.send('hint', 'two');
+    await _pumpUntil(() => session.promptSuggestion == 'Next: two');
+    await runtime.send('hint', 'foreign');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(session.promptSuggestion, isNull);
+    await runtime.send('hint', 'cancel');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(session.promptSuggestion, isNull);
+  });
+
+  AgentCliPreset fixturePreset(String script) => AgentCliPreset(
+    id: 'test-$script',
+    name: 'Test $script',
+    executable: _testDartExecutable(),
+    args: [_fixturePath(), script],
+  );
+
+  test('未登录或缺少启动器时给出可操作的错误，不透传智能体原始错误', () async {
+    final account = await openSession('needs-login', 'account');
+    expect(account.isReady, isFalse);
+    expect(account.authStatus.state, 'unauthenticated');
+    expect(account.error, contains('模型提供商'));
+    expect(account.error, isNot(contains('login required')));
+    await runtime.open(
+      conversationId: 'missing-executable',
+      cwd: workspace.path,
+      executable: 'omnibot-missing-local-agent-test',
+      args: const [],
+    );
+    expect(runtime.lookup('missing-executable')?.error, contains('未找到'));
+
+    final link = await Link('${workspace.path}/codex-acp')
+        .create(_testDartExecutable());
+    await runtime.open(
+      conversationId: 'missing-profile',
+      cwd: workspace.path,
+      executable: link.path,
+      args: [_fixturePath(), 'echo'],
+      environment: {'CODEX_HOME': '${workspace.path}/removed-private-folder'},
+    );
+    final missing = runtime.lookup('missing-profile')!;
+    expect(missing.isReady, isFalse);
+    expect(missing.error, contains('配置目录不存在'));
+    expect(missing.error, isNot(contains('removed-private-folder')));
+  });
+
+  test('ACP key login and logout, redacted error, account update and unauthenticated catalog', () async {
+    final preset = fixturePreset('account');
+    final account = await DesktopAgentLogin.discover(
+      preset,
+      directory: workspace.path,
+    );
+    try {
+      expect(account.status.state, 'unauthenticated');
+      expect(account.supportsLogout, isTrue);
+      expect(account.acceptsKey('api-key'), isTrue);
+      Future<bool> login(String key) => account.authenticate(
+        'api-key',
+        apiKey: key,
+        authorize: (_, _) async => false,
+        terminal: (_, _) async => false,
+      );
+      await expectLater(
+        login('not-a-real-secret'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.toString(),
+            'safe',
+            isNot(contains('not-a-real-secret')),
+          ),
+        ),
+      );
+      expect(await login('test-key'), isTrue);
+      await _pumpUntil(() => account.status.state == 'authenticated');
+      expect(account.status.email, 'fake@example.test');
+      expect(
+        jsonEncode(account.status.toJson()),
+        isNot(contains('never-store')),
+      );
+      await account.logout();
+      await _pumpUntil(() => account.status.state == 'unauthenticated');
+      expect(account.status.email, isEmpty);
+    } finally {
+      await account.close();
+    }
+  });
+
+  test('cache first, delayed account status, custom id, grouped model, speed and effort are effective on first send', () async {
+    final preset = fixturePreset('catalog');
+    final signedOut = fixturePreset('account');
+    final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+    await store.saveCustomPresets([preset, signedOut]);
+    DesktopWorkbenchController controller() => DesktopWorkbenchController(
+      store: store,
+      scratchDirectory: workspace.path,
+      scheduleTimers: false,
+      resolveExecutable: (command) =>
+          command == preset.executable ? command : null,
+    );
+    final first = controller();
+    await first.init(restoreSelectedSession: false);
+    await first.refreshAllAgents();
+    expect(first.agentFailure(preset.id), isNull);
+    final info = first.catalogFor(preset.id)!;
+    expect(info.auth.state, 'authenticated');
+    expect(info.auth.label, 'Test plan');
+    expect(info.version, '1.0.2');
+    expect(info.models.map((e) => e.id), ['fake-model-a', 'fake-model-b']);
+    expect(info.models.first.effort!.values, contains('persistent'));
+    expect(info.models.last.effort!.values, isNot(contains('persistent')));
+    expect(info.models.last.speed, isNull);
+    expect(first.catalogFor(signedOut.id)!.models.single.id, 'known');
+    expect(first.catalogFor(signedOut.id)!.ready, isFalse);
+    expect(first.conversations, isEmpty);
+    expect(first.runtime.sessions, isEmpty);
+    first.saveModelPreferences(
+      preset.id,
+      const DesktopModelPreferences(
+        hidden: {'fake-model-b'},
+        custom: {'test-custom'},
+        favorites: {'fake-model-a'},
+      ),
+    );
+    await first.selectModelForChat(preset, info.models.first.id);
+    await first.setModelOption(
+      preset,
+      info.models.first,
+      info.models.first.effort!,
+      'persistent',
+    );
+    await first.setModelOption(
+      preset,
+      info.models.first,
+      info.models.first.speed!,
+      'fast',
+    );
+    await first.flushAll();
+    first.dispose();
+    await first.drainBackgroundWrites();
+    final second = controller();
+    addTearDown(() async {
+      second.dispose();
+      await second.drainBackgroundWrites();
+    });
+    await second.init(restoreSelectedSession: false);
+    expect(second.modelsFor(preset.id).map((m) => m.id), [
+      'fake-model-a',
+      'test-custom',
+    ]);
+    expect(
+      second.modelPreferences(preset.id).favorites,
+      contains('fake-model-a'),
+    );
+    expect(second.defaultPresetId, preset.id);
+    expect(second.catalogFor(preset.id)!.auth.email, 'fake@example.test');
+    expect(
+      jsonEncode(store.loadWorkbenchItems('agentCatalog')),
+      isNot(contains('never-store')),
+    );
+    final id = (await second.createConversation())!;
+    expect(second.recordById(id)!.thread.config, {
+      'thinking': 'persistent',
+      'fast-mode': 'fast',
+    });
+    expect(
+      await second.sendMessage(id, 'first'),
+      isTrue,
+      reason: second.openErrors[id],
+    );
+    final live = second.runtime.lookup(id)!;
+    expect(_assistantText(live), contains('fake-model-a/persistent/fast'));
+    final baseline = second.catalogFor(preset.id)!.models.first;
+    expect(baseline.speed!.current, 'off');
+    expect(baseline.effort!.current, 'medium');
+    final selected = second.modelsFor(preset.id, conversationId: id).first;
+    expect(selected.speed!.current, 'fast');
+    expect(selected.effort!.current, 'persistent');
+    await expectLater(
+      second.changeConfig(id, live.sessionId!, 'thinking', 'unconfirmed'),
+      throwsA(isA<StateError>()),
+    );
+    expect(second.recordById(id)!.thread.config['thinking'], 'persistent');
+    expect(second.modelPreferences(preset.id).values['thinking'], 'persistent');
+    await second.inspectAgent(preset);
+    expect(identical(second.runtime.lookup(id), live), isTrue);
+    expect(await second.setModel(id, 'fake-model-b'), isTrue);
+    expect(second.recordById(id)!.thread.config, isEmpty);
+    expect(second.catalogFor(preset.id)!.model('fake-model-b')?.speed, isNull);
+    await second.closeSession(id);
+    await second.applySettings(
+      themeModeName: 'system',
+      sendWithEnterValue: true,
+      defaultPresetIdValue: preset.id,
+      customPresetsValue: [
+        preset.copyWith(args: [_fixturePath(), 'echo']),
+      ],
+      presetOverridesValue: const {},
+    );
+    expect(second.catalogFor(preset.id), isNull);
+    expect(second.modelPreferences(preset.id).favorites, isEmpty);
+  });
 
   test('authentication uses only advertised methods, URL consent and literal terminal args', () async {
     final account = await DesktopAgentLogin.discover(

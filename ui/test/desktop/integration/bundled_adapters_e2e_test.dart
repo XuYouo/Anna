@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 
@@ -99,7 +101,146 @@ stream_max_retries = 0
           return s;
         }
 
+        if (name == 'codex-acp') {
+          final profile = await Directory('$home/account').create();
+          await File('${profile.path}/config.toml').writeAsString(
+            'cli_auth_credentials_store = "file"\ncheck_for_update_on_startup = false\n'
+            '[analytics]\nenabled = false\n',
+          );
+          final isolated = AgentCliPreset(
+            id: 'isolated',
+            name: 'Isolated',
+            executable: '/usr/bin/env',
+            args: [
+              '-i',
+              'HOME=$home',
+              'USER=test',
+              'TMPDIR=$home',
+              'LANG=en_US.UTF-8',
+              'PATH=${desktopAgentSearchDirectories().join(":")}',
+              'CODEX_HOME=${profile.path}',
+              'OPENAI_BASE_URL=${endpoint.address}/v1',
+              'HTTP_PROXY=http://127.0.0.1:1',
+              'HTTPS_PROXY=http://127.0.0.1:1',
+              'NO_PROXY=localhost,127.0.0.1',
+              '$dir/$name',
+            ],
+          );
+          final check = DesktopRuntime.inspection();
+          await check.open(
+            conversationId: 'before-login',
+            cwd: repo.path,
+            executable: isolated.executable,
+            args: isolated.args,
+          );
+          final before = check.lookup('before-login')!;
+          expect(before.authStatus.state, 'unauthenticated');
+          expect(before.models, isNotEmpty);
+          expect(before.sessionId, isNull);
+          await check.close('before-login');
+          check.dispose();
+          await runtime.open(
+            conversationId: 'signed-out',
+            cwd: repo.path,
+            executable: isolated.executable,
+            args: isolated.args,
+          );
+          final signedOut = runtime.lookup('signed-out')!;
+          expect(signedOut.authStatus.state, 'unauthenticated');
+          expect(signedOut.error, contains('模型提供商'));
+          expect(signedOut.isReady, isFalse);
+          expect(endpoint.requests, isEmpty);
+          await runtime.close('signed-out');
+          final auth = await DesktopAgentLogin.discover(
+            isolated,
+            directory: repo.path,
+          );
+          try {
+            expect(auth.status.state, 'unauthenticated');
+            expect(
+              await auth.authenticate(
+                'api-key',
+                apiKey: 'local-only-test-key',
+                authorize: (_, _) async => false,
+                terminal: (_, _) async => false,
+              ),
+              isTrue,
+            );
+          } finally {
+            await auth.close();
+          }
+          final second = await DesktopAgentLogin.discover(
+            isolated,
+            directory: repo.path,
+          );
+          try {
+            expect(second.status.state, 'authenticated');
+            await second.logout();
+          } finally {
+            await second.close();
+          }
+          final third = await DesktopAgentLogin.discover(
+            isolated,
+            directory: repo.path,
+          );
+          try {
+            expect(third.status.state, 'unauthenticated');
+          } finally {
+            await third.close();
+          }
+          final login = await DesktopAgentLogin.discover(
+            AgentCliPreset(
+              id: 'codex-local',
+              name: 'Local',
+              executable: '/usr/bin/env',
+              args: args,
+            ),
+            directory: repo.path,
+          );
+          try {
+            expect(
+              login.methods.map((m) => m.id),
+              containsAll(['chat-gpt', 'chat-gpt-device-code', 'api-key']),
+            );
+            expect(login.supportsLogout, isTrue);
+            expect(login.status.state, 'authenticated');
+          } finally {
+            await login.close();
+          }
+        }
         var session = await open();
+        if (name == 'codex-acp') {
+          final capable = session.models
+              .where((m) => m.efforts.contains('persistent'))
+              .firstOrNull;
+          expect(
+            capable,
+            isNotNull,
+            reason: 'Expected per-model metadata in configOptions',
+          );
+          await runtime.setModel(name, capable!.id);
+          final meta = DesktopAgentCatalog.fromSession(
+            session,
+            launchKey: 'test',
+            checkedAt: DateTime.now(),
+          );
+          final m = meta.model(capable.id)!;
+          expect(m.effort?.values, contains('persistent'));
+          expect(m.speed?.values, contains('fast'));
+          await runtime.setConfig(name, m.effort!.id, 'persistent');
+          await runtime.setConfig(name, m.speed!.id, 'fast');
+          expect(
+            DesktopModelOption.read(
+              session.configOptions,
+              'thought_level',
+            )?.current,
+            'persistent',
+          );
+          expect(
+            DesktopModelOption.read(session.configOptions, 'speed')?.current,
+            'fast',
+          );
+        }
         final firstId = session.sessionId;
         expect(firstId, isNotEmpty);
         for (var i = 1; i <= 2; i++) {
@@ -130,6 +271,38 @@ stream_max_retries = 0
             (r) => jsonEncode(r.body).contains(prompt),
           );
           expect(sent, isNotEmpty, reason: 'requests: $paths');
+          if (i == 1 && name == 'codex-acp') {
+            // Resolve the presentation setting through the real CLI. On the
+            // Responses wire persistent is the disabled reasoning budget.
+            expect(
+              sent.any(
+                (r) =>
+                    r.path.endsWith('/responses') &&
+                    const {
+                      'priority',
+                      'fast',
+                    }.contains(r.body['service_tier']) &&
+                    r.body['reasoning']?['effort'] == 'disabled',
+              ),
+              isTrue,
+            );
+            final timer = Stopwatch()..start();
+            while (session.promptSuggestion == null &&
+                timer.elapsed < const Duration(seconds: 6)) {
+              await Future<void>.delayed(const Duration(milliseconds: 30));
+            }
+            expect(
+              session.promptSuggestion,
+              LocalSseProvider.suggestion,
+              reason: '${endpoint.requests.map((r) => r.path)}',
+            );
+            expect(
+              session.messages.any(
+                (m) => m.text == LocalSseProvider.suggestion,
+              ),
+              isFalse,
+            );
+          }
           if (i == 2) {
             final models = sent.map((r) => r.body['model']).toList();
             expect(

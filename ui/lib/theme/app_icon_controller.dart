@@ -2,21 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/legacy.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/app_icon_variant.dart';
 
-final appIconVariantProvider =
-    StateNotifierProvider<AppIconController, AppIconVariant>(
-      (ref) => AppIconController(),
-    );
-
-class AppIconController extends StateNotifier<AppIconVariant> {
-  AppIconController() : super(currentNotifier.value) {
-    currentNotifier.addListener(_syncState);
-  }
-
-  static final currentNotifier = ValueNotifier(AppIconVariant.sparkle);
+abstract final class AppIconController {
+  static final currentNotifier = ValueNotifier(AppIconVariant.ink);
   static const _channel = MethodChannel('cn.com.omnimind.bot/app_state');
   static Future<bool>? _pendingSelection;
 
@@ -24,9 +14,13 @@ class AppIconController extends StateNotifier<AppIconVariant> {
     currentNotifier.value = StorageService.getAppIconVariant();
   }
 
-  /// Reconcile an interrupted change with Android before the first frame.
+  /// Reconcile the saved slot with the active launcher or Dock icon.
   static Future<void> syncFromNative() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.macOS)) {
+      return;
+    }
     try {
       final value = await _channel
           .invokeMethod<String>('getAppIconVariant')
@@ -37,7 +31,7 @@ class AppIconController extends StateNotifier<AppIconVariant> {
       currentNotifier.value = variant;
       await _persist(variant);
     } on MissingPluginException {
-      // The Flutter module can run without its Android host.
+      // The Flutter module can run without its platform host.
     } on PlatformException catch (error) {
       debugPrint('[AppIcon] Could not read launcher icon: ${error.code}');
     } on TimeoutException {
@@ -45,7 +39,7 @@ class AppIconController extends StateNotifier<AppIconVariant> {
     }
   }
 
-  Future<bool> setVariant(AppIconVariant variant) async {
+  static Future<bool> setVariant(AppIconVariant variant) async {
     final previous = _pendingSelection;
     final selection = previous == null
         ? _applyVariant(variant)
@@ -75,7 +69,7 @@ class AppIconController extends StateNotifier<AppIconVariant> {
     }
 
     final saved = await _persist(variant);
-    // Android persists the confirmed launcher choice in the same preference.
+    // Both platform hosts persist their confirmed slot in the same preference.
     if (!saved && !appliedNatively) return false;
     currentNotifier.value = variant;
     return true;
@@ -88,15 +82,5 @@ class AppIconController extends StateNotifier<AppIconVariant> {
       debugPrint('[AppIcon] Could not save app icon: $error');
       return false;
     }
-  }
-
-  void _syncState() {
-    state = currentNotifier.value;
-  }
-
-  @override
-  void dispose() {
-    currentNotifier.removeListener(_syncState);
-    super.dispose();
   }
 }

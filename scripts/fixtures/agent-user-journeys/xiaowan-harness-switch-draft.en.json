@@ -29,14 +29,14 @@
     },
     {
       "action": "tap",
-      "label": "小万"
+      "label": "Anna"
     },
     {
       "action": "assert-draft",
       "marker": "OOB_LIVE_SWITCH_DRAFT",
       "scenario": "xiaowan-switch-reply.json",
       "agentId": "xiaowan-acp",
-      "agentLabel": "小万"
+      "agentLabel": "Anna"
     },
     {
       "action": "tap",

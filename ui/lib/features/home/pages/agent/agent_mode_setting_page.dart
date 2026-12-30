@@ -19,6 +19,7 @@ import 'package:ui/widgets/flclash/page_activity.dart';
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/widgets/omni_root_toolbar.dart';
 import 'package:ui/widgets/navigation/open_container.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
 import 'package:ui/widgets/settings_detail_sheet.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
@@ -63,7 +64,7 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
   late Map<String, AgentPackageOperation> _packageOperations;
   StreamSubscription<Map<String, AgentPackageOperation>>?
   _packageOperationSubscription;
-  String _sharedModelLabel = '';
+  SceneCatalogItem? _sharedModel;
   // 远程 PC Bridge 状态：先用缓存同步渲染，后台再刷新，避免一帧加载闪烁。
   bool _remoteBridgeEnabled =
       StorageService.getBool(StorageService.kRemoteBridgeEnabledKey) ?? false;
@@ -135,35 +136,11 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
   Future<void> _readSharedModel() async {
     try {
       final catalog = await SceneModelConfigService.getSceneCatalog();
-      final agentScene = catalog.firstWhere(
-        (item) => item.sceneId == 'scene.dispatch.model',
-        orElse: () => const SceneCatalogItem(
-          sceneId: '',
-          description: '',
-          defaultModel: '',
-          effectiveModel: '',
-          effectiveProviderProfileId: '',
-          effectiveProviderProfileName: '',
-          boundProviderProfileId: '',
-          boundProviderProfileName: '',
-          transport: '',
-          configSource: '',
-          overrideApplied: false,
-          overrideModel: '',
-          providerConfigured: false,
-          bindingExists: false,
-          bindingProfileMissing: false,
-        ),
-      );
-      final provider = agentScene.effectiveProviderProfileName.trim();
-      final model = agentScene.effectiveModel.trim();
+      final agentScene = catalog
+          .where((item) => item.sceneId == 'scene.dispatch.model')
+          .firstOrNull;
       if (!await waitForPageReady() || !pageLoadIsCurrent(#sharedModel)) return;
-      setState(() {
-        _sharedModelLabel = [
-          provider,
-          model,
-        ].where((value) => value.isNotEmpty).join(' / ');
-      });
+      setState(() => _sharedModel = agentScene);
     } catch (_) {
       // The Agent catalog remains usable when scene binding is unavailable.
     }
@@ -954,43 +931,59 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
     ],
   );
 
-  Widget _buildGeneralSettings() => OmniSettingsGroup(
-    title: _text('通用配置', 'General'),
-    translateTitle: false,
-    children: [
-      _buildGeneralSettingsRow(
-        openKey: const ValueKey('agent-open-shared-model'),
-        tileKey: const Key('agent-shared-model'),
-        icon: LucideIcons.bot,
-        title: _text('默认模型', 'Default model'),
-        subtitle: _sharedModelLabel.isEmpty
-            ? _text('尚未配置统一模型', 'No shared model configured')
-            : _sharedModelLabel,
-        route: '/home/scene_model_setting',
-        first: true,
-        last: false,
-        onReturned: _loadSharedModel,
-      ),
-      _buildGeneralSettingsRow(
-        openKey: const ValueKey('agent-open-remote-bridge'),
-        tileKey: const Key('agent-remote-bridge'),
-        icon: LucideIcons.monitorSmartphone,
-        title: _text('远程 PC Bridge', 'Remote PC Bridge'),
-        subtitle: _remoteBridgeEnabled
-            ? _text('已启用', 'Enabled')
-            : _text('未启用', 'Not enabled'),
-        route: '/home/remote_codex_setting',
-        first: false,
-        last: true,
-        onReturned: _loadRemoteBridge,
-      ),
-    ],
-  );
+  Widget _buildGeneralSettings() {
+    final provider = _sharedModel?.effectiveProviderProfileName.trim() ?? '';
+    final model = _sharedModel?.effectiveModel.trim() ?? '';
+    final label = [
+      provider,
+      model,
+    ].where((value) => value.isNotEmpty).join(' / ');
+    return OmniSettingsGroup(
+      title: _text('通用配置', 'General'),
+      translateTitle: false,
+      children: [
+        _buildGeneralSettingsRow(
+          openKey: const ValueKey('agent-open-shared-model'),
+          tileKey: const Key('agent-shared-model'),
+          icon: LucideIcons.bot,
+          leading: label.isEmpty
+              ? null
+              : ProviderVendorIcon.model(
+                  model,
+                  providerName: provider,
+                  size: 20,
+                ),
+          title: _text('默认模型', 'Default model'),
+          subtitle: label.isEmpty
+              ? _text('尚未配置统一模型', 'No shared model configured')
+              : label,
+          route: '/home/scene_model_setting',
+          first: true,
+          last: false,
+          onReturned: _loadSharedModel,
+        ),
+        _buildGeneralSettingsRow(
+          openKey: const ValueKey('agent-open-remote-bridge'),
+          tileKey: const Key('agent-remote-bridge'),
+          icon: LucideIcons.monitorSmartphone,
+          title: _text('远程 PC Bridge', 'Remote PC Bridge'),
+          subtitle: _remoteBridgeEnabled
+              ? _text('已启用', 'Enabled')
+              : _text('未启用', 'Not enabled'),
+          route: '/home/remote_codex_setting',
+          first: false,
+          last: true,
+          onReturned: _loadRemoteBridge,
+        ),
+      ],
+    );
+  }
 
   Widget _buildGeneralSettingsRow({
     required Key openKey,
     required Key tileKey,
     required IconData icon,
+    Widget? leading,
     required String title,
     required String subtitle,
     required String route,
@@ -1013,6 +1006,7 @@ class _AgentModeSettingPageState extends State<AgentModeSettingPage>
         child: OmniSettingsTile(
           tileKey: tileKey,
           icon: icon,
+          leading: leading,
           title: title,
           subtitle: subtitle,
           translateText: false,

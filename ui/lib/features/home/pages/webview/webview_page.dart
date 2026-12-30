@@ -43,7 +43,7 @@ class _WebViewPageState extends State<WebViewPage> {
   bool _isDownloading = false;
 
   /// 保存到的相册名称
-  static String get _albumName => LegacyTextLocalizer.localize('小万');
+  static String get _albumName => 'Anna';
 
   /// 可下载的文件扩展名
   static const _downloadableExtensions = [

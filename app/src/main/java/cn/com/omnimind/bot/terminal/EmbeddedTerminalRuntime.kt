@@ -1309,7 +1309,7 @@ object EmbeddedTerminalRuntime {
             return 0
           fi
           if [ -f "${'$'}__omni_candidate_venv/bin/activate" ] || [ -f "${'$'}__omni_candidate_venv/pyvenv.cfg" ] || [ -d "${'$'}__omni_candidate_venv/bin" ]; then
-            printf '[omnibot] Removing invalid virtual environment at %s\n' "${'$'}__omni_candidate_venv" >&2
+            printf '[Anna] Removing invalid virtual environment at %s\n' "${'$'}__omni_candidate_venv" >&2
             rm -rf "${'$'}__omni_candidate_venv" || return ${'$'}?
           fi
           return 0
@@ -1334,7 +1334,7 @@ object EmbeddedTerminalRuntime {
             if [ -d "${'$'}__omni_venv_dir" ]; then
               rm -rf "${'$'}__omni_venv_dir" || return ${'$'}?
             fi
-            printf '[omnibot] Creating Python virtual environment at %s\n' "${'$'}__omni_venv_dir" >&2
+            printf '[Anna] Creating Python virtual environment at %s\n' "${'$'}__omni_venv_dir" >&2
             command python3 -m venv --copies "${'$'}__omni_venv_dir" || return ${'$'}?
           fi
           if [ -f "${'$'}__omni_venv_dir/bin/activate" ]; then

@@ -78,7 +78,7 @@ class _AgentRegistryPageState extends State<AgentRegistryPage> {
         if (update) '更新会暂停关联的定时任务，下次对话会重新连接。',
         '运行时，第三方程序将使用当前 Mac 账户的权限，可访问本地文件和网络。请确认你信任该发布者。',
       ] else
-        '这个版本没有提供可校验的 macOS 安装包或兼容的启动参数。请按发布者说明安装后，在「本地命令」中添加命令。',
+        '这个版本没有提供可校验的 macOS 安装包或兼容的启动参数。请按发布者说明安装后，在「模型提供商」中选择「添加本地命令」。',
     ];
     final yes = await confirmWorkbenchAction(
       context,
@@ -99,7 +99,7 @@ class _AgentRegistryPageState extends State<AgentRegistryPage> {
         saving = true;
         progress = '正在保存…';
       });
-      await widget.controller.addRegistryAgent(item);
+      await widget.controller.saveAgentLauncher(item);
       if (mounted) widget.onFinish(item.id);
     } catch (e) {
       if (mounted) {

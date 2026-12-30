@@ -168,13 +168,11 @@ extension _ChatInputActionSupport on _ChatInputAreaStateBase {
                 child: ScaleTransition(scale: animation, child: child),
               );
             },
-            child: SvgPicture.asset(
-              isEnabled
-                  ? 'assets/home/openclaw.svg'
-                  : 'assets/home/openclaw_gray.svg',
+            child: AgentBrandIcon(
+              agentId: 'openclaw',
               key: ValueKey<bool>(isEnabled),
-              width: 20,
-              height: 20,
+              size: 20,
+              tint: isEnabled ? null : context.omniPalette.textTertiary,
             ),
           ),
           onPressed: () => widget.onToggleOpenClaw?.call(!isEnabled),

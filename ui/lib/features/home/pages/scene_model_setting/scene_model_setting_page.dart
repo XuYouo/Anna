@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/services/model_provider_config_service.dart';
-import 'package:ui/services/model_vendor_catalog.dart';
 import 'package:ui/services/scene_model_config_service.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -399,6 +398,7 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
                 modelId: binding.modelId,
               ),
         selectedLabel: _selectionLabel(scene),
+        showSelectedLeading: true,
         maxWidth: 164,
         menuMinWidth: 188,
         menuMaxWidth: 360,
@@ -412,15 +412,10 @@ class _SceneModelSettingPageState extends State<SceneModelSettingPage>
                 OmniSettingsOption(
                   value: (providerProfileId: profile.id, modelId: model.id),
                   label: model.id,
-                  leading: ProviderVendorIcon(
-                    vendor: ModelVendorCatalog.resolve(
-                      model.id,
-                      ownedBy: model.ownedBy,
-                      providerId: model.modelsDevProviderId,
-                    ),
+                  leading: ProviderVendorIcon.option(
+                    model,
+                    profile: profile,
                     size: OmniMenuStyle.iconSize,
-                    forceMonochrome: true,
-                    monochromeColor: _primaryTextColor,
                   ),
                   trailingLabel: profile.name,
                   searchText: model.displayName,

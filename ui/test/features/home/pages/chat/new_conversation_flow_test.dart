@@ -144,7 +144,7 @@ void main() {
   const defaultAgents = [
     {
       'id': 'xiaowan-acp',
-      'name': '小万',
+      'name': 'Anna',
       'enabled': true,
       'installed': true,
       'status': 'online',
@@ -307,7 +307,7 @@ void main() {
             'activeAgentId': useRemoteRuntime || reportGlobalRemote
                 ? 'codex-acp'
                 : reportedStatusAgentId,
-            'activeAgentName': '小万',
+            'activeAgentName': 'Anna',
           };
         case 'connect':
           if (failDefaultConnect) {
@@ -494,7 +494,8 @@ void main() {
   ];
 
   void expectHistoryLoading() {
-    expect(find.text('OmniBot'), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-history-loading')), findsOneWidget);
+    expect(find.text('Anna'), findsOneWidget);
     expect(find.byType(ChatEmptyGreeting), findsNothing);
     expect(find.byType(ChatMessageList), findsNothing);
   }
@@ -1653,7 +1654,7 @@ void main() {
 
   for (final mode in [ConversationMode.chatOnly, ConversationMode.agent]) {
     testWidgets(
-      '${mode.storageValue} history shows OmniBot from its first frame through metadata and message reads',
+      '${mode.storageValue} history shows Anna from its first frame through metadata and message reads',
       (tester) async {
         const conversationId = 801;
         historyMetadataGate = Completer<void>();
@@ -1696,7 +1697,7 @@ void main() {
         historyPageGates[conversationId]!.complete();
         await tester.pumpAndSettle();
         expect(find.text('已加载历史消息 $conversationId'), findsOneWidget);
-        expect(find.text('OmniBot'), findsNothing);
+        expect(find.text('Anna'), findsNothing);
         expect(find.byType(ChatEmptyGreeting), findsNothing);
         expect(tester.takeException(), isNull);
         await disposeChat(tester);
@@ -1777,7 +1778,7 @@ void main() {
         remoteHistoryReadGate!.complete();
         await tester.pumpAndSettle();
         expect(find.text('远程会话恢复的历史消息'), findsOneWidget);
-        expect(find.text('OmniBot'), findsNothing);
+        expect(find.text('Anna'), findsNothing);
         expect(find.byType(ChatEmptyGreeting), findsNothing);
         expect(
           agentCalls.where((call) => call.method == 'session/load'),
@@ -1902,7 +1903,7 @@ void main() {
         expectHistoryLoading();
         historyPageGates[conversationId]!.complete();
         await tester.pumpAndSettle();
-        expect(find.text('OmniBot'), findsNothing);
+        expect(find.text('Anna'), findsNothing);
         expect(find.byType(ChatEmptyGreeting), findsNothing);
         expect(find.byType(ChatMessageList), findsOneWidget);
         await disposeChat(tester);
@@ -1918,7 +1919,12 @@ void main() {
       const ConversationThreadTarget.newConversation(agentId: 'xiaowan-acp'),
     );
     expect(find.byType(ChatEmptyGreeting), findsOneWidget);
-    expect(find.text('OmniBot'), findsNothing);
+    expect(find.byKey(const ValueKey('chat-history-loading')), findsNothing);
+    final modeName = tester.widget<Text>(
+      find.byKey(const ValueKey('new-conversation-mode-name')),
+    );
+    expect(modeName.data, 'Anna');
+    expect(find.text('Anna'), findsOneWidget);
     expect(find.byType(ChatInputArea), findsOneWidget);
     expectNoSessionAdmission();
     await disposeChat(tester);

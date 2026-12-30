@@ -12,7 +12,7 @@ source and assets instead of reinstalling a large dependency graph.
 Required local configuration:
 
 - `OMNIFLOW_DEVICE_MCP_URL`, the configured Streamable HTTP device MCP endpoint.
-- `OMNIFLOW_DEVICE_MCP_TOKEN`, copied from OpenOmniBot's MCP settings.
+- `OMNIFLOW_DEVICE_MCP_TOKEN`, copied from Anna's MCP settings.
 - `OMNIFLOW_STORE_PATH`, optional local Function store path.
 
 Payment confirmation remains a user-controlled action. The packaged coffee demo stops before order

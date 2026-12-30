@@ -1,11 +1,11 @@
 ---
 name: self-improving-agent
-description: Built-in self-improvement loop for Omnibot agents. Use to record non-trivial failures, user corrections, outdated assumptions, and reusable best practices into structured workspace learnings, then promote stable rules into memory.
+description: Built-in self-improvement loop for Anna agents. Use to record non-trivial failures, user corrections, outdated assumptions, and reusable best practices into structured workspace learnings, then promote stable rules into memory.
 ---
 
 # Self Improving Agent
 
-This built-in skill is fixed-injected for Omnibot agent runs.
+This built-in skill is fixed-injected for Anna agent runs.
 
 Use it to maintain a lightweight learning loop without interrupting the user's main task.
 
@@ -17,7 +17,7 @@ Record after the immediate task is safe or complete when any of these happens:
 
 1. a non-trivial command, tool, browser, or device action fails
 2. the user corrects your understanding, path, rule, or project assumption
-3. you discover an outdated Omnibot/runtime/project convention
+3. you discover an outdated Anna/runtime/project convention
 4. you find a reusable workaround or best practice that will likely save future retries
 5. the same mistake repeats in the same task or across tasks
 

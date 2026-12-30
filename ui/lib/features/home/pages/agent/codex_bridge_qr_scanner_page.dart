@@ -221,8 +221,8 @@ class _CodexBridgeQrScannerPageState extends State<CodexBridgeQrScannerPage> {
     _lastInvalidToastAt = now;
     showToast(
       _isEnglish
-          ? 'This is not an Omnibot Codex Bridge QR code.'
-          : '这不是 Omnibot Codex Bridge 二维码。',
+          ? 'This is not an Anna Codex Bridge QR code.'
+          : '这不是 Anna Codex Bridge 二维码。',
       type: ToastType.warning,
     );
   }

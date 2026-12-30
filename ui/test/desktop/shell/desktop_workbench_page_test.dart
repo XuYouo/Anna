@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
@@ -28,6 +30,48 @@ import 'package:ui/widgets/omni_header_body.dart';
 
 import 'fake_desktop_runtime.dart';
 import 'workbench_test_support.dart';
+
+class _PairingBridge extends PhoneBridge {
+  final List<String> directories = [];
+  PhoneBridgeStatus current = const PhoneBridgeStatus(
+    phase: PhoneBridgePhase.idle,
+  );
+  @override
+  PhoneBridgeStatus get status => current;
+  @override
+  bool get running =>
+      current.phase == PhoneBridgePhase.login ||
+      current.phase == PhoneBridgePhase.ready;
+
+  void advance(PhoneBridgeStatus status) {
+    current = status;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> start({
+    required String cwd,
+    required String executable,
+    required List<String> args,
+    String hostname = 'anna-mac',
+    StartDesktopAgentFn? spawnAgent,
+    String? providerId,
+  }) async {
+    directories.add(cwd);
+    await Future<void>.delayed(Duration.zero);
+    advance(
+      PhoneBridgeStatus(
+        phase: PhoneBridgePhase.login,
+        loginUrl: 'https://login.example.com/tailscale',
+        cwd: cwd,
+      ),
+    );
+  }
+
+  @override
+  Future<void> stop() async =>
+      advance(const PhoneBridgeStatus(phase: PhoneBridgePhase.idle));
+}
 
 Future<void> pumpFrames(
   WidgetTester tester, {
@@ -58,14 +102,19 @@ void main() {
 
   Future<DesktopWorkbenchController> makeController({
     FakeDesktopRuntime? runtime,
+    PhoneBridge? bridge,
     DesktopPickDirectoryFn? pickDirectory,
     DesktopPickFilesFn? pickFiles,
     bool seed = true,
   }) async {
     final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+    final scratch = Directory.systemTemp.createTempSync('home-draft-');
+    addTearDown(() => scratch.deleteSync(recursive: true));
     final controller = DesktopWorkbenchController(
       store: store,
+      scratchDirectory: scratch.path,
       runtime: runtime ?? FakeDesktopRuntime(),
+      phoneBridge: bridge,
       pickDirectory: pickDirectory,
       pickFiles: pickFiles,
     );
@@ -221,7 +270,227 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  workbenchTest('首页可直接输入：选目录取消保留草稿，选定后带草稿启动 Agent 且只发送一次', (tester) async {
+  workbenchTest('未选择项目也能配对，标题不遮挡说明，停止和重试后可再次扫码', (tester) async {
+    useSurface(tester, 1100, 680);
+    final bridge = _PairingBridge();
+    addTearDown(bridge.dispose);
+    final c = await makeController(seed: false, bridge: bridge);
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('desktop-computer-button')));
+    await pumpFrames(tester, frames: 18);
+    final cwd = bridge.directories.single;
+    expect(cwd, startsWith('${c.scratchDirectory}/Chat-'));
+    expect(Directory(cwd).existsSync(), isTrue);
+    expect(c.preparePairingDirectory(), cwd);
+    expect(Directory(c.scratchDirectory!).listSync(), hasLength(1));
+    expect(c.conversations, isEmpty);
+    expect(c.projects, isEmpty);
+    expect(find.text('Tailscale 需要登录'), findsOneWidget);
+    final header = tester.getRect(find.text('手机扫码配对'));
+    final caption = tester.getRect(find.textContaining('通过 Tailscale 把本机'));
+    expect(caption.top, greaterThan(header.bottom));
+    bridge.advance(
+      PhoneBridgeStatus(
+        phase: PhoneBridgePhase.error,
+        cwd: cwd,
+        error: '配对进程离线',
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.text('配对进程离线'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('phone-pairing-start')));
+    await pumpFrames(tester);
+    expect(bridge.directories, [cwd, cwd]);
+    bridge.advance(
+      PhoneBridgeStatus(
+        phase: PhoneBridgePhase.ready,
+        cwd: cwd,
+        qrPayload: 'omnibot://codex-bridge?test=1',
+        bridgeUrl: 'ws://100.100.0.1:1234/codex',
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.byType(QrImageView), findsOneWidget);
+    await tester.tap(find.byTooltip('停止服务'));
+    await pumpFrames(tester);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('启动配对'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('phone-pairing-start')));
+    await pumpFrames(tester);
+    expect(find.text('Tailscale 需要登录'), findsOneWidget);
+    expect(c.conversations, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('打开项目草稿工作区后仍能返回无项目，草稿和历史独立', (tester) async {
+    useSurface(tester, 1440);
+    final runtime = FakeDesktopRuntime();
+    final c = await makeController(seed: false, runtime: runtime);
+    final project = Directory(c.scratchDirectory!).createTempSync('project-');
+    c.beginNewChat(cwd: project.path);
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('chat-app-bar-workspace-button')),
+    );
+    await pumpFrames(tester, frames: 20);
+    expect(find.byType(WorkspacePanel), findsOneWidget);
+    expect(c.newChatCwd, project.path);
+    await tester.tap(find.byKey(const ValueKey('desktop-project-clear')));
+    await pumpFrames(tester, frames: 20);
+    expect(find.byType(WorkspacePanel), findsNothing);
+    expect(c.newChatCwd, isNull);
+    expect(runtime.openCalls, isEmpty);
+    expect(c.conversations, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('自动批准需要二次确认，重复选择无项目保留选择，切换项目重置权限', (tester) async {
+    useSurface(tester, 1100, 680);
+    final c = await makeController(seed: false);
+    c.ensureProject('/tmp/notes');
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    Future<void> tap(Finder item) async {
+      await tester.tap(item);
+      await pumpFrames(tester);
+    }
+
+    for (final approve in [false, true]) {
+      await tap(find.byKey(const ValueKey('desktop-permission-button')));
+      await tap(find.text('自动批准工具'));
+      expect(find.text('允许自动批准工具？'), findsOneWidget);
+      expect(c.newChatPermission, DesktopPermissionPolicy.ask);
+      await tap(find.text(approve ? '允许' : '取消'));
+    }
+    expect(c.newChatPermission, DesktopPermissionPolicy.allow);
+    await tap(find.byKey(const ValueKey('welcome-open-directory-button')));
+    await tap(find.text('发送首条消息时创建独立目录'));
+    expect(c.newChatPermission, DesktopPermissionPolicy.allow);
+    await tap(find.byKey(const ValueKey('welcome-open-directory-button')));
+    await tap(find.text('/tmp/notes'));
+    expect(c.newChatCwd, '/tmp/notes');
+    expect(c.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(c.conversations, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('全局和项目入口分离，反复新建只在提交时留下对应目录和审批设置', (tester) async {
+    useSurface(tester, 1280);
+    final runtime = FakeDesktopRuntime();
+    final c = await makeController(runtime: runtime);
+    final old = c.selectedConversation!;
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    Finder key(String name) => find.byKey(ValueKey(name));
+    Future<void> tap(String name) async {
+      await tester.tap(key(name));
+      await pumpFrames(tester);
+    }
+
+    final field = key('desktop-composer-field');
+    String input() => tester.widget<TextField>(field).controller!.text;
+    await tap('new-conversation-button');
+    expect(c.selectedConversationId, isNull);
+    expect(c.newChatCwd, isNull);
+    expect(find.text('选择项目'), findsOneWidget);
+    expect(find.text('本机'), findsOneWidget);
+    expect(
+      tester.getTopLeft(key('welcome-open-directory-button')).dy,
+      lessThan(tester.getTopLeft(field).dy),
+    );
+    expect(
+      tester.getCenter(key('desktop-permission-button')).dx,
+      lessThan(tester.getCenter(key('desktop-model-selector')).dx),
+    );
+    expect(
+      tester.getCenter(key('desktop-model-selector')).dx,
+      lessThan(tester.getCenter(key('desktop-send-button')).dx),
+    );
+    await tester.enterText(field, '稍后单独发送');
+    await tap('project-add-${old.cwd}');
+    expect(c.newChatCwd, old.cwd);
+    expect(c.selectedConversationId, isNull);
+    expect(input(), isEmpty);
+    expect(key('desktop-project-clear'), findsOneWidget);
+    await tester.enterText(field, '检查这个项目');
+    await tap('project-add-${old.cwd}');
+    expect(input(), '检查这个项目');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await pumpFrames(tester);
+    expect(input(), '稍后单独发送');
+    expect(c.newChatCwd, isNull);
+    expect(c.conversations.single.id, old.id);
+    expect(runtime.openCalls, isEmpty);
+    expect(Directory(c.scratchDirectory!).listSync(), isEmpty);
+    await tap('project-add-${old.cwd}');
+    await tap('desktop-permission-button');
+    await tester.tap(find.text('允许项目内编辑'));
+    await pumpFrames(tester);
+    expect(c.newChatPermission, DesktopPermissionPolicy.edits);
+    expect(c.conversations.single.id, old.id);
+    await tap('desktop-send-button');
+    final project = c.selectedConversation!;
+    expect(project.cwd, old.cwd);
+    expect(project.projectless, isFalse);
+    expect(
+      runtime.requireFake(project.id).permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+    expect(runtime.openCalls.single.cwd, old.cwd);
+    expect(runtime.sentPrompts.single.$2, contains('检查这个项目'));
+    await tap('new-conversation-button');
+    expect(c.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(input(), '稍后单独发送');
+    await tap('desktop-send-button');
+    final single = c.selectedConversation!;
+    expect(single.projectless, isTrue);
+    expect(runtime.openCalls.last.cwd, single.cwd);
+    expect(runtime.sentPrompts.last.$2, contains('稍后单独发送'));
+    expect(Directory(c.scratchDirectory!).listSync(), hasLength(1));
+    expect(c.conversations, hasLength(3));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('草稿可以选择已有项目、移除项目和使用本地命令，全程不创建空会话', (tester) async {
+    useSurface(tester, 1100, 680);
+    final runtime = FakeDesktopRuntime();
+    final c = await makeController(runtime: runtime, seed: false);
+    c.ensureProject('/tmp/notes');
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    Future<void> tap(Finder item) async {
+      await tester.tap(item);
+      await pumpFrames(tester);
+    }
+
+    await tester.enterText(field, '保留草稿');
+    await tap(find.byKey(const ValueKey('welcome-open-directory-button')));
+    await tap(find.text('/tmp/notes'));
+    expect(c.newChatCwd, '/tmp/notes');
+    expect(c.draftFor(c.newChatDraftKey), '保留草稿');
+    await tap(find.byKey(const ValueKey('desktop-project-clear')));
+    expect(c.newChatCwd, isNull);
+    expect(c.draftFor(c.newChatDraftKey), '保留草稿');
+    await tester.enterText(field, '/new 追加草稿');
+    await tap(find.byKey(const ValueKey('desktop-send-button')));
+    expect(c.draftFor(c.newChatDraftKey), '追加草稿');
+    expect(runtime.sentPrompts, isEmpty);
+    expect(c.conversations, isEmpty);
+    await c.drainBackgroundWrites();
+    expect(c.store.loadConversations(), isEmpty);
+    expect(Directory(c.scratchDirectory!).listSync(), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('首页取消选目录保留草稿，直接发送只创建一个无项目会话', (tester) async {
     useSurface(tester, 1280, 800);
     final runtime = FakeDesktopRuntime();
     final pickers = <Completer<String?>>[];
@@ -254,16 +523,14 @@ void main() {
     await tester.enterText(field, draftText);
     await pumpFrames(tester, frames: 3);
 
-    // Tap send twice while directory picker is open: only one directory pick in flight.
-    await tester.tap(find.byKey(const ValueKey('desktop-send-button')));
-    await pumpFrames(tester, frames: 3);
-    expect(pickers.length, 1);
     await tester.tap(
-      find.byKey(const ValueKey('desktop-send-button')),
-      warnIfMissed: false,
+      find.byKey(const ValueKey('welcome-open-directory-button')),
     );
+    await pumpFrames(tester, frames: 3);
+    expect(pickers, hasLength(1));
+    await tester.tap(find.byKey(const ValueKey('open-directory-button')));
     await pumpFrames(tester, frames: 2);
-    expect(pickers.length, 1);
+    expect(pickers, hasLength(1));
     expect(runtime.sentPrompts, isEmpty);
 
     // Cancel directory selection: draft stays in the enabled composer.
@@ -273,17 +540,15 @@ void main() {
     expect(runtime.sentPrompts, isEmpty);
     expect(tester.widget<TextField>(field).controller!.text, draftText);
 
-    // Confirm directory selection: draft transfers, Agent starts and prompt sends once.
     await tester.tap(find.byKey(const ValueKey('desktop-send-button')));
-    await pumpFrames(tester, frames: 3);
-    expect(pickers.length, 2);
-    pickers.last.complete('/tmp/home-selected-project');
     await pumpFrames(tester, frames: 20);
-
-    expect(controller.selectedConversation, isNotNull);
-    expect(controller.selectedConversation!.cwd, '/tmp/home-selected-project');
-    expect(runtime.openCalls, isNotEmpty);
-    expect(runtime.openCalls.first.cwd, '/tmp/home-selected-project');
+    expect(pickers, hasLength(1));
+    expect(controller.projects, isEmpty);
+    final first = controller.selectedConversation!;
+    expect(first.projectless, isTrue);
+    expect(Directory(first.cwd).existsSync(), isTrue);
+    expect(find.byKey(const ValueKey('project-header-none')), findsOneWidget);
+    expect(runtime.openCalls.single.cwd, first.cwd);
     expect(runtime.sentPrompts.length, 1);
     expect(runtime.sentPrompts.single.$1, controller.selectedConversation!.id);
     expect(runtime.sentPrompts.single.$2, contains(draftText));
@@ -291,7 +556,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  workbenchTest('首页轻量目录入口与附件先选目录、保留草稿并启动会话', (tester) async {
+  workbenchTest('首页添加附件只打开文件选择器，保留草稿且不预先启动智能体', (tester) async {
     useSurface(tester, 1280, 800);
     final runtime = FakeDesktopRuntime()..autoRespond = false;
     var pickDirCalls = 0;
@@ -319,8 +584,7 @@ void main() {
     );
     await pumpFrames(tester, frames: 4);
 
-    // Single lightweight text entry instead of two large buttons.
-    expect(find.widgetWithText(TextButton, '选择项目目录'), findsOneWidget);
+    expect(find.text('选择项目'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('welcome-new-conversation-button')),
       findsNothing,
@@ -336,14 +600,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    expect(pickDirCalls, 1);
+    expect(pickDirCalls, 0);
     expect(pickFileCalls, 1);
-    final conv = controller.selectedConversation;
-    expect(conv, isNotNull);
-    expect(conv!.cwd, '/tmp/home-attach-project');
-    expect(controller.draftFor(conv.id), '先写好草稿再添加附件');
-    expect(controller.attachmentsFor(conv.id), hasLength(1));
-    expect(runtime.openCalls, isNotEmpty);
+    expect(controller.selectedConversation, isNull);
+    expect(controller.conversations, isEmpty);
+    expect(controller.projects, isEmpty);
+    final draft = controller.newChatDraftKey;
+    expect(controller.draftFor(draft), '先写好草稿再添加附件');
+    expect(controller.attachmentsFor(draft), hasLength(1));
+    expect(runtime.openCalls, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('desktop-send-button')));
+    await pumpFrames(tester, frames: 20);
+    expect(controller.conversations.single.projectless, isTrue);
+    expect(runtime.sentPrompts.single.$2, contains('先写好草稿再添加附件'));
+    expect(controller.attachmentsFor(draft), isEmpty);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -500,7 +770,7 @@ void main() {
       find.byKey(const ValueKey('chat-app-bar-sidebar-button')),
       findsNothing,
     );
-    final brandRect = tester.getRect(find.text('Omnibot'));
+    final brandRect = tester.getRect(find.text('Anna'));
     expect(brandRect.left, greaterThanOrEqualTo(kDesktopTrafficLightInset));
 
     // Collapse sidebar: chat header reveals sidebar-expand button past traffic lights.

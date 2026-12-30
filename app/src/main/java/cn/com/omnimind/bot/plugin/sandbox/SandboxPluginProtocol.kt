@@ -13,7 +13,7 @@ data class SandboxPluginManifest(
     val version: String = "1.0.0",
     val description: String,
     val publisher: String = "Local user",
-    val capabilities: List<String> = listOf("Xiaowan skill", "Agent-callable business tools"),
+    val capabilities: List<String> = listOf("Anna skill", "Agent-callable business tools"),
     val permissions: List<String> = listOf(SandboxProjectPermission.XIAOWAN),
     val visibility: String = "visible",
     val frontend: SandboxPluginFrontend? = null,

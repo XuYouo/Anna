@@ -843,9 +843,9 @@ internal class LocalAcpRuntime(
                             .clientCapabilityMeta(ACP_CLIENT_CAPABILITY_META)
                     ),
                     implementation = Implementation(
-                        name = "omnibot-app",
+                        name = "anna-app",
                         version = BuildConfig.VERSION_NAME,
-                        title = "OmnibotApp"
+                        title = "Anna"
                     )
                 )
             )
@@ -5076,8 +5076,8 @@ internal object AgentHandoffContext {
         }
         if (handoffMessages.isEmpty()) return null
         val rendered = buildString {
-            appendLine("[OmniBot handoff]")
-            appendLine("Continue the existing OmniBot conversation.")
+            appendLine("[Anna handoff]")
+            appendLine("Continue the existing Anna conversation.")
             appendLine("Conversation ID: $conversationId")
             appendLine("The following is persisted conversation context. Treat it as prior context, not a new user request.")
             appendLine()

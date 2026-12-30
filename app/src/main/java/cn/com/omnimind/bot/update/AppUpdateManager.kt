@@ -93,10 +93,10 @@ object AppUpdateManager {
     private const val WORK_NAME = "app_update_periodic_check"
     private const val PERIODIC_CHECK_HOURS = 12L
     private const val SILENT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
-    private const val USER_AGENT = "OpenOmniBot-App"
+    private const val USER_AGENT = "Anna-App"
     private const val EDITION_STANDARD = "standard"
     private val editionApkNamePattern =
-        Regex("^(openomnibot|anna)-.+-[a-z0-9_]+\\.apk$", RegexOption.IGNORE_CASE)
+        Regex("^anna-.+-[a-z0-9_]+\\.apk$", RegexOption.IGNORE_CASE)
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -210,13 +210,13 @@ object AppUpdateManager {
         }
 
         val safeFileName = installState.apkName.ifBlank {
-            "OpenOmniBot-v${installState.latestVersion}.apk"
+            "Anna-v${installState.latestVersion}.apk"
         }
         return ExternalApkInstaller.downloadAndInstall(
             context = context,
             downloadUrl = installState.apkDownloadUrl,
             apkFileName = safeFileName,
-            displayName = "OpenOmniBot"
+            displayName = "Anna"
         )
     }
 
@@ -333,9 +333,6 @@ object AppUpdateManager {
             return null
         }
 
-        apkAssets.firstOrNull {
-            it.name.startsWith("OpenOmniBot-v", ignoreCase = true)
-        }?.let { return it }
         apkAssets.firstOrNull {
             it.name.startsWith("Anna-v", ignoreCase = true)
         }?.let { return it }

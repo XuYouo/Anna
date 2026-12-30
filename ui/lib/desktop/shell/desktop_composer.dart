@@ -5,16 +5,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/conversations/thread_controls.dart';
+import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/providers/agent_catalog.dart';
+import 'package:ui/desktop/shell/workbench_sheet.dart';
+import 'package:ui/desktop/shell/desktop_dictation.dart';
+import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/chat_composer_surface.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
+import 'package:ui/widgets/model_identity_label.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
 import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/desktop/workspace/workspace_fs.dart';
 
 part 'composer_completions.dart';
+part 'composer_controls.dart';
+part 'model_picker.dart';
 
 /// Pointer-proportioned desktop composer reusing the shared composer surface
 /// (`ChatComposerSurface` + `LiquidGlass`) and glass popup menus (`OmniMenuSurface`)
@@ -51,15 +63,19 @@ class DesktopComposer extends StatefulWidget {
   final VoidCallback onOpenWorkspace;
   final bool workspaceOpen;
   final bool showWorkspaceButton;
-  final VoidCallback? onPickDirectory;
-  final bool pickDirectoryEnabled;
+  final Widget? projectBar;
+  final Widget? permissionControl;
   final VoidCallback? onDispatch;
   final VoidCallback? onProviders;
   final Widget? modelControl;
+  final Widget? configControl;
+  final String? suggestion;
+  final VoidCallback? onDismissSuggestion;
   final Widget? contextControl;
   final bool queueEnabled;
   final String? activity;
   final List<Map<String, dynamic>> commands;
+  final List<HomeQuickPrompt> phrases;
   final FocusNode? externalFocusNode;
   final String cwd;
   final ValueChanged<String>? onMention;
@@ -81,8 +97,8 @@ class DesktopComposer extends StatefulWidget {
     this.onTakeQueued,
     this.onRunQueued,
     required this.sendWithEnter,
-    required this.presets,
-    required this.presetId,
+    this.presets = const [],
+    this.presetId,
     this.onPresetChanged,
     this.modelOptions = const <DesktopChoiceOption>[],
     this.selectedModelId,
@@ -94,12 +110,15 @@ class DesktopComposer extends StatefulWidget {
     required this.onOpenWorkspace,
     required this.workspaceOpen,
     this.showWorkspaceButton = true,
-    this.onPickDirectory,
-    this.pickDirectoryEnabled = true,
+    this.projectBar,
+    this.permissionControl,
     this.onDispatch,
     this.onProviders,
     this.onMention,
     this.modelControl,
+    this.configControl,
+    this.suggestion,
+    this.onDismissSuggestion,
     this.contextControl,
     this.queueEnabled = false,
     this.preferSteer = false,
@@ -107,6 +126,7 @@ class DesktopComposer extends StatefulWidget {
     this.onBrowseStash,
     this.activity,
     this.commands = const [],
+    this.phrases = const [],
     this.externalFocusNode,
     required this.cwd,
   });
@@ -115,7 +135,81 @@ class DesktopComposer extends StatefulWidget {
   State<DesktopComposer> createState() => DesktopComposerState();
 }
 
-class DesktopComposerState extends State<DesktopComposer> {
+class DesktopComposerState extends State<DesktopComposer>
+    with WidgetsBindingObserver {
+  Object? _dictation;
+  String _preview = '';
+
+  Future<void> _toggleDictation() async {
+    final speech = desktopDictation;
+    if (speech == null) return;
+    if (_dictation != null) {
+      await speech.stop();
+      return;
+    }
+    if (!_controller.value.composing.isCollapsed) {
+      requestComposerFocus();
+      return;
+    }
+    final locale = Localizations.localeOf(context);
+    final token = Object();
+    requestComposerFocus();
+    setState(() {
+      _dictation = token;
+      _preview = '';
+    });
+    try {
+      final text = await speech.listen(
+        locale.languageCode == 'zh' && locale.countryCode == null
+            ? 'zh_CN'
+            : locale.toString(),
+        (partial) {
+          if (mounted && _dictation == token) {
+            setState(() => _preview = partial);
+          }
+        },
+      );
+      if (!mounted || _dictation != token || text == null || text.isEmpty) {
+        return;
+      }
+      _insertText(text);
+    } catch (error) {
+      if (!mounted || _dictation != token) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            error is StateError ? error.message : '听写不可用，请检查系统语音识别设置',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted && _dictation == token) setState(() => _dictation = null);
+    }
+  }
+
+  void _cancelDictation() {
+    if (_dictation == null) return;
+    _dictation = null;
+    unawaited(desktopDictation?.stop(cancel: true));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.of(context) || ModalRoute.isCurrentOf(context) == false) {
+      _cancelDictation();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_dictation != null &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused)) {
+      setState(_cancelDictation);
+    }
+  }
+
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
   final Set<OverlayGlassPopupHandle<String>> _openMenuHandles =
@@ -143,6 +237,7 @@ class DesktopComposerState extends State<DesktopComposer> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = TextEditingController(text: widget.initialDraft);
     _hasContent = _controller.text.trim().isNotEmpty;
     _focusNode = widget.externalFocusNode ?? FocusNode();
@@ -155,7 +250,10 @@ class DesktopComposerState extends State<DesktopComposer> {
     _syncChoices();
     final nonEmpty = _controller.text.trim().isNotEmpty;
     widget.onDraftChanged(_controller.text);
-    if ((nonEmpty != _hasContent || widget.onSteer != null) && mounted) {
+    if ((nonEmpty != _hasContent ||
+            widget.onSteer != null ||
+            widget.suggestion != null) &&
+        mounted) {
       setState(() => _hasContent = nonEmpty);
     }
   }
@@ -172,6 +270,7 @@ class DesktopComposerState extends State<DesktopComposer> {
   void didUpdateWidget(covariant DesktopComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversationId != widget.conversationId) {
+      _cancelDictation();
       for (final handle in _openMenuHandles.toList()) {
         unawaited(handle.dismiss());
       }
@@ -189,6 +288,7 @@ class DesktopComposerState extends State<DesktopComposer> {
     }
     if (oldWidget.conversationId != widget.conversationId ||
         oldWidget.cwd != widget.cwd ||
+        !listEquals(oldWidget.phrases, widget.phrases) ||
         !listEquals(oldWidget.commands, widget.commands)) {
       _syncChoices(reset: true);
     }
@@ -204,6 +304,8 @@ class DesktopComposerState extends State<DesktopComposer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelDictation();
     for (final handle in _openMenuHandles) {
       unawaited(handle.dismiss());
     }
@@ -224,6 +326,29 @@ class DesktopComposerState extends State<DesktopComposer> {
     }
   }
 
+  void insertPhrase(String phrase) => _insertText(phrase, newLine: true);
+
+  void _insertText(String phrase, {bool newLine = false}) {
+    final value = _controller.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final prefix =
+        newLine &&
+            selection.start > 0 &&
+            value.text[selection.start - 1].trim().isNotEmpty
+        ? '\n'
+        : '';
+    final insert = '$prefix$phrase';
+    _controller.value = TextEditingValue(
+      text: value.text.replaceRange(selection.start, selection.end, insert),
+      selection: TextSelection.collapsed(
+        offset: selection.start + insert.length,
+      ),
+    );
+    requestComposerFocus();
+  }
+
   void requestComposerFocus() {
     _focusNode.requestFocus();
   }
@@ -231,6 +356,7 @@ class DesktopComposerState extends State<DesktopComposer> {
   String get currentText => _controller.text;
 
   bool get _canSend =>
+      _dictation == null &&
       widget.conversationId != null &&
       !widget.sending &&
       (_hasContent || widget.attachments.isNotEmpty);
@@ -247,9 +373,54 @@ class DesktopComposerState extends State<DesktopComposer> {
       widget.attachments.isEmpty &&
       !_controller.text.trimLeft().startsWith('/');
 
+  String? get _suggestion =>
+      widget.conversationId != null &&
+          !widget.busy &&
+          !widget.sending &&
+          widget.activity == null &&
+          _controller.text.isEmpty &&
+          _controller.value.composing.isCollapsed &&
+          widget.attachments.isEmpty &&
+          widget.suggestion?.trim().isNotEmpty == true
+      ? widget.suggestion!.trim()
+      : null;
+
+  void _acceptSuggestion() {
+    final text = _suggestion;
+    if (text == null) return;
+    setDraftText(text);
+    widget.onDismissSuggestion?.call();
+    requestComposerFocus();
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (_dictation != null) {
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) setState(_cancelDictation);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.enter) {
+        if (event is KeyDownEvent) unawaited(_toggleDictation());
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (_completionKey(event)) return KeyEventResult.handled;
     final keys = HardwareKeyboard.instance;
+    if (_suggestion != null &&
+        !keys.isMetaPressed &&
+        !keys.isShiftPressed &&
+        !keys.isControlPressed &&
+        !keys.isAltPressed) {
+      if (event.logicalKey == LogicalKeyboardKey.tab) {
+        if (event is KeyDownEvent) _acceptSuggestion();
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) widget.onDismissSuggestion?.call();
+        return KeyEventResult.handled;
+      }
+    }
     if (keys.isMetaPressed &&
         event.logicalKey == LogicalKeyboardKey.keyS &&
         !keys.isAltPressed &&
@@ -309,7 +480,7 @@ class DesktopComposerState extends State<DesktopComposer> {
         widget.onModelChanged != null || widget.onCustomModel != null;
 
     final borderColor = _focused
-        ? palette.accentPrimary.withValues(alpha: isDark ? 0.55 : 0.48)
+        ? palette.borderStrong.withValues(alpha: isDark ? 0.98 : 0.86)
         : _hovered
         ? palette.borderStrong.withValues(alpha: isDark ? 0.65 : 0.85)
         : palette.borderSubtle;
@@ -332,34 +503,105 @@ class DesktopComposerState extends State<DesktopComposer> {
                   canRequestFocus: false,
                   onKeyEvent: _handleKeyEvent,
                   child: TextFieldTapRegion(
-                    child: ChatComposerSurface(
-                      key: const ValueKey('chat-minimal-composer'),
-                      expanded: true,
-                      expandedRadius: 16,
-                      borderColor: borderColor,
-                      duration: Duration.zero,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (widget.attachments.isNotEmpty)
-                            _buildAttachmentsStrip(),
-                          LayoutBuilder(
-                            builder: (context, box) => _buildEditor(
-                              context,
-                              palette,
-                              enabled,
-                              compact: box.maxWidth < 328,
+                    child: Stack(
+                      children: [
+                        if (widget.projectBar != null)
+                          Positioned(
+                            top: 0,
+                            left: 12,
+                            right: 12,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: palette.surfaceSecondary,
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(15),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(6, 2, 6, 17),
+                                child: SizedBox(
+                                  height: 32,
+                                  child: widget.projectBar,
+                                ),
+                              ),
                             ),
                           ),
-                          _buildBottomToolbar(
-                            context,
-                            palette: palette,
-                            enabled: enabled,
-                            showModelSelector: showModelSelector,
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: widget.projectBar == null ? 0 : 36,
                           ),
-                        ],
-                      ),
+                          child: ChatComposerSurface(
+                            key: const ValueKey('chat-minimal-composer'),
+                            expanded: true,
+                            expandedRadius: 19,
+                            borderColor: borderColor,
+                            duration: Duration.zero,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (widget.attachments.isNotEmpty)
+                                  _buildAttachmentsStrip(),
+                                if (_dictation != null)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      7,
+                                      8,
+                                      0,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          LucideIcons.audioLines,
+                                          size: 16,
+                                          color: palette.brandPrimary,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            _preview.isEmpty
+                                                ? '本机听写 · 再按麦克风或回车完成'
+                                                : _preview,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: palette.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        DesktopToolbarIconButton(
+                                          key: const ValueKey(
+                                            'desktop-dictation-cancel',
+                                          ),
+                                          icon: LucideIcons.x,
+                                          tooltip: '取消听写 (Esc)',
+                                          onPressed: () =>
+                                              setState(_cancelDictation),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                LayoutBuilder(
+                                  builder: (context, box) => _buildEditor(
+                                    context,
+                                    palette,
+                                    enabled,
+                                    compact: box.maxWidth < 328,
+                                  ),
+                                ),
+                                _buildBottomToolbar(
+                                  context,
+                                  palette: palette,
+                                  enabled: enabled,
+                                  showModelSelector: showModelSelector,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -408,57 +650,96 @@ class DesktopComposerState extends State<DesktopComposer> {
       excludeFromSemantics: true,
       onTap: enabled ? _focusNode.requestFocus : null,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-        child: TextField(
-          key: const ValueKey('desktop-composer-field'),
-          controller: _controller,
-          focusNode: _focusNode,
-          enabled: enabled,
-          minLines: 1,
-          maxLines: 7,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.45,
-            color: palette.textPrimary,
-          ),
-          cursorWidth: 1.5,
-          cursorColor: palette.accentPrimary,
-          decoration: InputDecoration(
-            filled: false,
-            fillColor: Colors.transparent,
-            isDense: true,
-            isCollapsed: true,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            disabledBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(vertical: 2),
-            hintMaxLines: 1,
-            hintText:
-                widget.activity ??
-                (widget.busy && widget.queueEnabled
-                    ? widget.preferSteer &&
-                              widget.onSteer != null &&
-                              widget.attachments.isEmpty
-                          ? '补充到当前任务…'
+        padding: const EdgeInsets.fromLTRB(13, 12, 13, 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('desktop-composer-field'),
+                controller: _controller,
+                focusNode: _focusNode,
+                enabled: enabled,
+                readOnly: _dictation != null,
+                minLines: 1,
+                maxLines: 7,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.45,
+                  color: palette.textPrimary,
+                ),
+                cursorWidth: 1.5,
+                cursorColor: palette.accentPrimary,
+                decoration: InputDecoration(
+                  filled: false,
+                  fillColor: Colors.transparent,
+                  isDense: true,
+                  isCollapsed: true,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 2),
+                  hintMaxLines: 1,
+                  hintText:
+                      _suggestion ??
+                      widget.activity ??
+                      (widget.busy && widget.queueEnabled
+                          ? widget.preferSteer &&
+                                    widget.onSteer != null &&
+                                    widget.attachments.isEmpty
+                                ? '补充到当前任务…'
+                                : compact
+                                ? '追加到队列…'
+                                : '追加消息，当前任务结束后发送…'
+                          : !enabled
+                          ? '请先新建会话'
                           : compact
-                          ? '追加到队列…'
-                          : '追加消息，当前任务结束后发送…'
-                    : !enabled
-                    ? '请先选择项目目录或新建会话'
-                    : compact
-                    ? '输入消息…'
-                    : widget.cwd.isEmpty
-                    ? '输入消息，发送时选择项目…'
-                    : '输入消息，@ 引用文件，/ 选择命令…'),
-            hintStyle: TextStyle(
-              fontSize: 14,
-              height: 1.45,
-              color: palette.textTertiary,
+                          ? '输入消息…'
+                          : widget.cwd.isEmpty
+                          ? '想做些什么？'
+                          : '输入消息，@ 引用文件，/ 选择命令…'),
+                  hintStyle: TextStyle(
+                    fontSize: 14,
+                    height: 1.45,
+                    color: palette.textTertiary,
+                  ),
+                ),
+              ),
             ),
-          ),
+            if (_suggestion != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Tooltip(
+                  message: '${_suggestion!}\nTab 填入  ·  Esc 忽略',
+                  child: InkWell(
+                    key: const ValueKey('accept-prompt-suggestion'),
+                    onTap: _acceptSuggestion,
+                    borderRadius: BorderRadius.circular(5),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: palette.borderSubtle),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        'Tab ↹',
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.15,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -476,12 +757,13 @@ class DesktopComposerState extends State<DesktopComposer> {
     final leftItems = <Widget>[
       DesktopToolbarIconButton(
         key: const ValueKey('desktop-attach-button'),
-        icon: LucideIcons.paperclip,
+        icon: LucideIcons.plus,
         tooltip: '添加文件引用',
         size: 28,
-        iconSize: 15.5,
+        iconSize: 18,
         onPressed: enabled ? widget.onAddAttachments : null,
       ),
+      ?widget.permissionControl,
       if (widget.onPresetChanged != null && widget.presets.isNotEmpty)
         _buildSelectorChip(
           context: context,
@@ -504,6 +786,7 @@ class DesktopComposerState extends State<DesktopComposer> {
                     _ChoiceMenuEntry(
                       value: preset.id,
                       label: preset.name,
+                      leading: AgentBrandIcon(agentId: preset.id, size: 16),
                       subtitle: preset.id.startsWith('provider-')
                           ? preset.description
                           : preset.shortCommandLabel,
@@ -532,39 +815,7 @@ class DesktopComposerState extends State<DesktopComposer> {
             );
           },
         ),
-      if (widget.onPickDirectory != null)
-        TextButton.icon(
-          key: const ValueKey('welcome-open-directory-button'),
-          onPressed: widget.pickDirectoryEnabled
-              ? widget.onPickDirectory
-              : null,
-          icon: Icon(
-            LucideIcons.folderOpen,
-            size: 13.5,
-            color: palette.textSecondary,
-          ),
-          label: const Text('选择项目目录'),
-          style: TextButton.styleFrom(
-            foregroundColor: palette.textPrimary,
-            minimumSize: const Size(0, 28),
-            maximumSize: const Size(double.infinity, 28),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
-            textStyle: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              height: 1.1,
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-      if (widget.modelControl != null)
-        widget.modelControl!
-      else if (showModelSelector)
-        _buildModelChip(context),
+      ?widget.configControl,
       if (widget.modeOptions.isNotEmpty && widget.onModeChanged != null)
         _buildSelectorChip(
           context: context,
@@ -628,37 +879,83 @@ class DesktopComposerState extends State<DesktopComposer> {
         ),
     ];
 
+    final model =
+        widget.modelControl ??
+        (showModelSelector ? _buildModelChip(context) : null);
+    final actions = <Widget>[
+      ?widget.contextControl,
+      if (_canSteer)
+        DesktopToolbarIconButton(
+          key: const ValueKey('desktop-steer-button'),
+          icon: LucideIcons.cornerDownLeft,
+          tooltip: '补充到当前任务（${_shortcut(true)}）',
+          onPressed: widget.onSteer,
+        ),
+      if (widget.busy && widget.queueEnabled && _canSend)
+        DesktopToolbarIconButton(
+          key: const ValueKey('desktop-enqueue-button'),
+          icon: LucideIcons.listPlus,
+          tooltip: _canSteer ? '追加到队列（${_shortcut(false)}）' : '追加到队列',
+          onPressed: _triggerSend,
+        ),
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 2, 8, 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: leftItems,
-            ),
-          ),
-          if (widget.contextControl != null) widget.contextControl!,
-          if (_canSteer)
-            DesktopToolbarIconButton(
-              key: const ValueKey('desktop-steer-button'),
-              icon: LucideIcons.cornerDownLeft,
-              tooltip: '补充到当前任务（${_shortcut(true)}）',
-              onPressed: widget.onSteer,
-            ),
-          if (widget.busy && widget.queueEnabled && _canSend)
-            DesktopToolbarIconButton(
-              key: const ValueKey('desktop-enqueue-button'),
-              icon: LucideIcons.listPlus,
-              tooltip: _canSteer ? '追加到队列（${_shortcut(false)}）' : '追加到队列',
-              onPressed: _triggerSend,
-            ),
-          const SizedBox(width: 6),
-          _buildSendOrStopButton(context),
-        ],
+      padding: const EdgeInsets.fromLTRB(7, 2, 8, 8),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final stacked =
+              box.maxWidth <
+              (leftItems.length > 2 ? 525 : 366) + actions.length * 30;
+          final leading = Wrap(
+            spacing: 2,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [...leftItems, if (stacked) ...actions],
+          );
+          final trailing = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!stacked) ...actions,
+              if (model != null) Flexible(child: model),
+              if (desktopDictation != null)
+                DesktopToolbarIconButton(
+                  key: const ValueKey('desktop-dictation-button'),
+                  icon: _dictation == null
+                      ? LucideIcons.mic
+                      : LucideIcons.audioLines,
+                  tooltip: _dictation == null ? '本机听写' : '完成听写',
+                  active: _dictation != null,
+                  onPressed: enabled && !widget.sending
+                      ? () => unawaited(_toggleDictation())
+                      : null,
+                ),
+              const SizedBox(width: 5),
+              _buildSendOrStopButton(context),
+            ],
+          );
+          if (stacked) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                leading,
+                const SizedBox(height: 4),
+                Align(alignment: Alignment.centerRight, child: trailing),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: leading),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: box.maxWidth - (leftItems.length > 2 ? 260 : 120),
+                ),
+                child: trailing,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -673,12 +970,12 @@ class DesktopComposerState extends State<DesktopComposer> {
     final isDark = context.isDarkTheme;
     final isStop = widget.busy;
     final canTap = isStop || _canSend;
-    final bg = canTap
+    final bg = isStop
         ? palette.textPrimary
-        : palette.textPrimary.withValues(alpha: isDark ? 0.14 : 0.12);
-    final fg = canTap
-        ? palette.surfacePrimary
-        : palette.textPrimary.withValues(alpha: 0.36);
+        : palette.brandPrimary.withValues(
+            alpha: canTap ? 1 : (isDark ? .42 : .36),
+          );
+    final fg = isStop || isDark ? palette.surfacePrimary : Colors.white;
 
     return IconButton(
       key: isStop
@@ -714,19 +1011,16 @@ class DesktopComposerState extends State<DesktopComposer> {
   }
 
   Widget _buildModelChip(BuildContext context) {
-    final palette = context.omniPalette;
     final label = _modelLabel();
-    return FlClashPopupSource(
-      glass: false,
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    return _composerMenuSource(
       builder: (anchorContext) => _DesktopCompactChipButton(
         key: const ValueKey('desktop-model-selector'),
         tooltip: label == '模型' ? '切换模型' : '切换模型：$label',
-        leading: Icon(
-          LucideIcons.sparkles,
-          size: 13,
-          color: palette.accentPrimary,
+        leading: ProviderVendorIcon.model(
+          widget.selectedModelId ?? '',
+          displayName: label,
+          fallbackAgentId: widget.presetId,
+          size: 14,
         ),
         label: label,
         maxWidth: 164,
@@ -736,6 +1030,11 @@ class DesktopComposerState extends State<DesktopComposer> {
               _ChoiceMenuEntry(
                 value: option.id,
                 label: option.label,
+                leading: ProviderVendorIcon.model(
+                  option.id,
+                  displayName: option.label,
+                  fallbackAgentId: widget.presetId,
+                ),
                 subtitle: option.description,
                 selected: option.id == widget.selectedModelId,
               ),
@@ -776,10 +1075,7 @@ class DesktopComposerState extends State<DesktopComposer> {
     required ValueChanged<BuildContext> onOpen,
     double maxWidth = 156,
   }) {
-    return FlClashPopupSource(
-      glass: false,
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    return _composerMenuSource(
       builder: (anchorContext) => _DesktopCompactChipButton(
         tooltip: tooltip,
         leading: leading,
@@ -818,6 +1114,7 @@ class DesktopComposerState extends State<DesktopComposer> {
                   onTap: () => unawaited(handle.dismiss(entry.value)),
                   label: entry.label,
                   subtitle: entry.subtitle,
+                  leading: entry.leading,
                   selected: entry.selected,
                   trailing: entry.selected
                       ? Icon(Icons.check_rounded, color: accent)
@@ -865,6 +1162,7 @@ class _DesktopCompactChipButton extends StatefulWidget {
     required this.leading,
     required this.label,
     required this.onTap,
+    this.detail,
     this.tooltip,
     this.showChevron = true,
     this.maxWidth = 160,
@@ -872,6 +1170,7 @@ class _DesktopCompactChipButton extends StatefulWidget {
 
   final Widget leading;
   final String label;
+  final String? detail;
   final VoidCallback onTap;
   final String? tooltip;
   final bool showChevron;
@@ -938,6 +1237,25 @@ class _DesktopCompactChipButtonState extends State<_DesktopCompactChipButton> {
                     ),
                   ),
                 ),
+                if (widget.detail case final detail?) ...[
+                  const SizedBox(width: 5),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 78),
+                    child: Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isDark
+                            ? const Color(0xffc3a0ff)
+                            : const Color(0xff8545d9),
+                        fontSize: 12.5,
+                        height: 1.15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
                 if (widget.showChevron) ...[
                   const SizedBox(width: 2),
                   Icon(
@@ -964,6 +1282,7 @@ class _ChoiceMenuEntry {
   final String value;
   final String label;
   final String? subtitle;
+  final Widget? leading;
   final bool selected;
   final bool dividerBefore;
 
@@ -971,6 +1290,7 @@ class _ChoiceMenuEntry {
     required this.value,
     required this.label,
     this.subtitle,
+    this.leading,
     this.selected = false,
     this.dividerBefore = false,
   });

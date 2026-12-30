@@ -172,8 +172,8 @@ class _AuthorizeSettingPageState extends State<AuthorizeSettingPage>
             icon: LucideIcons.pictureInPicture2,
             title: context.trLegacy('悬浮窗权限'),
             subtitle: _localeText(
-              zh: '允许小万在其他应用上方显示宠物、半屏聊天和任务提醒。',
-              en: 'Allow Omnibot to show the pet, half-screen chat, and task reminders above other apps.',
+              zh: '允许 Anna 在其他应用上方显示宠物、半屏聊天和任务提醒。',
+              en: 'Allow Anna to show the pet, half-screen chat, and task reminders above other apps.',
             ),
             trailing: _buildPermissionTrailing(
               label: context.trLegacy(_overlayPermission ? '已开启' : '去开启'),
@@ -215,8 +215,8 @@ class _AuthorizeSettingPageState extends State<AuthorizeSettingPage>
               icon: LucideIcons.wifi,
               title: _localeText(zh: '局域网访问', en: 'Local network'),
               subtitle: _localeText(
-                zh: '连接同一网络中的电脑、模型和 MCP 服务，或让电脑访问小万。',
-                en: 'Connect to computers, model providers and MCP services on your network, or access Omnibot from a computer.',
+                zh: '连接同一网络中的电脑、模型和 MCP 服务，或让电脑访问 Anna。',
+                en: 'Connect to computers, model providers and MCP services on your network, or access Anna from a computer.',
               ),
               trailing: _buildPermissionTrailing(
                 label: context.trLegacy(
@@ -232,8 +232,8 @@ class _AuthorizeSettingPageState extends State<AuthorizeSettingPage>
             icon: LucideIcons.folderOpen,
             title: _localeText(zh: '所有文件访问权限', en: 'All files access'),
             subtitle: _localeText(
-              zh: '允许小万访问设备公共存储中的文件与文件夹，用于文件读取、整理和下载等操作。',
-              en: 'Allow Omnibot to read and manage files in shared device storage for file tasks and downloads.',
+              zh: '允许 Anna 访问设备公共存储中的文件与文件夹，用于文件读取、整理和下载等操作。',
+              en: 'Allow Anna to read and manage files in shared device storage for file tasks and downloads.',
             ),
             trailing: _buildPermissionTrailing(
               label: context.trLegacy(_publicStoragePermission ? '已开启' : '去开启'),

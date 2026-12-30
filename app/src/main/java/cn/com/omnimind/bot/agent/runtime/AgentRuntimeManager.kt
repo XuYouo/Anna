@@ -3799,7 +3799,7 @@ internal fun buildOpenCodeConfigJson(
         OpenAiWireApi.isResponses(wireApi) -> "@opencode/ai/providers/openai-compatible/responses"
         else -> "@opencode/ai/providers/openai-compatible"
     })
-    provider.addProperty("name", "OmniBot Provider")
+    provider.addProperty("name", "Anna Provider")
     val settings = provider.objectOrCreate("settings")
     settings.addProperty("baseURL", baseUrl)
     settings.addProperty("apiKey", "{env:OPENAI_API_KEY}")

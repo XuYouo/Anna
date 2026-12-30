@@ -23,9 +23,9 @@ internal fun buildLocalAgentAcpMcpServers(
     state: McpServerState,
 ): List<McpServer> {
     if (!supportsHttp) return emptyList()
-    require(state.running) { "Omnibot MCP server is not running." }
-    require(state.port in 1..65535) { "Omnibot MCP server port is invalid." }
-    require(state.token.isNotBlank()) { "Omnibot MCP server token is missing." }
+    require(state.running) { "Anna MCP server is not running." }
+    require(state.port in 1..65535) { "Anna MCP server port is invalid." }
+    require(state.token.isNotBlank()) { "Anna MCP server token is missing." }
     return listOf(
         McpServer.Http(
             name = LOCAL_AGENT_MCP_SERVER_NAME,
@@ -113,9 +113,9 @@ internal fun buildConfiguredRemoteAcpMcpServers(
 internal fun buildEnvironmentMcpBinding(
     state: McpServerState,
 ): Map<String, String> {
-    require(state.running) { "Omnibot MCP server is not running." }
-    require(state.port in 1..65535) { "Omnibot MCP server port is invalid." }
-    require(state.token.isNotBlank()) { "Omnibot MCP server token is missing." }
+    require(state.running) { "Anna MCP server is not running." }
+    require(state.port in 1..65535) { "Anna MCP server port is invalid." }
+    require(state.token.isNotBlank()) { "Anna MCP server token is missing." }
     return mapOf(
         "OMNIBOT_MCP_URL" to localAgentMcpUrl(state),
         "OMNIBOT_MCP_TOKEN" to state.token,

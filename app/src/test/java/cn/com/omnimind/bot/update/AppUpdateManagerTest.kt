@@ -187,27 +187,21 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun selectPreferredApkAssetPrefersEditionAndKnownPrefixes() {
+    fun selectPreferredApkAssetPrefersAnnaEdition() {
         val assets = listOf(
             ReleaseAsset("other.apk", "https://example.com/other.apk"),
             ReleaseAsset("Anna-v0.4.0.apk", "https://example.com/Anna-v0.4.0.apk"),
         )
         assertEquals("Anna-v0.4.0.apk", AppUpdateManager.selectPreferredApkAsset(assets)?.name)
 
-        val openOmni = listOf(
-            ReleaseAsset("random.apk", "https://example.com/random.apk"),
-            ReleaseAsset("OpenOmniBot-v0.4.0.apk", "https://example.com/OpenOmniBot-v0.4.0.apk"),
-        )
-        assertEquals("OpenOmniBot-v0.4.0.apk", AppUpdateManager.selectPreferredApkAsset(openOmni)?.name)
-
         val edition = listOf(
-            ReleaseAsset("OpenOmniBot-v0.4.0-standard.apk", "https://example.com/std.apk"),
-            ReleaseAsset("OpenOmniBot-v0.4.0-enterprise.apk", "https://example.com/ent.apk"),
+            ReleaseAsset("Anna-v0.4.0-standard.apk", "https://example.com/std.apk"),
+            ReleaseAsset("Anna-v0.4.0-enterprise.apk", "https://example.com/ent.apk"),
         )
-        assertEquals("OpenOmniBot-v0.4.0-standard.apk", AppUpdateManager.selectPreferredApkAsset(edition)?.name)
+        assertEquals("Anna-v0.4.0-standard.apk", AppUpdateManager.selectPreferredApkAsset(edition)?.name)
         assertNull(
             AppUpdateManager.selectPreferredApkAsset(
-                listOf(ReleaseAsset("OpenOmniBot-v0.4.0-enterprise.apk", "https://example.com/ent.apk")),
+                listOf(ReleaseAsset("Anna-v0.4.0-enterprise.apk", "https://example.com/ent.apk")),
                 "standard"
             )
         )
@@ -291,7 +285,7 @@ class AppUpdateManagerTest {
             assertEquals(1, recorded.requestUrl?.queryParameterNames?.size)
             assertEquals("application/vnd.github+json", recorded.getHeader("Accept"))
             assertEquals("2022-11-28", recorded.getHeader("X-GitHub-Api-Version"))
-            assertEquals("OpenOmniBot-App", recorded.getHeader("User-Agent"))
+            assertEquals("Anna-App", recorded.getHeader("User-Agent"))
 
             val cached = AppUpdateManager.checkNow(
                 context = context,

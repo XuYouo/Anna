@@ -109,11 +109,11 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="@string/omni_app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.OmnibotApp">
+        android:theme="@style/Theme.Anna">
         <activity
             android:name=".agent.personal.PersonalContextAccessActivity"
             android:exported="false"
-            android:theme="@style/Theme.OmnibotApp.Permission" />
+            android:theme="@style/Theme.Anna.Permission" />
         <service
             android:name=".agent.personal.PersonalNotificationListener"
             android:label="@string/personal_context_notification_access"
@@ -131,7 +131,7 @@
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash">
+            android:theme="@style/Theme.Anna.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -140,13 +140,13 @@
 
         <!-- 可选桌面图标与开屏动画入口 -->
         <activity
-            android:name=".activity.LauncherDotActivity"
+            android:name=".activity.LauncherCobaltActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_dot"
-            android:roundIcon="@mipmap/ic_launcher_dot_round"
+            android:icon="@mipmap/ic_launcher_cobalt"
+            android:roundIcon="@mipmap/ic_launcher_cobalt_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash.Dot">
+            android:theme="@style/Theme.Anna.Splash.Cobalt">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -154,13 +154,13 @@
         </activity>
 
         <activity
-            android:name=".activity.LauncherCursorActivity"
+            android:name=".activity.LauncherCamelliaActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_cursor"
-            android:roundIcon="@mipmap/ic_launcher_cursor_round"
+            android:icon="@mipmap/ic_launcher_camellia"
+            android:roundIcon="@mipmap/ic_launcher_camellia_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash.Cursor">
+            android:theme="@style/Theme.Anna.Splash.Camellia">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -168,13 +168,13 @@
         </activity>
 
         <activity
-            android:name=".activity.LauncherWaveActivity"
+            android:name=".activity.LauncherPaperActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_wave"
-            android:roundIcon="@mipmap/ic_launcher_wave_round"
+            android:icon="@mipmap/ic_launcher_paper"
+            android:roundIcon="@mipmap/ic_launcher_paper_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash.Wave">
+            android:theme="@style/Theme.Anna.Splash.Paper">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -182,13 +182,13 @@
         </activity>
 
         <activity
-            android:name=".activity.LauncherOpenActivity"
+            android:name=".activity.LauncherMintActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_open"
-            android:roundIcon="@mipmap/ic_launcher_open_round"
+            android:icon="@mipmap/ic_launcher_mint"
+            android:roundIcon="@mipmap/ic_launcher_mint_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash.Open">
+            android:theme="@style/Theme.Anna.Splash.Mint">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -196,13 +196,13 @@
         </activity>
 
         <activity
-            android:name=".activity.LauncherClassicActivity"
+            android:name=".activity.LauncherOrbitActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_classic"
-            android:roundIcon="@mipmap/ic_launcher_classic_round"
+            android:icon="@mipmap/ic_launcher_orbit"
+            android:roundIcon="@mipmap/ic_launcher_orbit_round"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.OmnibotApp.Splash.Classic">
+            android:theme="@style/Theme.Anna.Splash.Orbit">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -216,7 +216,7 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:configChanges="uiMode|orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|fontScale|density"
-            android:theme="@style/Theme.OmnibotApp.Splash"
+            android:theme="@style/Theme.Anna.Splash"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
@@ -224,18 +224,18 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.OmnibotApp.BottomSheet"
+            android:theme="@style/Theme.Anna.BottomSheet"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".activity.QuickLogWidgetSettingsActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.OmnibotApp.BottomSheet" />
+            android:theme="@style/Theme.Anna.BottomSheet" />
         <activity
             android:name=".activity.QuickLogWidgetBridgeActivity"
             android:exported="true"
-            android:theme="@style/Theme.OmnibotApp.Transparent"
+            android:theme="@style/Theme.Anna.Transparent"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="" />
@@ -244,7 +244,7 @@
             android:name=".activity.HtmlPreviewActivity"
             android:exported="false"
             android:hardwareAccelerated="true"
-            android:theme="@style/Theme.OmnibotApp"
+            android:theme="@style/Theme.Anna"
             android:windowSoftInputMode="adjustResize" />
 
         <receiver
@@ -329,7 +329,7 @@
         <activity
             android:name="cn.com.omnimind.bot.agent.BrowserFileChooserRequestActivity"
             android:exported="false"
-            android:theme="@style/Theme.OmnibotApp.Transparent"
+            android:theme="@style/Theme.Anna.Transparent"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="" />
@@ -337,7 +337,7 @@
         <activity
             android:name=".activity.McpFileReceiverActivity"
             android:exported="true"
-            android:theme="@style/Theme.OmnibotApp.Transparent"
+            android:theme="@style/Theme.Anna.Transparent"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:noHistory="true">

@@ -107,7 +107,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Omnibot'), findsOneWidget);
+      expect(find.text('Anna'), findsOneWidget);
       expect(find.text('应用项目'), findsOneWidget);
       expect(find.text('置顶会话'), findsOneWidget);
       expect(find.text('普通会话'), findsOneWidget);

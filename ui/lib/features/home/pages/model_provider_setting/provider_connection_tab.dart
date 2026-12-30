@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/services/model_provider_config_service.dart';
-import 'package:ui/services/model_vendor_catalog.dart';
+import 'package:ui/widgets/provider_preset_strip.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/utils/ui.dart';
@@ -251,22 +251,11 @@ class ProviderConnectionTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var i = 0; i < kProviderPresets.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                _PresetChip(
-                  preset: kProviderPresets[i],
-                  selected: kProviderPresets[i].value == selectedPreset.value,
-                  english: english,
-                  enabled: !readOnly && !isBusy,
-                  onTap: () => onSelectPreset(kProviderPresets[i].value),
-                ),
-              ],
-            ],
-          ),
+        ProviderPresetStrip(
+          selectedValue: selectedPreset.value,
+          english: english,
+          enabled: !readOnly && !isBusy,
+          onSelected: (item) => onSelectPreset(item.value),
         ),
       ],
     );
@@ -276,9 +265,6 @@ class ProviderConnectionTab extends StatelessWidget {
     final palette = context.omniPalette;
     final english = _isEnglish(context);
     final enabled = !readOnly && !isBusy;
-    final vendor = selectedPreset.vendorKey != null
-        ? ModelVendorCatalog.byKey(selectedPreset.vendorKey)
-        : null;
 
     return Row(
       children: [
@@ -325,7 +311,7 @@ class ProviderConnectionTab extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          ProviderVendorIcon(vendor: vendor, size: 16),
+                          ProviderVendorIcon.preset(selectedPreset),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
@@ -865,70 +851,6 @@ class ProviderConnectionTab extends StatelessWidget {
           _buildAdvancedSection(context),
         ],
       ],
-    );
-  }
-}
-
-class _PresetChip extends StatelessWidget {
-  const _PresetChip({
-    required this.preset,
-    required this.selected,
-    required this.english,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final ProviderPresetOption preset;
-  final bool selected;
-  final bool english;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.omniPalette;
-    final vendor = preset.vendorKey != null
-        ? ModelVendorCatalog.byKey(preset.vendorKey)
-        : null;
-    return Material(
-      color: selected
-          ? palette.accentPrimary.withValues(
-              alpha: context.isDarkTheme ? 0.22 : 0.12,
-            )
-          : palette.surfaceSecondary,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        key: Key('provider-preset-chip-${preset.value}'),
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected
-                  ? palette.accentPrimary.withValues(alpha: 0.7)
-                  : palette.borderSubtle,
-              width: selected ? 1.1 : 0.75,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ProviderVendorIcon(vendor: vendor, size: 14),
-              const SizedBox(width: 6),
-              Text(
-                preset.displayLabel(english: english),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? palette.accentPrimary : palette.textPrimary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

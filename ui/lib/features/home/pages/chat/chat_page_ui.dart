@@ -18,22 +18,29 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
   bool get _showLocalTerminalActions =>
       !(_activeMode == ChatPageMode.normal && _isPureChatSelected);
 
-  String? get _composerModelLabel {
-    if (_activeMode == ChatPageMode.agent) {
-      return _activeAgentModelId ??
-          (_usesSharedProviderModel(_activeAcpAgentId)
-              ? _activeNormalChatModelId
-              : null);
-    }
-    return (_showConversationModelMentionChip
-            ? _activeConversationModelOverrideSelection?.modelId
-            : null) ??
-        _activeNormalChatModelId;
-  }
-
   Widget _buildAcpConfigButton() {
     final generation = _conversationTargetRequestId;
     final agentId = _activeAcpAgentId;
+    final isAgent = _activeMode == ChatPageMode.agent;
+    final shared = _usesSharedProviderModel(agentId);
+    final override = !isAgent && _showConversationModelMentionChip
+        ? _activeConversationModelOverrideSelection
+        : null;
+    final selection = isAgent && !shared
+        ? null
+        : override ?? _activeDispatchSceneSelection;
+    final profile = selection == null
+        ? null
+        : _modelProviderProfiles
+              .where((item) => item.id == selection.providerProfileId)
+              .firstOrNull;
+    final brand = profile == null
+        ? null
+        : ModelVendorCatalog.providerBrand(
+            sourceType: profile.sourceType,
+            name: profile.name,
+            baseUrl: profile.baseUrl,
+          );
     int? targetConversationId = _currentConversationId;
     bool isCurrent() => mounted && generation == _conversationTargetRequestId;
     Future<Map<String, dynamic>> read({bool refreshConfig = false}) async {
@@ -50,14 +57,14 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
       key: _acpConfigButtonKey,
       presentationIdentity: generation,
       isRunning: _isAiResponding,
-      modelLabel: _composerModelLabel,
+      modelLabel: (isAgent ? _activeAgentModelId : null) ?? selection?.modelId,
+      fallbackBrand:
+          brand ?? (isAgent ? ModelBrand.forAgent(agentId ?? '') : null),
       onVisibilityChanged: (visible) {
         _chatInputAreaKey.currentState?.setAuxiliaryPopupVisible(visible);
         _onPopupVisibilityChanged(visible);
       },
-      configureModel: _usesSharedProviderModel(agentId)
-          ? _openConversationModelSelector
-          : null,
+      configureModel: shared ? _openConversationModelSelector : null,
       load: () => read(),
       refresh: () => read(refreshConfig: true),
       write: (sessionId, configId, value) async {

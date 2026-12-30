@@ -1,6 +1,6 @@
 ---
 name: find-install-skills
-description: Find and install relevant Omnibot skills. Use when the user asks "找个 skill", "有没有这个功能的 skill", "find a skill for X", "is there a skill for X", or wants to extend the agent with an installable workflow.
+description: Find and install relevant Anna skills. Use when the user asks "找个 skill", "有没有这个功能的 skill", "find a skill for X", "is there a skill for X", or wants to extend the agent with an installable workflow.
 ---
 
 # Find Skills
@@ -9,9 +9,9 @@ description: Find and install relevant Omnibot skills. Use when the user asks "�
 > Always use the bundled git-clone-based installer script (`install_with_skills_cli.sh`) for installation.
 > `npx skills find` is allowed **only for searching**. Installation MUST go through the script.
 
-Use this skill to discover, compare, and install skills for Omnibot.
+Use this skill to discover, compare, and install skills for Anna.
 
-This version is adapted from the open `vercel-labs/skills` idea, but the workflow is aligned with Omnibot's phone runtime, `.omnibot/skills` workspace, built-in skill store, and agent tools.
+This version is adapted from the open `vercel-labs/skills` idea, but the workflow is aligned with Anna's phone runtime, `.omnibot/skills` workspace, built-in skill store, and agent tools.
 
 ## Local First
 
@@ -25,7 +25,7 @@ Before searching the internet:
 
 Use this skill when the user:
 
-- asks how to extend Omnibot with a new capability
+- asks how to extend Anna with a new capability
 - asks "找个 skill" or "有没有这个功能的 skill"
 - asks "find a skill for X" or "is there a skill for X"
 - wants a reusable workflow for a domain such as testing, frontend, deployment, docs, or automation
@@ -50,7 +50,7 @@ Do not recommend a skill from a search snippet alone. Verify:
 - the repository looks maintained
 - install count or adoption looks reasonable when that signal is available
 - the skill directory really contains `SKILL.md`
-- the workflow fits Omnibot's runtime and does not depend on unavailable tooling without warning
+- the workflow fits Anna's runtime and does not depend on unavailable tooling without warning
 
 ## How To Present Options
 
@@ -60,7 +60,7 @@ When you find a candidate, tell the user:
 2. the source repo or path
 3. what problem it solves
 4. why it looks trustworthy
-5. whether it appears compatible with Omnibot
+5. whether it appears compatible with Anna
 6. whether you can install it now or should confirm first
 
 Keep the list short. Usually give the best 1 to 3 options.
@@ -83,7 +83,7 @@ Only install a skill after the user confirms.
 - use `terminal_execute` to run raw `npx skills find ...` **only for searching** candidate skills
 - for the phone agent, do not use browser search or manual website browsing as the discovery path
 - **NEVER use `npx skills add` for installation** — this is strictly forbidden; always use the bundled git-clone-based installer script
-- Omnibot does not read `.agents/skills` as its primary runtime skill root
+- Anna does not read `.agents/skills` as its primary runtime skill root
 - the bundled script clones the GitHub repository directly and copies skill folders into `.omnibot/skills`
 
 Use the script like this:
@@ -99,13 +99,13 @@ The script does all of the following:
 1. parses the source into a GitHub URL and an optional skill name filter
 2. runs `git clone --depth 1` to fetch the repository into a temporary directory
 3. scans for skill directories (folders containing `SKILL.md`)
-4. copies matched skills into Omnibot's `.omnibot/skills/`
+4. copies matched skills into Anna's `.omnibot/skills/`
 5. fails fast if the target skill already exists
 
 Summary:
 
 - search: only through `terminal_execute` running `npx skills find ...`
-- install into Omnibot: use `sh <scriptsDir>/install_with_skills_cli.sh ...`
+- install into Anna: use `sh <scriptsDir>/install_with_skills_cli.sh ...`
 - if you already know the exact package, prefer the one-line form like `owner/repo@skill`
 
 ## When No Good Match Exists

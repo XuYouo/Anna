@@ -1,4 +1,4 @@
-# Pi ACP for OmniBot
+# Pi ACP for Anna
 
 This adapter exposes Pi's official **1.4.0 SDK** through ACP v1 over stdio. It
 runs in the Android terminal and in the macOS workbench (Node **22.19+**).
@@ -46,7 +46,7 @@ action after updating the app; checking for updates does not replace the launche
 
 ## Ownership
 
-- OmniBot owns Conversation history, logical turn identity, Provider selection
+- Anna owns Conversation history, logical turn identity, Provider selection
   and the shared ACP reducer. This package does not create another host event
   protocol or retry a prompt.
 - One ACP session owns one Pi `AgentSession`, model registry snapshot, and MCP extension. Pi owns the
@@ -60,7 +60,7 @@ action after updating the app; checking for updates does not replace the launche
   low-level `agent_end` is not ACP completion. Errors belong to the request;
   cancellation calls Pi `abort()`, unblocks pending permissions and settles the
   same request. Agent-level and provider-level transport retries are disabled.
-- Every tool passes through ACP `session/request_permission`. OmniBot's existing
+- Every tool passes through ACP `session/request_permission`. Anna's existing
   selected permission policy decides whether to prompt or allow automatically.
 - Closing aborts active work, emits Pi's `session_shutdown` extension hook,
   closes MCP connections and disposes the session. It retains the session file.
@@ -128,7 +128,7 @@ session, with direct tool exposure. HTTP headers and stdio environment values
 remain literal values, not Pi configuration interpolation or shell commands.
 Server names are normalized deterministically to Pi's namespace requirements.
 This does not write global `mcp.json`. The adapter advertises Streamable HTTP,
-not legacy SSE. OmniBot's MCP server retains ownership of phone permissions and
+not legacy SSE. Anna's MCP server retains ownership of phone permissions and
 plugin/tool capabilities.
 
 ## Supported surface and verification

@@ -63,6 +63,8 @@ class PhoneBridge extends ChangeNotifier {
   PhoneBridge({
     String? tailnetBinaryPath,
     String? tailnetStateDir,
+    this.startupTimeout = const Duration(seconds: 45),
+    this.proxyEnvironment,
     @visibleForTesting Future<void> Function()? debugStartGate,
   }) : _tailnetBinaryPath = tailnetBinaryPath,
        _tailnetStateDir = tailnetStateDir,
@@ -70,6 +72,9 @@ class PhoneBridge extends ChangeNotifier {
 
   final String? _tailnetBinaryPath;
   final String? _tailnetStateDir;
+  final Future<Map<String, String>> Function()? proxyEnvironment;
+  final Duration startupTimeout;
+  Timer? _startupTimer;
 
   /// Test-only: awaited between the server and sidecar startup so lifecycle
   /// races can be exercised deterministically.
@@ -110,7 +115,7 @@ class PhoneBridge extends ChangeNotifier {
     required String cwd,
     required String executable,
     required List<String> args,
-    String hostname = 'omnibot-mac',
+    String hostname = 'anna-mac',
     StartDesktopAgentFn? spawnAgent,
     String? providerId,
   }) async {
@@ -121,7 +126,7 @@ class PhoneBridge extends ChangeNotifier {
     _cwd = cwd;
     _providerId = providerId;
     _args = List<String>.of(args);
-    _setStatus(const PhoneBridgeStatus(phase: PhoneBridgePhase.starting));
+    _setStatus(PhoneBridgeStatus(phase: PhoneBridgePhase.starting, cwd: cwd));
 
     final token = generateBridgeToken();
     final BridgeServer server;
@@ -163,6 +168,7 @@ class PhoneBridge extends ChangeNotifier {
     final sidecar = TailnetSidecar(
       binaryPath: _tailnetBinaryPath,
       stateDir: _tailnetStateDir,
+      proxyEnvironment: proxyEnvironment,
     );
     // The subscription is registered before the sidecar exists and carries
     // this start's generation; a failed sidecar start tears it down again.
@@ -170,6 +176,19 @@ class PhoneBridge extends ChangeNotifier {
       (event) => _onSidecarEvent(generation, event),
     );
     _sidecar = sidecar;
+    _startupTimer = Timer(startupTimeout, () {
+      if (generation != _generation ||
+          _status.phase != PhoneBridgePhase.starting) {
+        return;
+      }
+      _onSidecarEvent(
+        generation,
+        const TailnetSidecarEvent(
+          phase: TailnetSidecarPhase.error,
+          message: '连接 Tailscale 超时，请检查网络和系统代理后重试。',
+        ),
+      );
+    });
     try {
       await sidecar.start(targetPort: server.port, hostname: hostname);
     } catch (error) {
@@ -205,6 +224,8 @@ class PhoneBridge extends ChangeNotifier {
   /// call concurrently and repeatedly: every field is nulled before its
   /// async close so a racing teardown sees nothing left to do.
   Future<void> _teardown() async {
+    _startupTimer?.cancel();
+    _startupTimer = null;
     final events = _sidecarEvents;
     _sidecarEvents = null;
     final sidecar = _sidecar;
@@ -285,6 +306,10 @@ class PhoneBridge extends ChangeNotifier {
   }
 
   void _setStatus(PhoneBridgeStatus status) {
+    if (status.phase != PhoneBridgePhase.starting) {
+      _startupTimer?.cancel();
+      _startupTimer = null;
+    }
     _status = status;
     _notify();
   }

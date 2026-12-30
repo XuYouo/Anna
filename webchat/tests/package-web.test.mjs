@@ -178,7 +178,7 @@ test('release --skip-build stages only a matching APK/ZIP pair and retains the l
   write(release, readFileSync(fileURLToPath(new URL('../../scripts/build-local-release.sh', import.meta.url))));
   const files = join(f.root, 'fixtures');
   const output = dirname(f.zip);
-  const apk = join(output, 'OpenOmniBot-ref-v9-standard.apk');
+  const apk = join(output, 'Anna-ref-v9-standard.apk');
   const manifest = join(output, 'manifest.txt');
   write(join(files, 'assets/webchat-bundle.json'), readFileSync(f.descriptor));
   write(join(files, 'assets/flutter_assets', image), 'shared');
@@ -189,7 +189,7 @@ test('release --skip-build stages only a matching APK/ZIP pair and retains the l
   stage();
   const valid = readFileSync(manifest, 'utf8');
   assert(valid.includes('asset=webchat.zip sha256=' + metadata.sha256 + ' size=' + metadata.size));
-  assert(valid.includes('asset=OpenOmniBot-ref-v9-standard.apk sha256='));
+  assert(valid.includes('asset=Anna-ref-v9-standard.apk sha256='));
   assert(readFileSync(f.zip + '.sha256', 'utf8').includes(metadata.sha256));
   assert.throws(() => stage({ GITHUB_REPOSITORY: 'example/other' }), /does not match the APK/);
   stage({ WEBCHAT_BUNDLE_URL: 'https://example.org/mirror.zip' });

@@ -4,11 +4,11 @@ import Security
 /// The Flutter channel handles opaque provider grants. Preferences, the CLI
 /// argument list and conversation snapshots never contain the grant.
 enum ProviderKeychain {
-  private static let queue = DispatchQueue(label: "com.omnimind.omnibot.providerKeychain")
+  private static let queue = DispatchQueue(label: "com.xuyouo.anna.macos.providerKeychain")
 
   static func register(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "com.omnimind.omnibot.macos/provider", binaryMessenger: messenger
+      name: "com.xuyouo.anna.macos/provider", binaryMessenger: messenger
     )
     channel.setMethodCallHandler { call, result in
       guard let args = call.arguments as? [String: String],
@@ -20,7 +20,7 @@ enum ProviderKeychain {
       queue.async {
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
-          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "com.omnimind.omnibot.macos") + ".providers",
+          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "com.xuyouo.anna.macos") + ".providers",
           kSecAttrAccount as String: id
         ]
         var status: OSStatus

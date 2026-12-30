@@ -82,9 +82,7 @@ class DesktopNodeRuntime extends ChangeNotifier {
     if (home == null || !home.startsWith('/')) {
       throw StateError('找不到用户目录，请在本机安装 Node.js $minimumVersion 或更新版');
     }
-    return Directory(
-      '$home/Library/Application Support/com.omnimind.omnibot.macos/Runtimes',
-    );
+    return Directory('$home/$desktopSupportPath/Runtimes');
   }
 
   String get _nodePath => '${_base.path}/${artifact.name}/bin/node';

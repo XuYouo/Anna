@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.OmnibotApp" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Anna" parent="android:Theme.Material.NoActionBar">
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 
-    <style name="Theme.OmnibotApp.Splash" parent="Theme.OmnibotApp.Splash.Dark" />
-    <style name="Theme.OmnibotApp.Splash.Dot" parent="Theme.OmnibotApp.Splash.Dot.Dark" />
-    <style name="Theme.OmnibotApp.Splash.Cursor" parent="Theme.OmnibotApp.Splash.Cursor.Dark" />
-    <style name="Theme.OmnibotApp.Splash.Wave" parent="Theme.OmnibotApp.Splash.Wave.Dark" />
-    <style name="Theme.OmnibotApp.Splash.Open" parent="Theme.OmnibotApp.Splash.Open.Dark" />
-    <style name="Theme.OmnibotApp.Splash.Classic" parent="Theme.OmnibotApp.Splash.Classic.Dark" />
+    <style name="Theme.Anna.Splash" parent="Theme.Anna.Splash.Dark" />
+    <style name="Theme.Anna.Splash.Cobalt" parent="Theme.Anna.Splash.Cobalt.Dark" />
+    <style name="Theme.Anna.Splash.Camellia" parent="Theme.Anna.Splash.Camellia.Dark" />
+    <style name="Theme.Anna.Splash.Paper" parent="Theme.Anna.Splash.Paper.Dark" />
+    <style name="Theme.Anna.Splash.Mint" parent="Theme.Anna.Splash.Mint.Dark" />
+    <style name="Theme.Anna.Splash.Orbit" parent="Theme.Anna.Splash.Orbit.Dark" />
 
 </resources>

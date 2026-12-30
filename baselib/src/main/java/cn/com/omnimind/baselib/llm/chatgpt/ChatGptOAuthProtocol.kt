@@ -58,7 +58,7 @@ internal object ChatGptOAuthProtocol {
             .addQueryParameter("code_challenge_method", "S256")
             .addQueryParameter("code_challenge", challenge(verifier))
             .apply {
-                if (registration == null) addQueryParameter("agent_name_hint", "OmniBot")
+                if (registration == null) addQueryParameter("agent_name_hint", "Anna")
                 registration?.email?.takeIf(String::isNotBlank)?.let {
                     addQueryParameter("login_hint", it)
                 }

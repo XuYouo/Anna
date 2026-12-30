@@ -10,6 +10,8 @@ import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
 class DesktopSchedulePage extends StatefulWidget {
@@ -48,7 +50,6 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
     super.dispose();
   }
 
-  bool _choosingProject = false;
   Future<void> _edit({
     DesktopSchedule? task,
     String? sourceId,
@@ -56,19 +57,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
     String? prompt,
     DesktopTiming? time,
   }) async {
-    if (_editing || _choosingProject) return;
-    if (c.projects.isEmpty && task == null) {
-      setState(() => _choosingProject = true);
-      try {
-        final path = await c.openDirectoryFlow(createConversationAfter: false);
-        if (!mounted || path == null) return;
-      } catch (e) {
-        if (mounted) setState(() => error = workbenchError(e));
-        return;
-      } finally {
-        if (mounted) setState(() => _choosingProject = false);
-      }
-    }
+    if (_editing) return;
     setState(() {
       error = null;
       _original = task;
@@ -86,7 +75,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
     String? title,
     DesktopTiming? timing,
   }) {
-    if (_editing || _choosingProject || c.projects.isEmpty) {
+    if (_editing) {
       return Future.value(false);
     }
     _edit(sourceId: sourceId, title: title, prompt: prompt, time: timing);
@@ -154,7 +143,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
           translateText: false,
           icon: job.enabled ? LucideIcons.clock3 : LucideIcons.alarmClockOff,
           subtitle:
-              '${job.timing.label} · ${target?.title ?? desktopProjectDisplayName(job.cwd)}',
+              '${job.timing.label} · ${target?.title ?? (job.cwd.isEmpty ? '无项目' : desktopProjectDisplayName(job.cwd))}',
           bottomNote: [
             if (job.enabled && job.next != null)
               '下次 ${desktopDate(job.next!)}'
@@ -217,14 +206,34 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(
-                  [
-                    job.destination.label,
-                    if (job.worktree) '独立工作树',
-                    if (job.modelId != null) job.modelId!,
-                    job.cwd,
-                  ].join(' · '),
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                Row(
+                  children: [
+                    if (job.modelId case final id?)
+                      ProviderVendorIcon.model(
+                        id,
+                        fallbackAgentId: job.presetId,
+                        size: 14,
+                      )
+                    else
+                      AgentBrandIcon(agentId: job.presetId, size: 14),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        [
+                          job.destination.label,
+                          if (job.worktree) '独立工作树',
+                          if (job.modelId != null) job.modelId!,
+                          job.cwd.isEmpty || target?.projectless == true
+                              ? '无项目'
+                              : job.cwd,
+                        ].join(' · '),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 for (final run in job.runs)
                   OmniSettingsTile(
@@ -295,7 +304,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
         actions: [
           FilledButton.icon(
             key: const ValueKey('new-schedule'),
-            onPressed: _choosingProject ? null : () => _edit(),
+            onPressed: () => _edit(),
             icon: const Icon(LucideIcons.plus, size: 15),
             label: const Text('新建任务'),
           ),
@@ -309,7 +318,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 20),
                   child: Text(
-                    '新建任务或使用模板时，请选择智能体工作的项目目录。',
+                    '未选择项目时，每次新建会话都会使用独立目录。',
                     style: TextStyle(
                       fontSize: 13,
                       color: palette.textSecondary,
@@ -468,7 +477,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   late DesktopRepeat repeat = initial?.repeat ?? DesktopRepeat.daily;
   late DesktopDestination destination =
       original?.destination ?? DesktopDestination.separate;
-  late String cwd = original?.cwd ?? source?.cwd ?? c.projects.first.cwd;
+  late String cwd = original?.destination == DesktopDestination.separate
+      ? original!.cwd
+      : source?.projectless == false
+      ? source!.cwd
+      : c.newChatCwd ?? '';
   late String presetId =
       original?.presetId ?? source?.presetId ?? c.defaultPresetId;
   late String? threadId = original?.threadId ?? source?.id;
@@ -567,8 +580,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     String label,
     T? value,
     Map<T, String> values,
-    ValueChanged<T> set,
-  ) {
+    ValueChanged<T> set, {
+    Widget? Function(T)? leading,
+    String? searchHint,
+  }) {
     final selected = values.containsKey(value) ? value : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -585,30 +600,25 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
             ),
           ),
           Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<T>(
-                value: selected,
-                hint: const Text('请选择'),
-                isDense: true,
-                isExpanded: true,
-                menuMaxHeight: 340,
-                borderRadius: BorderRadius.circular(12),
-                items: [
-                  for (final entry in values.entries)
-                    DropdownMenuItem(
-                      value: entry.key,
-                      child: Text(
-                        entry.value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => set(v));
-                },
-              ),
+            child: OmniSettingsDropdown<T?>(
+              value: selected,
+              hint: '请选择',
+              maxWidth: double.infinity,
+              compact: true,
+              menuMaxWidth: 430,
+              showSelectedLeading: leading != null,
+              searchHint: searchHint,
+              options: [
+                for (final entry in values.entries)
+                  OmniSettingsOption(
+                    value: entry.key,
+                    label: entry.value,
+                    leading: leading?.call(entry.key),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => set(v));
+              },
             ),
           ),
         ],
@@ -619,11 +629,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   @override
   Widget build(BuildContext context) {
     final current = c.recordById(threadId);
-    final models =
-        c.providerFor(presetId)?.models ??
-        (current?.presetId == presetId
-            ? c.modelOptionsFor(current!.id).map((o) => o.id).toList()
-            : const <String>[]);
+    final models = c.modelsFor(
+      presetId,
+      conversationId: current?.presetId == presetId ? current?.id : null,
+    );
     return DesktopDetailPane(
       title: original == null ? '新建定时任务' : '编辑定时任务',
       error: error,
@@ -700,16 +709,26 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
           if (destination != DesktopDestination.separate)
             _pick('会话', threadId, {
               for (final t in c.conversations.where((t) => !t.archived))
-                t.id: '${desktopProjectDisplayName(t.cwd)} · ${t.title}',
+                t.id:
+                    '${t.projectless ? '无项目' : desktopProjectDisplayName(t.cwd)} · ${t.title}',
             }, (v) => threadId = v)
           else ...[
             Row(
               children: [
                 Expanded(
-                  child: _pick('项目', cwd, {
-                    cwd: cwd,
-                    for (final p in c.projects) p.cwd: '${p.name} · ${p.cwd}',
-                  }, (v) => cwd = v),
+                  child: _pick(
+                    '项目',
+                    cwd,
+                    {
+                      '': '无项目 · 每个会话使用独立目录',
+                      if (cwd.isNotEmpty) cwd: cwd,
+                      for (final p in c.projects) p.cwd: '${p.name} · ${p.cwd}',
+                    },
+                    (v) {
+                      cwd = v;
+                      if (v.isEmpty) tree = false;
+                    },
+                  ),
                 ),
                 IconButton(
                   tooltip: '选择其他项目目录',
@@ -719,9 +738,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                       ? null
                       : () async {
                           try {
-                            final directory = await c.openDirectoryFlow(
-                              createConversationAfter: false,
-                            );
+                            final directory = await c.openDirectoryFlow();
                             if (mounted && directory != null) {
                               setState(() {
                                 cwd = directory;
@@ -743,28 +760,44 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
               {for (final p in c.presetsOrderedByAvailability) p.id: p.name},
               (v) {
                 presetId = v;
-                model.text = c.providerFor(v)?.models.firstOrNull ?? '';
+                model.text = c.newChatModel(v) ?? '';
               },
+              leading: (id) => AgentBrandIcon(agentId: id, size: 16),
+              searchHint: '搜索提供商',
             ),
             if (models.isEmpty)
               WorkbenchField(model, '模型 ID（留空跟随默认模型）')
             else
-              _pick('模型', model.text, {
-                '': '跟随默认模型',
-                for (final m in models) m: m,
-              }, (v) => model.text = v),
-            OmniSettingsTile(
-              title: '每次新建独立工作树',
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
-              subtitle: '基于已提交的 HEAD，新分支与目录会保留',
-              translateText: false,
-              trailing: OmniSettingsSwitch(
-                compact: true,
-                value: tree,
-                onToggle: (v) => setState(() => tree = v),
+              _pick(
+                '模型',
+                model.text,
+                {
+                  '': '跟随默认模型',
+                  if (model.text.isNotEmpty) model.text: model.text,
+                  for (final m in models) m.id: m.id,
+                },
+                (v) => model.text = v,
+                leading: (id) => id.isEmpty
+                    ? null
+                    : ProviderVendorIcon.model(id, fallbackAgentId: presetId),
+                searchHint: '搜索模型 ID',
               ),
-              showChevron: false,
-            ),
+            if (cwd.isNotEmpty)
+              OmniSettingsTile(
+                title: '每次新建独立工作树',
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 2,
+                  vertical: 12,
+                ),
+                subtitle: '基于已提交的 HEAD，新分支与目录会保留',
+                translateText: false,
+                trailing: OmniSettingsSwitch(
+                  compact: true,
+                  value: tree,
+                  onToggle: (v) => setState(() => tree = v),
+                ),
+                showChevron: false,
+              ),
           ],
         ],
       ),

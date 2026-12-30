@@ -37,6 +37,7 @@ fi
 
 MODE="release"
 SKIP_SIDECAR=0
+PACKAGE_DMG=1
 EXTRA_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -44,6 +45,7 @@ while [ $# -gt 0 ]; do
     --release) MODE="release"; shift ;;
     --profile) MODE="profile"; shift ;;
     --skip-sidecar) SKIP_SIDECAR=1; shift ;;
+    --app-only) PACKAGE_DMG=0; shift ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
 done
@@ -71,7 +73,7 @@ if [ "$MODE" = "profile" ]; then
 else
   CONFIG="$(tr '[:lower:]' '[:upper:]' <<< "${MODE:0:1}")${MODE:1}"
 fi
-APP_BUNDLE="$HOST_DIR/build/macos/Build/Products/$CONFIG/OmniBot.app"
+APP_BUNDLE="$HOST_DIR/build/macos/Build/Products/$CONFIG/Anna.app"
 
 if [ ! -d "$APP_BUNDLE" ]; then
   echo "error: expected app bundle not found: $APP_BUNDLE" >&2
@@ -116,3 +118,8 @@ OMNI_AGENT_NODE="$(command -v node)" "$AGENTS/bin/omnibot-pi-acp" --health
 bash "$SCRIPT_DIR/verify_macos_binaries.sh" "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 echo "[build] Built and verified $APP_BUNDLE"
+
+if [[ "$MODE" = release && "$PACKAGE_DMG" = 1 && "$SKIP_SIDECAR" != 1 &&
+      "${OMNI_ENTRYPOINT:-lib/main.dart}" = lib/main.dart ]]; then
+  bash "$SCRIPT_DIR/package_dmg.sh" "$APP_BUNDLE"
+fi

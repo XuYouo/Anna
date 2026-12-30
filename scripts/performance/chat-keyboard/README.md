@@ -71,7 +71,7 @@ driver 每次触摸前检查独立包仍在前台，切到其他应用即退出�
 
 两个场景均由真实路由打开：
 
-- `empty`：小万 Agent 新会话，无消息。
+- `empty`：Anna 新会话，无消息。
 - `history`：纯聊天会话，首次在独立包生成固定 200 条合成消息，通过现有
   `ConversationService` / `ConversationHistoryService` 保存，再重开。
   使用真实 `ChatMessageList.onLoadMore` 逐页加载，确认 `messages.length == 200` 才采样。

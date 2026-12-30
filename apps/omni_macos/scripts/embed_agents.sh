@@ -7,7 +7,7 @@ host="$(cd "$(dirname "$0")/.." && pwd)"
 pi="$(cd "$host/../../tools/pi-acp" && pwd)"
 cache="$host/build/agent-cache"
 mkdir -p "$cache"
-bundle="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$host/build/macos/Build/Products/Release}/${FULL_PRODUCT_NAME:-OmniBot.app}}"
+bundle="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$host/build/macos/Build/Products/Release}/${FULL_PRODUCT_NAME:-Anna.app}}"
 
 key="$(cat "$host"/agents/{package.json,package-lock.json} "$pi"/{package.json,package-lock.json,tsconfig.json,LICENSE,src/*.ts} "$0" | shasum -a 256 | cut -c1-24)"
 root="$cache/$key"

@@ -297,8 +297,8 @@ staged_release_files() {
   local edition=""
 
   for edition in "${EDITIONS[@]}"; do
-    printf '%s\n' "$OUT_DIR/OpenOmniBot-${SAFE_REF_NAME}-${edition}.apk"
-    printf '%s\n' "$OUT_DIR/OpenOmniBot-${SAFE_REF_NAME}-${edition}.apk.sha256"
+    printf '%s\n' "$OUT_DIR/Anna-${SAFE_REF_NAME}-${edition}.apk"
+    printf '%s\n' "$OUT_DIR/Anna-${SAFE_REF_NAME}-${edition}.apk.sha256"
   done
   printf '%s\n' "$OUT_DIR/webchat.zip" "$OUT_DIR/webchat.zip.sha256"
 }
@@ -654,7 +654,7 @@ for edition in "${EDITIONS[@]}"; do
   task="$(task_for_edition "$edition")"
   flutter_target="$(flutter_target_for_edition "$edition")"
   source_apk="$(apk_path_for_edition "$edition")"
-  artifact_apk="$ARTIFACT_DIR/OpenOmniBot-${edition}.apk"
+  artifact_apk="$ARTIFACT_DIR/Anna-${edition}.apk"
 
   echo "Building $edition release APK with $flutter_target..."
   ./gradlew \
@@ -691,8 +691,8 @@ fi
 mkdir -p "$OUT_DIR"
 
 for edition in "${EDITIONS[@]}"; do
-  source_apk="$ARTIFACT_DIR/OpenOmniBot-${edition}.apk"
-  target_apk="$OUT_DIR/OpenOmniBot-${SAFE_REF_NAME}-${edition}.apk"
+  source_apk="$ARTIFACT_DIR/Anna-${edition}.apk"
+  target_apk="$OUT_DIR/Anna-${SAFE_REF_NAME}-${edition}.apk"
 
   if [[ "$SKIP_BUILD" -eq 1 && -f "$target_apk" ]]; then
     source_apk="$target_apk"

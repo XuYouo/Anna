@@ -56,7 +56,7 @@ class BrowserFileChooserRequestActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setTheme(cn.com.omnimind.baselib.R.style.Theme_OmnibotApp_Permission)
+        setTheme(cn.com.omnimind.baselib.R.style.Theme_Anna_Permission)
         requestId = intent.getStringExtra(BrowserFileChooserCoordinator.requestIdExtra()).orEmpty()
         if (requestId.isBlank()) {
             finishWithCancel()

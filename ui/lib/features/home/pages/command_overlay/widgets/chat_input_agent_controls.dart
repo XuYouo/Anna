@@ -18,7 +18,6 @@ extension _ChatInputAgentControls on _ChatInputAreaStateBase {
     final english = Localizations.localeOf(context).languageCode == 'en';
     final selectedColor = palette.accentPrimary;
     final enabled = settings.hasSelectableModels;
-    final vendor = modelId.isEmpty ? null : ModelVendorCatalog.resolve(modelId);
     final buttonKey = settings.anchorKey ?? _modelPickerButtonKey;
 
     Future<void> openPicker() async {
@@ -59,11 +58,11 @@ extension _ChatInputAgentControls on _ChatInputAreaStateBase {
                       parent: _modelPickerSpinController,
                       curve: Curves.easeOutCubic,
                     ),
-                    child: ProviderVendorIcon(
-                      vendor: vendor,
+                    child: ProviderVendorIcon.model(
+                      modelId,
                       size: compact ? 20 : 22,
                       disabled: !enabled,
-                      forceMonochrome: true,
+                      forceMonochrome: !enabled,
                       monochromeColor: enabled
                           ? selectedColor
                           : palette.textTertiary.withValues(alpha: 0.82),
@@ -84,6 +83,9 @@ extension _ChatInputAgentControls on _ChatInputAreaStateBase {
     final modelId = settings.modelId.trim();
     final effort = settings.reasoningEffort.trim();
     final agentName = settings.agentName.trim();
+    final menuOpen = _composerStateMachine.value.isPopupOpen(
+      ChatComposerPopup.agentRunSettings,
+    );
     final english = Localizations.localeOf(context).languageCode == 'en';
     final selectedColor = palette.accentPrimary;
     final menuTextColor = context.isDarkTheme
@@ -241,21 +243,15 @@ extension _ChatInputAgentControls on _ChatInputAreaStateBase {
                         ),
                       );
                     },
-                    child: Icon(
-                      _composerStateMachine.value.isPopupOpen(
-                            ChatComposerPopup.agentRunSettings,
-                          )
-                          ? LucideIcons.packageOpen
-                          : LucideIcons.package,
+                    child: ProviderVendorIcon.model(
+                      modelId,
+                      fallbackAgentId: agentName,
                       key: ValueKey(
-                        _composerStateMachine.value.isPopupOpen(
-                              ChatComposerPopup.agentRunSettings,
-                            )
-                            ? 'chat-input-agent-run-settings-package-open-icon'
-                            : 'chat-input-agent-run-settings-package-icon',
+                        'chat-input-agent-model-$modelId-$menuOpen',
                       ),
                       size: compact ? 20 : 22,
-                      color: selectedColor,
+                      monochromeColor: menuOpen ? selectedColor : null,
+                      forceMonochrome: menuOpen,
                     ),
                   ),
                 ),

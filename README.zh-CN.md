@@ -1,7 +1,9 @@
 <p align="center">
   <picture>
-    <img alt="OpenOmniBot" src="docs/pic/OmniBot.png" width="50%">
+    <img alt="Anna" src="apps/omni_macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png" width="144">
   </picture>
+  <br>
+  <strong>Anna</strong>
 </p>
 
 <p align="center">
@@ -30,9 +32,9 @@
 |
 </p>
 
-> OmniBot 直接运行在 Android 设备上，将聊天、Agent 工具、本地工作区与系统级集成整合在一个应用中。
+> Anna 将聊天、Agent 工具和本地工作区整合在一个应用中，支持 Android 和 [macOS](docs/macos-workbench.zh-CN.md)。
 
-OmniBot 是一个基于 Android 原生 Kotlin 与 Flutter 构建的端侧 AI Agent。与传统 AI Chat 不同，它关注的是 **从理解 -> 决策 -> 执行 -> 反馈的完整闭环**。
+手机、平板和 Mac 共用 Flutter 界面。打开[应用图标设置](docs/design/README.md)，可以在六套图标之间切换。
 
 <h2 id="core-capabilities">核心能力</h2>
 
@@ -85,7 +87,7 @@ OmniBot 是一个基于 Android 原生 Kotlin 与 Flutter 构建的端侧 AI Age
 
 在“设置 → 应用权限授权 → 个人上下文”逐项开启。AI 使用共享的设备工具按需查询，查询结果可能发送给当前配置的模型，不会自动建立长期记忆。日历与通讯录的读取、写入分别授权；后台查询位置还需单独选择“始终允许”。大致位置及仅选定照片也可使用。
 
-通知访问与接收小万消息通知的开关独立。授权后观察到的通知在本地保留最多 7 天、10000 条，排除系统备份，可手动清空；无法恢复授权前已消失的通知或系统遮蔽的内容。撤销授权后停止记录和查询，聊天记录不受影响。
+通知访问与接收 Anna 消息通知的开关独立。授权后观察到的通知在本地保留最多 7 天、10000 条，排除系统备份，可手动清空；无法恢复授权前已消失的通知或系统遮蔽的内容。撤销授权后停止记录和查询，聊天记录不受影响。
 
 文件查询先返回元数据，读取内容时才导入已有文件收件箱。可通过系统选择器授权文件或文件夹，并在同一入口撤销。短信和通话记录仅支持读取，能否授权取决于安装器和系统限制；不会申请默认短信、电话或助理身份。本功能不需要 Shizuku、root 或无障碍，也不读取其他应用的私有数据库。
 
@@ -99,7 +101,7 @@ Agent 可查询和修改支持的系统开关、显示与声音设置，管理�
 
 ### Skills
 
-你可以直接把 skills 仓库链接发给小万，让她帮你安装。推荐仓库：https://github.com/OpenMinis/MinisSkills
+你可以直接把 skills 仓库链接发给 Anna，让她帮你安装。推荐仓库：https://github.com/OpenMinis/MinisSkills
 
 在技能仓库中可以选择开启或关闭某项技能：
 
@@ -137,7 +139,7 @@ Agent 可查询和修改支持的系统开关、显示与声音设置，管理�
 npx @thuocean/codex-bridge
 ```
 
-在终端交互中选择监听的局域网地址和 token 模式，然后在 OpenOmniBot 的 Codex 设置中扫码连接。更多选项和排障说明见 [codex-bridge README](tools/codex-bridge/README.md)。
+在终端交互中选择监听的局域网地址和 token 模式，然后在 Anna 的 Codex 设置中扫码连接。更多选项和排障说明见 [codex-bridge README](tools/codex-bridge/README.md)。
 
 </details>
 
@@ -214,7 +216,7 @@ export LLMTHU_API_KEY='你的密钥'
 
 <h2 id="architecture">架构概览</h2>
 ```text
-OpenOmniBot/
+Anna/
 ├── app/                        # Android 主宿主模块：入口、Agent 编排、系统能力、MCP、前台服务
 ├── ui/                         # Flutter Android UI 模块：聊天、设置、任务和记忆
 ├── webchat/                    # Flutter WebUI 构建与下载包测试，界面源码位于 ui/lib
@@ -226,11 +228,11 @@ OpenOmniBot/
 
 <h2 id="license">许可证</h2>
 
-OpenOmniBot 采用 [GNU Affero General Public License 第 3 版](LICENSE)（`AGPL-3.0-only`）。第三方代码保留原许可证，详见[第三方声明](docs/third-party/)。
+Anna 采用 [GNU Affero General Public License 第 3 版](LICENSE)（`AGPL-3.0-only`）。第三方代码保留原许可证，详见[第三方声明](docs/third-party/)。
 
 <h2 id="community">其他</h2>
 
-感谢 [LINUX.DO](linux.do) 等社区开发者对 OpenOmniBot 的支持。
+感谢 [LINUX.DO](linux.do) 等社区开发者对 Anna 的支持。
 
 特别感谢这些优秀的开源项目：
 

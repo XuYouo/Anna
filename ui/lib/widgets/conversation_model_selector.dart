@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
+import 'package:ui/services/model_brand.dart';
 import 'package:ui/services/model_provider_config_service.dart';
 import 'package:ui/services/agent_runtime_service.dart';
-import 'package:ui/services/model_vendor_catalog.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/provider_vendor_icon.dart';
 
@@ -48,6 +48,7 @@ class ConversationModelSelectorContent extends StatefulWidget {
     this.onSelectValue,
     this.header,
     this.showVendorIcons = true,
+    this.fallbackBrand,
     this.onSearchSubmitted,
     this.onSelect,
     this.footer,
@@ -67,6 +68,7 @@ class ConversationModelSelectorContent extends StatefulWidget {
   final ValueChanged<String>? onSelectValue;
   final Widget? header;
   final bool showVendorIcons;
+  final ModelBrand? fallbackBrand;
 
   final double width;
   final double maxHeight;
@@ -392,6 +394,15 @@ class _ConversationModelSelectorContentState
       selected: isSelectedProvider,
       child: Row(
         children: [
+          if (widget.showVendorIcons) ...[
+            ProviderVendorIcon.provider(
+              name: profile.name,
+              sourceType: profile.sourceType,
+              baseUrl: profile.baseUrl,
+              size: OmniMenuStyle.iconSize,
+            ),
+            const SizedBox(width: OmniMenuStyle.iconGap),
+          ],
           Expanded(
             child: Text(
               profile.name,
@@ -469,12 +480,10 @@ class _ConversationModelSelectorContentState
                 },
           label: displayName.isEmpty ? model.id : displayName,
           leading: widget.showVendorIcons
-              ? ProviderVendorIcon(
-                  vendor: ModelVendorCatalog.resolve(
-                    model.id,
-                    ownedBy: model.ownedBy,
-                    providerId: model.modelsDevProviderId,
-                  ),
+              ? ProviderVendorIcon.option(
+                  model,
+                  profile: profile,
+                  fallbackBrand: widget.fallbackBrand,
                   size: OmniMenuStyle.iconSize,
                 )
               : null,

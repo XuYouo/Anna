@@ -298,10 +298,14 @@ func TestBridgeCrossLayerTailnetAcceptance(t *testing.T) {
 	}
 	t.Logf("Dart BridgeServer listening on loopback port %d (cwd=%s); starting tsnet serve/dial sidecars", bridgePort, authorizedCwd)
 
-	stateBase := t.TempDir()
+	stateBase := filepath.Dir(handoffPath)
+	stateDir, _ := helloMsg["stateDir"].(string)
+	if stateDir != filepath.Join(stateBase, "Library", "Application Support", "com.xuyouo.anna.macos", "omni-tailnet") {
+		t.Fatalf("unexpected desktop state path %q", stateDir)
+	}
 	serveCfg := config{
 		Mode:     "serve",
-		StateDir: filepath.Join(stateBase, "serve-state"),
+		StateDir: stateDir,
 		Hostname: "omni-bridge-e2e-serve",
 		Target:   fmt.Sprintf("127.0.0.1:%d", bridgePort),
 	}

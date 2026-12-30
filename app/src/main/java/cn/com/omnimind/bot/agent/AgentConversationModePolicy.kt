@@ -38,7 +38,7 @@ object AgentConversationModePolicy {
         val persistedOwner = normalizedConversation ?: normalizedSession
         if (isNormalMode(conversationMode) || isChatOnlyMode(conversationMode)) {
             require(persistedOwner == null || persistedOwner == normalizedXiaowan) {
-                "agent_owner_conflict: Xiaowan product mode cannot replace persisted agent $persistedOwner."
+                "agent_owner_conflict: Anna product mode cannot replace persisted agent $persistedOwner."
             }
             return HarnessResolution(
                 agentId = normalizedXiaowan,

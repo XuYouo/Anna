@@ -1,30 +1,32 @@
 part of 'desktop_workbench_page.dart';
 
 extension _DesktopActions on DesktopWorkbenchPageState {
-  Future<void> _scratch() async {
-    try {
-      final empty = controller.selectedConversation == null;
-      final id = await controller.startScratch(
-        draft: empty ? _homeDraft : null,
-      );
-      if (!mounted || id == null) return;
-      if (empty) _homeDraft = '';
-      _selectMain(id);
-      _focusThread(id);
-    } catch (e) {
-      if (mounted) _showSnack(workbenchError(e));
-    }
-  }
+  Future<void> _scratch() => _createConversationFlow();
 
   Future<void> _moveToProject(String id) async {
-    final target = await controller.pickWorkspace();
+    String? target;
+    try {
+      target = await controller.pickWorkspace();
+    } catch (e) {
+      if (mounted) _showSnack('选择目录失败，${workbenchError(e)}');
+      return;
+    }
     if (!mounted || target == null || target.trim().isEmpty) return;
-    if (!await confirmWorkbenchAction(
-      context,
-      title: '将会话切换到这个目录？',
-      message: '$target\n\n草稿和对话记录会保留，下次发送时携带上下文并重新审批。已有文件留在原位置，绑定此会话的定时任务会暂停。',
-      action: '切换目录',
-    )) {
+    final conversation = controller.recordById(id);
+    if (conversation == null || conversation.cwd == target) return;
+    final fresh =
+        conversation.projectless &&
+        conversation.sessionId == null &&
+        controller.messagesFor(id).isEmpty &&
+        controller.schedules.every((job) => job.threadId != id);
+    if (!fresh &&
+        !await confirmWorkbenchAction(
+          context,
+          title: '将会话切换到这个目录？',
+          message:
+              '$target\n\n草稿和对话记录会保留，下次发送时携带上下文并重新审批。已有文件留在原位置，绑定此会话的定时任务会暂停。',
+          action: '切换目录',
+        )) {
       return;
     }
     try {
@@ -158,24 +160,28 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     if (action != null && mounted) await action.onSelected(context);
   }
 
-  Future<void> _openProviders([String? id]) async {
+  Future<void> _openProviders([String? id, String? presetId]) async {
     final selected = await openDesktopSettings(
       context,
       controller: controller,
       conversationId: id,
+      initialPresetId: presetId,
       initial: DesktopSettingsSection.providers,
     );
     if (!mounted || selected == null) return;
     await _choosePreset(id, selected);
   }
 
-  Future<void> _choosePreset(String? id, AgentCliPreset preset) async {
+  Future<bool> _choosePreset(
+    String? id,
+    AgentCliPreset preset, {
+    String? model,
+  }) async {
     if (id == null) {
-      controller.setDefaultPreset(preset.id);
-      return;
+      return controller.selectModelForChat(preset, model);
     }
     final previous = controller.recordById(id);
-    if (previous == null) return;
+    if (previous == null) return false;
     if (previous.presetId != preset.id &&
         controller.messagesFor(id).isNotEmpty) {
       final pending = DesktopHandoff.compose(
@@ -191,23 +197,29 @@ extension _DesktopActions on DesktopWorkbenchPageState {
             message: '下一次发送将附带以下内容。切回原提供商时，可恢复该提供商自己的会话。\n\n$pending',
             action: '切换提供商',
           )) {
-        return;
+        return false;
       }
     }
     try {
       if (!mounted ||
           controller.recordById(id)?.presetId != previous.presetId) {
-        return;
+        return false;
       }
-      final ok = await controller.updateConversationPreset(id, preset);
-      if (ok) {
+      final ok = await controller.selectModelForChat(
+        preset,
+        model,
+        conversationId: id,
+      );
+      if (ok && previous.presetId != preset.id) {
         if (controller.selectedConversationId == id) {
           controller.setDefaultPreset(preset.id);
         }
         _showSnack('已选择 ${preset.name}');
       }
+      return ok;
     } catch (e) {
       _showSnack(workbenchError(e));
+      return false;
     }
   }
 
@@ -221,7 +233,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       if (controller.sideConversation?.id == id &&
           controller.workspacePanelOpen) {
         _sideKey.currentState?.requestComposerFocus();
-      } else if (controller.selectedConversationId == id) {
+      } else if ((controller.selectedConversationId ?? _homeDraftKey) == id) {
         _composerKey.currentState?.requestComposerFocus();
       }
     });
@@ -274,8 +286,8 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   void _presentWorkspace(int tab) {
     if (_schedulesOpen) _showChatPane();
-    if (controller.selectedConversationId == null) {
-      _showSnack('请先打开项目目录');
+    if (!_hasWorkspace) {
+      _showSnack('请先选择项目，或发送消息创建独立目录');
       return;
     }
     _workspaceTab.value = tab;
@@ -323,27 +335,33 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   }
 
   Future<void> _openWorktree(
-    DesktopConversationRecord record,
+    DesktopConversationRecord? record,
     WorkspaceWorktree tree,
   ) async {
     if (!await Directory(tree.path).exists() || !mounted) {
       if (mounted) _showSnack('工作树目录不存在');
       return;
     }
-    if (controller.launcherMissing(record)) {
-      await _openProviders(record.id);
-      return;
+    if (record != null) {
+      if (controller.launcherMissing(record)) {
+        await _openProviders(record.id);
+        return;
+      }
+      await controller.selectModelForChat(
+        controller.presetById(record.presetId),
+        record.modelId,
+      );
     }
-    final id = await controller.createConversation(
-      cwd: tree.path,
-      preset: controller.presetById(record.presetId),
-      modelId: record.modelId,
-      modeId: record.modeId,
-      thread: DesktopThreadContext(branch: tree.branch),
-    );
-    if (id != null && mounted) {
-      _selectMain(id);
-      _focusThread(id);
+    if (!mounted) return;
+    try {
+      controller.beginNewChat(
+        cwd: tree.path,
+        modeId: record?.modeId,
+        branch: tree.branch,
+      );
+      _showNewChat();
+    } catch (error) {
+      _showSnack(workbenchError(error));
     }
   }
 
@@ -387,29 +405,36 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   }
 
   void _appendReviewComment(String id, String text) {
-    if (!mounted || controller.recordById(id) == null) return;
+    if (!mounted) return;
     final draft = controller.draftFor(id);
     controller.setDraft(id, draft.isEmpty ? text : '$draft\n$text');
-    if (controller.selectedConversationId == id && !_schedulesOpen) {
+    if ((controller.selectedConversationId ?? _homeDraftKey) == id &&
+        !_schedulesOpen) {
       _showPaneIndex(1);
       _focusThread(id);
     }
   }
 
-  Widget _workspaceContent(DesktopConversationRecord record) {
+  Widget _workspaceContent(DesktopConversationRecord? record) {
+    final cwd = record?.cwd ?? controller.newChatCwd;
+    if (cwd == null) return const SizedBox.shrink();
+    final inputId = record?.id ?? _homeDraftKey;
     final side = controller.sideConversation;
-    if (side == null) {
+    if (side == null || record == null) {
       return WorkspacePanel(
-        key: ValueKey('workspace-panel-${record.cwd}'),
-        cwd: record.cwd,
+        key: ValueKey('workspace-panel-$cwd'),
+        cwd: cwd,
         embedded: true,
         terminals: _terminals,
         activeTab: _workspaceTab,
         guard: _guardWorkspaceMutation,
         onOpenWorktree: (tree) => _openWorktree(record, tree),
-        onAskAgent: (text) => _appendReviewComment(record.id, text),
+        onAskAgent: (text) => _appendReviewComment(inputId, text),
         onAttach: (path) {
-          controller.addAttachmentPath(record.id, path);
+          if ((controller.selectedConversationId ?? _homeDraftKey) != inputId) {
+            return;
+          }
+          controller.addAttachmentPath(inputId, path);
           _showSnack('已添加文件引用：${desktopFileName(path)}');
         },
         onClose: _closeWorkspacePane,
@@ -427,12 +452,10 @@ extension _DesktopActions on DesktopWorkbenchPageState {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
                   children: [
-                    Icon(
-                      side.thread.kind == DesktopThreadKind.delegated
-                          ? LucideIcons.bot
-                          : LucideIcons.messagesSquare,
-                      size: 15,
-                    ),
+                    if (side.thread.kind == DesktopThreadKind.delegated)
+                      AgentBrandIcon(agentId: side.presetId, size: 15)
+                    else
+                      const Icon(LucideIcons.messagesSquare, size: 15),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Tooltip(
@@ -705,8 +728,24 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         payload.isNotEmpty) {
       return false;
     }
+    final pending =
+        controller.selectedConversationId == null && id == _homeDraftKey;
+    if (pending &&
+        !const {
+          'new',
+          'scratch',
+          'move',
+          'schedule',
+          'models',
+          'reference',
+          'git',
+          'terminal',
+        }.contains(name)) {
+      _showSnack('请先发送一条消息或选择已有会话');
+      return true;
+    }
     controller.setDraft(id, '');
-    final composer = controller.selectedConversationId == id
+    final composer = pending || controller.selectedConversationId == id
         ? _composerKey
         : _sideKey;
     if (composer.currentState?.widget.conversationId == id) {
@@ -720,11 +759,15 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       case 'context':
         await showDesktopContext(context, controller, id);
       case 'models':
-        await _openProviders(id);
+        await _openProviders(pending ? null : id);
       case 'reference':
         await _reference(id);
       case 'move':
-        await _moveToProject(id);
+        if (pending) {
+          await _openDirectoryFlow();
+        } else {
+          await _moveToProject(id);
+        }
       case 'scratch':
         await _scratch();
       case 'stash':
@@ -766,14 +809,17 @@ extension _DesktopActions on DesktopWorkbenchPageState {
           await _openProviders(id);
           return true;
         }
-        if (record != null) {
-          await controller.createConversation(
-            cwd: record.cwd,
-            preset: controller.presetById(record.presetId),
-            initialDraft: payload,
-            startSession: true,
-          );
-        }
+        await _createConversationFlow(
+          cwd: record == null
+              ? controller.newChatCwd
+              : record.projectless
+              ? null
+              : record.cwd,
+          preset: record == null
+              ? null
+              : controller.presetById(record.presetId),
+          initialDraft: payload,
+        );
     }
     return true;
   }

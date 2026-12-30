@@ -27,6 +27,8 @@
 - 借鉴点：一套 Flutter 代码承载手机与桌面多端入口；把会话与工作目录/环境绑定起来组织工具能力。
 - 本仓库沿用独立的 macOS 宿主和共享 Flutter 视图。Mac 可连接本机 ACP 程序，也可在设置中配置 OpenAI 兼容、Responses 和 Anthropic 模型。模型密钥保存在系统钥匙串。Android 客户端通过二维码与 Tailscale 驱动 Mac 的独立会话。
 
+本次还核对了 Kelivo 在同一个 Flutter 工程里复用的 [提供商头像](https://github.com/Chevey339/kelivo/blob/3ef8fec5673759c6572f479642d42dd3055ea688/lib/features/provider/widgets/provider_avatar.dart)、[模型图标](https://github.com/Chevey339/kelivo/blob/3ef8fec5673759c6572f479642d42dd3055ea688/lib/features/home/widgets/model_icon.dart)和[模型选择行](https://github.com/Chevey339/kelivo/blob/3ef8fec5673759c6572f479642d42dd3055ea688/lib/features/model/widgets/model_selector_rows.dart)。本仓库沿用自己的厂商分组、会话标识、业务控制器和动效，提取跨端共用的模型标识、提供商预设与视图。图标直接取自 [LobeHub Icons 发布包](model-icons-NOTICE.md)。
+
 ## T3 Code
 
 一手参考链接：

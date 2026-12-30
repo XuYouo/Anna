@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/theme/theme_context.dart';
 
@@ -21,17 +22,13 @@ const double kDesktopTrafficLightInset = 80.0;
 /// synchronization.
 class DesktopWindowChrome extends ChangeNotifier {
   DesktopWindowChrome._() {
-    _channel.setMethodCallHandler(_handleNativeCall);
+    desktopHostChannel.setMethodCallHandler(_handleNativeCall);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
       unawaited(_syncInitialFullScreenState());
     }
   }
 
   static final DesktopWindowChrome instance = DesktopWindowChrome._();
-
-  static const MethodChannel _channel = MethodChannel(
-    'com.omnimind.omnibot.macos/window',
-  );
 
   bool _isFullScreen = false;
   Brightness? _lastSyncedBrightness;
@@ -75,11 +72,11 @@ class DesktopWindowChrome extends ChangeNotifier {
   }
 
   Future<void> setBackgroundSchedules(bool enabled) =>
-      _channel.invokeMethod<void>('backgroundSchedules', enabled);
+      desktopHostChannel.invokeMethod<void>('backgroundSchedules', enabled);
 
   Future<void> _syncInitialFullScreenState() async {
     try {
-      final value = await _channel.invokeMethod<bool>('isFullScreen');
+      final value = await desktopHostChannel.invokeMethod<bool>('isFullScreen');
       if (value != null && value != _isFullScreen) {
         _isFullScreen = value;
         notifyListeners();
@@ -125,7 +122,7 @@ class DesktopWindowChrome extends ChangeNotifier {
   Future<void> startDragging() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
     try {
-      await _channel.invokeMethod<void>('startDragging');
+      await desktopHostChannel.invokeMethod<void>('startDragging');
     } on MissingPluginException {
       // Ignore in widget tests / non-native hosts.
     } catch (_) {}
@@ -134,7 +131,7 @@ class DesktopWindowChrome extends ChangeNotifier {
   Future<void> toggleZoom() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
     try {
-      await _channel.invokeMethod<void>('toggleZoom');
+      await desktopHostChannel.invokeMethod<void>('toggleZoom');
     } on MissingPluginException {
       // Ignore in widget tests / non-native hosts.
     } catch (_) {}
@@ -145,7 +142,7 @@ class DesktopWindowChrome extends ChangeNotifier {
     _lastSyncedBrightness = brightness;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
     try {
-      await _channel.invokeMethod<void>(
+      await desktopHostChannel.invokeMethod<void>(
         'setBrightness',
         brightness == Brightness.dark ? 'dark' : 'light',
       );

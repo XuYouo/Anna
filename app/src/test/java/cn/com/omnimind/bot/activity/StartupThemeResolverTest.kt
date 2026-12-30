@@ -6,8 +6,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.util.TypedValue
+import cn.com.omnimind.bot.R
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import com.rk.terminal.TerminalGlass
@@ -35,6 +39,19 @@ class StartupThemeResolverTest {
     }
 
     @Test
+    fun `all supported locales present Anna in the launcher and app labels`() {
+        val context = RuntimeEnvironment.getApplication()
+        for (tag in listOf("zh-CN", "en-US", "pt-BR", "ar")) {
+            val config = Configuration(context.resources.configuration)
+            config.setLocale(Locale.forLanguageTag(tag))
+            val localized = context.createConfigurationContext(config)
+            for (name in listOf(R.string.omni_app_name, R.string.launcher_app_name, R.string.app_name)) {
+                assertEquals(tag, "Anna", localized.getString(name))
+            }
+        }
+    }
+
+    @Test
     fun `manifest cold start and saved Flutter theme resolve all six splash assets`() {
         val context = RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
@@ -46,6 +63,11 @@ class StartupThemeResolverTest {
             val activity = context.packageManager.getActivityInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
             assertTrue(activity.exported)
             assertEquals(variant.defaultEnabledInManifest, activity.enabled)
+            assertEquals(variant.mipmapRes, activity.icon)
+            val icon = context.getDrawable(activity.icon) as AdaptiveIconDrawable
+            val portrait = (icon.foreground as InsetDrawable).drawable
+            assertTrue(variant.storageValue, portrait != null && portrait.intrinsicWidth == 432)
+            assertEquals(portrait?.intrinsicWidth, portrait?.intrinsicHeight)
             assertSplash(day.resources, activity.theme, variant, dark = false)
             assertSplash(night.resources, activity.theme, variant, dark = true)
 
@@ -67,7 +89,7 @@ class StartupThemeResolverTest {
     }
 
     private fun assertSplash(resources: Resources, themeId: Int, variant: AppIconVariant, dark: Boolean) {
-        val variantSuffix = if (variant == AppIconVariant.SPARKLE) "" else "_${variant.storageValue}"
+        val variantSuffix = if (variant == AppIconVariant.INK) "" else "_${variant.storageValue}"
         val themeSuffix = if (dark) "_dark" else ""
         val theme = resources.newTheme().apply { applyStyle(themeId, true) }
         val value = TypedValue()
@@ -76,7 +98,7 @@ class StartupThemeResolverTest {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             assertTrue(theme.resolveAttribute(android.R.attr.windowSplashScreenAnimatedIcon, value, true))
-            assertEquals("splash_logo${variantSuffix}_animated$themeSuffix", resources.getResourceEntryName(value.resourceId))
+            assertEquals("ic_launcher$variantSuffix", resources.getResourceEntryName(value.resourceId))
         }
     }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/settings_ui.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
 
 import '../onboarding_definitions.dart';
 import '../onboarding_l10n.dart';
@@ -135,10 +136,16 @@ class _SceneModelBlock extends StatelessWidget {
             '${scene.id}-${controller.activeProfile?.id ?? 'none'}-${modelOptions.length}',
           ),
           value: validValue,
+          showSelectedLeading: true,
           options: modelOptions
               .map(
                 (model) => OmniSettingsOption<String?>(
                   value: model.id,
+                  leading: ProviderVendorIcon.option(
+                    model,
+                    profile: controller.activeProfile,
+                    size: 18,
+                  ),
                   label: model.displayName.trim().isEmpty
                       ? model.id
                       : '${model.displayName}  ·  ${model.id}',

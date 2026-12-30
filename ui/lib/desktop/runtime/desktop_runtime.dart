@@ -29,6 +29,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:acp_dart/acp_dart.dart' as acp;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
+import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/tools/desktop_mcp.dart';
 import 'package:ui/desktop/bridge/fs_scope.dart';
@@ -84,7 +85,11 @@ class DesktopRuntime extends ChangeNotifier {
   /// identity map without limit; oldest entries drop first.
   static const int _kMaxHostItemTurnsPerConversation = 2048;
 
-  DesktopRuntime();
+  DesktopRuntime() : _inspect = false;
+
+  /// Use the very same session parser, without creating durable chat history.
+  DesktopRuntime.inspection() : _inspect = true;
+  final bool _inspect;
 
   /// Spawns one Agent process and opens its official ACP session.
   ///
@@ -252,6 +257,12 @@ class DesktopRuntime extends ChangeNotifier {
     final session = _sessions[conversationId.trim()];
     if (session == null) return;
     await session._teardown();
+    if (_inspect) {
+      _coordinator.discardConversationRuntime(
+        conversationId: session.hostConversationId,
+        mode: kChatRuntimeModeAgent,
+      );
+    }
     notifyListeners();
   }
 
@@ -308,9 +319,9 @@ class DesktopRuntime extends ChangeNotifier {
 
   /// Closes every live session.
   Future<void> disposeAll() async {
-    for (final session in List<DesktopSession>.from(_sessions.values)) {
-      await session._teardown();
-    }
+    await Future.wait([
+      for (final session in _sessions.values.toList()) session._teardown(),
+    ]);
     notifyListeners();
   }
 
@@ -497,7 +508,15 @@ class DesktopRuntime extends ChangeNotifier {
       event: event,
     );
     if (method == 'session/update') {
-      session._refreshConfigFromRuntime();
+      if (sessionUpdate == 'config_option_update' ||
+          sessionUpdate == 'current_mode_update') {
+        session._refreshConfigFromRuntime();
+      }
+      if (sessionUpdate == 'session_info_update' &&
+          result.handled &&
+          !session._replaying) {
+        session._readPromptSuggestion();
+      }
     }
     // Always surface here too: the desktop UI listens on this runtime, while
     // shared-state consumers listen on the coordinator (notified inside
@@ -585,11 +604,15 @@ class DesktopConfigChoice {
     required this.id,
     required this.name,
     this.description = '',
+    this.efforts = const [],
+    this.recommendedEffort,
   });
 
   final String id;
   final String name;
   final String description;
+  final List<String> efforts;
+  final String? recommendedEffort;
 
   @override
   String toString() => 'DesktopConfigChoice($id, $name)';

@@ -138,7 +138,7 @@ void main() {
     nativeAgents = [
       {
         'id': 'xiaowan-acp',
-        'name': '小万',
+        'name': 'Anna',
         'enabled': true,
         'installed': true,
         'status': 'online',
@@ -213,7 +213,7 @@ void main() {
     'publishedAt': 0,
     'releaseUrl': 'https://example.com/release',
     'releaseNotes': 'Home update regression test',
-    'apkName': 'OpenOmniBot-v$version.apk',
+    'apkName': 'Anna-v$version.apk',
     'apkDownloadUrl': 'https://example.com/app.apk',
   };
 
@@ -443,7 +443,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       nativeConversations = [
         {...selectionRow(1, 'Codex侧栏会话'), 'agentId': 'codex-acp'},
-        selectionRow(2, '小万侧栏会话'),
+        selectionRow(2, 'Anna 侧栏会话'),
       ];
       final opened = <ConversationThreadTarget>[];
       await pumpSelectionHome(
@@ -453,7 +453,7 @@ void main() {
       );
       expect(find.text('全部'), findsOneWidget);
       expect(find.text('Codex侧栏会话'), findsOneWidget);
-      expect(find.text('小万侧栏会话'), findsOneWidget);
+      expect(find.text('Anna 侧栏会话'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-agent-switcher')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('home-new-conversation')),
@@ -1603,8 +1603,8 @@ void main() {
         'updatedAt': now,
       };
       nativeConversations = [
-        row(1, '旧版小万对话', 'normal'),
-        row(2, '空绑定小万对话', 'agent', ''),
+        row(1, '旧版 Anna 对话', 'normal'),
+        row(2, '空绑定 Anna 对话', 'agent', ''),
         row(4, 'Codex 对话', 'agent', 'codex-acp'),
         row(5, '纯聊天记录', 'chat_only'),
         row(6, 'OpenClaw 对话', 'openclaw'),
@@ -1629,8 +1629,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // The global ACP selection must not override Home's initial Xiaowan.
-      expect(find.text('旧版小万对话'), findsOneWidget);
-      expect(find.text('空绑定小万对话'), findsOneWidget);
+      expect(find.text('旧版 Anna 对话'), findsOneWidget);
+      expect(find.text('空绑定 Anna 对话'), findsOneWidget);
       expect(find.text('Codex 对话'), findsNothing);
       expect(find.text('纯聊天记录'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
@@ -1638,7 +1638,7 @@ void main() {
       expect(selected?.mode, ConversationMode.agent);
 
       expect(find.text('OpenClaw 对话'), findsNothing);
-      await tester.tap(find.text('空绑定小万对话'));
+      await tester.tap(find.text('空绑定 Anna 对话'));
       expect(selected?.conversationId, 2);
       expect(selected?.agentId, 'xiaowan-acp');
       await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
@@ -1649,7 +1649,7 @@ void main() {
       }.entries) {
         await selectHomeCategory(tester, entry.key);
         expect(find.text(entry.value), findsOneWidget);
-        expect(find.text('旧版小万对话'), findsNothing);
+        expect(find.text('旧版 Anna 对话'), findsNothing);
         expect(find.text('纯聊天记录'), findsNothing);
         await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
         expect(selected?.agentId, entry.key);
@@ -1665,8 +1665,8 @@ void main() {
       expect(selected?.agentId, isNull);
       await selectHomeCategory(tester, 'all');
       for (final title in [
-        '旧版小万对话',
-        '空绑定小万对话',
+        '旧版 Anna 对话',
+        '空绑定 Anna 对话',
         'Codex 对话',
         '纯聊天记录',
         'OpenClaw 对话',
@@ -1717,7 +1717,7 @@ void main() {
           tester
               .widget<Text>(find.byKey(const ValueKey('home-agent-name')))
               .data,
-          '小万',
+          'Anna',
         );
         await tester.tap(find.byKey(const ValueKey('home-new-conversation')));
         expect(opened?.agentId, 'xiaowan-acp');
@@ -1756,7 +1756,7 @@ void main() {
       );
       expect(tester.widget<AgentBrandIcon>(brand).agentId, 'xiaowan-acp');
       expect(
-        find.descendant(of: switcher, matching: find.text('小万')),
+        find.descendant(of: switcher, matching: find.text('Anna')),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('home-filter-all')), findsNothing);
@@ -1897,7 +1897,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('home-agent-name'))).data,
-      '小万',
+      'Anna',
     );
     await tester.tap(find.byKey(const ValueKey('home-agent-switcher')));
     await tester.pumpAndSettle();
@@ -1913,7 +1913,7 @@ void main() {
     (tester) async {
       nativeConversations = [
         {...selectionRow(1, 'Codex对话'), 'agentId': 'codex-acp'},
-        selectionRow(3, '小万对话'),
+        selectionRow(3, 'Anna 对话'),
       ];
       ConversationThreadTarget? created;
       await pumpSelectionHome(tester, onOpen: (target) => created = target);
@@ -3174,7 +3174,7 @@ void main() {
       find.byKey(const ValueKey('home-drawer-omnibot-guide')),
       findsNothing,
     );
-    expect(find.text('小万指南'), findsNothing);
+    expect(find.text('Anna 指南'), findsNothing);
 
     await tester.tap(find.text('开始对话'));
     await tester.pumpAndSettle();
@@ -3620,8 +3620,8 @@ void main() {
     expect(find.text('Scheduled tasks'), findsOneWidget);
     expect(find.text('Pinned conversations'), findsOneWidget);
     // The default OmniAI/Xiaowan history has no redundant section header.
-    expect(find.text('OmniAi'), findsNothing);
-    expect(find.text('Omnibot Guide'), findsNothing);
+    expect(find.text('Anna'), findsNothing);
+    expect(find.text('Anna Guide'), findsNothing);
   });
 
   testWidgets('scrolls promoted sections together with history', (
@@ -4196,7 +4196,7 @@ void main() {
     // Agent/Xiaowan histories share the default history timeline; no
     // redundant Xiaowan section header is rendered.
     expect(find.text('Agent'), findsNothing);
-    expect(find.text('小万'), findsNothing);
+    expect(find.text('Anna'), findsNothing);
     expect(find.text('纯聊天'), findsOneWidget);
 
     // 每条 Agent 会话直接显示具体 Harness，不再显示 Workspace 分组。
@@ -4308,7 +4308,7 @@ void main() {
         find.byKey(const ValueKey('home-drawer-completed-agent:61')),
         findsOneWidget,
       );
-      expect(find.byTooltip('小万 · 已完成'), findsOneWidget);
+      expect(find.byTooltip('Anna · 已完成'), findsOneWidget);
     },
   );
 

@@ -104,6 +104,20 @@ String desktopFileName(String path) {
   return segments.isEmpty ? path : segments.last;
 }
 
+/// Official npm installations use the package entry point instead of the
+/// bundled launcher name. Match the full package path, never an arbitrary
+/// script with the same filename.
+String desktopAdapterName(String executable) {
+  for (final name in const ['codex-acp', 'claude-agent-acp']) {
+    if (executable.endsWith(
+      '/node_modules/@agentclientprotocol/$name/dist/index.js',
+    )) {
+      return name;
+    }
+  }
+  return desktopFileName(executable);
+}
+
 String desktopProjectDisplayName(String cwd) {
   final name = desktopFileName(cwd).trim();
   return name.isEmpty ? cwd : name;
@@ -138,6 +152,38 @@ class AgentCliPreset {
 
   /// Non-sensitive, public feature flags published with a registry entry.
   final Map<String, String> registryFlags;
+  final String configHome;
+
+  String get brandId => switch (desktopAdapterName(executable)) {
+    'codex-acp' => 'codex',
+    'claude-agent-acp' => 'claude-code',
+    _ => id,
+  };
+
+  String? get homeVariable => switch (desktopAdapterName(executable)) {
+    'codex-acp' => 'CODEX_HOME',
+    'claude-agent-acp' => 'CLAUDE_CONFIG_DIR',
+    _ => null,
+  };
+
+  Map<String, String> get launchEnvironment => {
+    ...registryFlags,
+    if (homeVariable != null && configHome.isNotEmpty)
+      homeVariable!: configHome,
+  };
+
+  AgentCliPreset withOverrides(Map<String, dynamic>? settings) {
+    if (settings == null) return this;
+    final command = settings['executable']?.toString().trim() ?? '';
+    final nameOverride = settings['name']?.toString().trim() ?? '';
+    final arguments = settings['args'];
+    return copyWith(
+      executable: command.isEmpty ? executable : command,
+      name: nameOverride.isEmpty ? name : nameOverride,
+      args: arguments is List ? arguments.whereType<String>().toList() : args,
+      configHome: settings['configHome']?.toString().trim(),
+    );
+  }
 
   const AgentCliPreset({
     required this.id,
@@ -148,6 +194,7 @@ class AgentCliPreset {
     this.monogram = 'AI',
     this.builtIn = false,
     this.registryFlags = const {},
+    this.configHome = '',
   });
 
   String get shortCommandLabel {
@@ -164,6 +211,7 @@ class AgentCliPreset {
     List<String>? args,
     String? monogram,
     bool? builtIn,
+    String? configHome,
   }) {
     return AgentCliPreset(
       id: id ?? this.id,
@@ -173,6 +221,11 @@ class AgentCliPreset {
       args: args != null ? List<String>.unmodifiable(args) : this.args,
       monogram: monogram ?? this.monogram,
       builtIn: builtIn ?? this.builtIn,
+      configHome:
+          configHome ??
+          (executable == null || executable == this.executable
+              ? this.configHome
+              : ''),
       registryFlags: executable == null || executable == this.executable
           ? registryFlags
           : const {},
@@ -188,6 +241,7 @@ class AgentCliPreset {
     'monogram': monogram,
     'builtIn': builtIn,
     if (registryFlags.isNotEmpty) 'registryFlags': registryFlags,
+    if (configHome.isNotEmpty) 'configHome': configHome,
   };
 
   factory AgentCliPreset.fromJson(Map<String, dynamic> json) {
@@ -202,6 +256,7 @@ class AgentCliPreset {
           : const <String>[],
       monogram: (json['monogram'] ?? 'AI').toString(),
       builtIn: json['builtIn'] as bool? ?? false,
+      configHome: json['configHome']?.toString().trim() ?? '',
       registryFlags: json['registryFlags'] is Map
           ? Map<String, String>.from(json['registryFlags'])
           : const {},
@@ -329,6 +384,9 @@ enum DesktopPermissionPolicy {
 
 class DesktopConversationRecord {
   final String id;
+
+  /// A managed working directory belongs to this conversation, not a project.
+  final bool projectless;
   final String cwd;
   final String title;
   final String presetId;
@@ -348,6 +406,7 @@ class DesktopConversationRecord {
 
   const DesktopConversationRecord({
     required this.id,
+    this.projectless = false,
     required this.cwd,
     required this.title,
     required this.presetId,
@@ -371,6 +430,7 @@ class DesktopConversationRecord {
 
   DesktopConversationRecord copyWith({
     String? cwd,
+    bool? projectless,
     String? title,
     String? presetId,
     String? executable,
@@ -391,6 +451,7 @@ class DesktopConversationRecord {
   }) {
     return DesktopConversationRecord(
       id: id,
+      projectless: projectless ?? this.projectless,
       cwd: cwd ?? this.cwd,
       title: title ?? this.title,
       presetId: presetId ?? this.presetId,
@@ -413,6 +474,7 @@ class DesktopConversationRecord {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'cwd': cwd,
+    if (projectless) 'projectless': true,
     'title': title,
     'presetId': presetId,
     'executable': executable,
@@ -440,6 +502,7 @@ class DesktopConversationRecord {
 
     return DesktopConversationRecord(
       id: (json['id'] ?? '').toString(),
+      projectless: json['projectless'] == true,
       cwd: normalizeDesktopPath((json['cwd'] ?? '').toString()),
       title: (json['title'] ?? '新会话').toString(),
       presetId: (json['presetId'] ?? '').toString(),

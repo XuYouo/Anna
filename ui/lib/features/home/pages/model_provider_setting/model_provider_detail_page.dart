@@ -2181,12 +2181,9 @@ class _PresetMenuPopupEntryState extends State<_PresetMenuPopupEntry> {
             itemBuilder: (context, index) {
               final option = widget.options[index];
               final selected = option.value == widget.selectedValue;
-              final vendor = option.vendorKey != null
-                  ? ModelVendorCatalog.byKey(option.vendorKey)
-                  : null;
               return OmniMenuItem(
                 onTap: () => Navigator.of(context).pop(option.value),
-                leading: ProviderVendorIcon(vendor: vendor, size: 16),
+                leading: ProviderVendorIcon.preset(option),
                 label: option.displayLabel(english: widget.english),
                 selected: selected,
                 trailing: selected ? const Icon(LucideIcons.check) : null,

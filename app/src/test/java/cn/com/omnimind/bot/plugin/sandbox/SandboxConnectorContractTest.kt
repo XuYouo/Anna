@@ -15,7 +15,7 @@ class SandboxConnectorContractTest {
         assertEquals("window.omni.tools.call", dashboardBridge["method"])
         assertTrue(dashboardBridge["toolName"].toString().contains("toolkit.json"))
         assertTrue(dashboardBridge["arguments"].toString().contains("parameters schema"))
-        assertTrue(dashboardBridge["rule"].toString().contains("same declared tools as Xiaowan"))
+        assertTrue(dashboardBridge["rule"].toString().contains("same declared tools as Anna"))
         assertTrue(dashboardBridge["legacyDatabaseBridge"].toString().contains("project_check"))
     }
 

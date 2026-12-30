@@ -633,7 +633,7 @@ class ConversationDomainService(
             sessionAgentId = null,
             xiaowanAgentId = AcpAgentProfileStore.XIAOWAN_AGENT_ID,
         )
-        require(!resolution.hasConflict) { "agent_owner_conflict: This product mode belongs to Xiaowan." }
+        require(!resolution.hasConflict) { "agent_owner_conflict: This product mode belongs to Anna." }
         val normalizedAgentId = resolution.agentId
         // A remote ACP endpoint is an explicit owner, not the current bridge switch.
         if (normalizedAgentId == REMOTE_CODEX_AGENT_ID) return normalizedAgentId

@@ -28,6 +28,7 @@ void main() {
       runtime: runtime,
       now: () => now,
       scheduleTimers: false,
+      scratchDirectory: '${dir.path}/Scratch',
       resolveExecutable: (_) => null,
     );
     await c.init(restoreSelectedSession: false);
@@ -64,6 +65,109 @@ void main() {
   tearDown(() async {
     await stop();
     await dir.delete(recursive: true);
+  });
+
+  test('无项目、侧聊与新会话各有独立目录，重启保留位置和文件，选择项目不挪走文件', () async {
+    final first = (await c.createConversation(initialDraft: '第一份草稿'))!;
+    final second = (await c.createConversation())!;
+    final child = (await c.startRelated(first, reveal: false))!;
+    final paths = [
+      for (final r in [first, second, child]) c.recordById(r)!.cwd,
+    ];
+    expect(paths.toSet(), hasLength(3));
+    expect(
+      paths.every((p) => p.startsWith('${dir.path}/Scratch/Chat-')),
+      isTrue,
+    );
+    final note = File('${paths.first}/note.txt')..writeAsStringSync('保存');
+    expect(c.projects, hasLength(1));
+    await c.ensureSessionOpen(second);
+    expect(c.projects, hasLength(1));
+    await stop();
+    await start();
+    expect(c.recordById(first)!.cwd, paths.first);
+    expect(c.recordById(first)!.projectless, isTrue);
+    expect(c.draftFor(first), '第一份草稿');
+    expect(c.projects.single.cwd, dir.path);
+    await c.moveThread(first, dir.path);
+    expect(c.recordById(first)!.projectless, isFalse);
+    expect(c.recordById(first)!.cwd, dir.path);
+    expect(note.readAsStringSync(), '保存');
+    expect(c.draftFor(first), '第一份草稿');
+    expect(c.recordById(second)!.cwd, paths[1]);
+  });
+
+  test('指定项目保留会话的模型选项，权限重置，侧聊切模型不套用原模型选项', () async {
+    final before = (await c.createConversation(
+      preset: c.presetById('codex'),
+      modelId: 'model-a',
+      modeId: 'agent-full-access',
+      thread: const DesktopThreadContext(
+        config: {
+          'reasoning_effort': 'persistent',
+          'fast-mode': 'fast',
+          'sandbox': 'danger-full-access',
+        },
+      ),
+    ))!;
+    await c.moveThread(before, dir.path);
+    final saved = c.recordById(before)!;
+    expect(saved.modeId, isNull);
+    expect(saved.permissionPolicy, DesktopPermissionPolicy.ask);
+    expect(saved.modelId, 'model-a');
+    expect(saved.thread.config, {
+      'reasoning_effort': 'persistent',
+      'fast-mode': 'fast',
+    });
+    final other = await c.startRelated(before, reveal: false, model: 'model-b');
+    expect(c.recordById(other)!.thread.config, isEmpty);
+    final same = await c.startRelated(before, reveal: false);
+    expect(c.recordById(same)!.thread.config, saved.thread.config);
+  });
+
+  test('同一启动器下的账号分别保留目录、模型偏好和预测开关，移除后不能回落到默认身份', () async {
+    final base = c.presetById('codex');
+    final folder = await Directory('${dir.path}/personal account').create();
+    final profile = base.copyWith(
+      name: '独立账号',
+      id: 'account-private',
+      builtIn: false,
+      configHome: folder.path,
+    );
+    await c.saveAgentLauncher(profile);
+    final a = (await c.createConversation(preset: base))!;
+    final b = (await c.createConversation(preset: profile))!;
+    c.saveModelPreferences(
+      profile.id,
+      c
+          .modelPreferences(profile.id)
+          .copyWith(suggestions: false, favorites: {'personal-model'}),
+    );
+    await stop();
+    await start();
+    final restored = c.presetById(profile.id);
+    expect(restored.brandId, 'codex');
+    expect(c.registryFlagsFor(c.recordById(a)!), isEmpty);
+    expect(c.registryFlagsFor(c.recordById(b)!), {
+      'CODEX_HOME': folder.path,
+      'CODEX_ACP_PROMPT_SUGGESTIONS': 'false',
+    });
+    expect(c.modelPreferences(base.id).favorites, isEmpty);
+    expect(c.modelPreferences(profile.id).favorites, {'personal-model'});
+    await c.saveAgentLauncher(restored.copyWith(name: '个人'));
+    expect(c.presetById(profile.id).configHome, folder.path);
+    expect(c.modelPreferences(profile.id).suggestions, isFalse);
+    await c.applySettings(
+      themeModeName: 'system',
+      sendWithEnterValue: true,
+      defaultPresetIdValue: base.id,
+      customPresetsValue: const [],
+      presetOverridesValue: const {},
+    );
+    expect(c.launcherMissing(c.recordById(b)!), isTrue);
+    expect(await c.ensureSessionOpen(b), isNull);
+    expect(c.launcherMissing(c.recordById(a)!), isFalse);
+    expect(await folder.exists(), isTrue);
   });
 
   test('侧聊按目标模型的小窗口裁剪交接，保留原目标和最新进展，原会话不变', () async {

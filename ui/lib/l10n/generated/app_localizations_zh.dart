@@ -26,13 +26,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoryShortDeleted => '短期记忆已删除';
 
   @override
-  String get appName => '小万';
+  String get appName => 'Anna';
 
   @override
-  String get brandName => '小万';
+  String get brandName => 'Anna';
 
   @override
-  String get brandNameEnglish => 'Omnibot';
+  String get brandNameEnglish => 'Anna';
 
   @override
   String get commonLoading => '加载中';
@@ -128,7 +128,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsLocalServiceTitle => '本机服务';
 
   @override
-  String get settingsLocalServiceSubtitle => '在局域网内访问小万 MCP 和 webchat 服务';
+  String get settingsLocalServiceSubtitle => '在局域网内访问 Anna MCP 和 webchat 服务';
 
   @override
   String get settingsAlpineTitle => '终端环境';
@@ -187,7 +187,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsHabitualHandRight => '右手';
 
   @override
-  String get settingsAboutTitle => '关于小万';
+  String get settingsAboutTitle => '关于 Anna';
 
   @override
   String get settingsHideRecentsFailed => '设置后台隐藏失败';
@@ -304,25 +304,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appearanceAppIconTitle => '应用图标';
 
   @override
-  String get appearanceAppIconSubtitle => '同步更换桌面图标、开屏动画和应用内图标。';
+  String get appearanceAppIconSubtitle => '同步更换桌面、开屏和应用内图标。';
 
   @override
-  String get appearanceAppIconSparkle => '灵光星芒';
+  String get appearanceAppIconDesktopSubtitle => '更换 Dock 和应用内图标。访达中保留默认图标。';
 
   @override
-  String get appearanceAppIconDot => '在线圆点';
+  String get appearanceAppIconInk => '墨影';
 
   @override
-  String get appearanceAppIconCursor => '终端光标';
+  String get appearanceAppIconCobalt => '蓝橙';
 
   @override
-  String get appearanceAppIconWave => '倾听声波';
+  String get appearanceAppIconCamellia => '山茶';
 
   @override
-  String get appearanceAppIconOpen => '纯净断口';
+  String get appearanceAppIconPaper => '白墨';
 
   @override
-  String get appearanceAppIconClassic => '经典侧耳';
+  String get appearanceAppIconMint => '薄荷';
+
+  @override
+  String get appearanceAppIconOrbit => '夜紫';
 
   @override
   String get appearanceAppIconDefault => '默认';
@@ -509,7 +512,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get networkErrorMessage => '抱歉，刚刚网络开小差了。再发一次试试？';
 
   @override
-  String get rateLimitErrorMessage => '小万忙不过来了，等会儿再试试吧';
+  String get rateLimitErrorMessage => 'Anna 忙不过来了，等会儿再试试吧';
 
   @override
   String get chatHistoryArchivedTitle => '归档对话';
@@ -1390,8 +1393,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get aboutDescription =>
-      '小万，是一款以智能对话为核心的手机AI助\n手，通过语义理解与持续学习能力，协助用户\n完成信息处理、决策辅助和日常管理。';
+  String get aboutDescription => 'Anna 是你的 AI 助手，可以帮你整理信息、分析问题，处理日常任务。';
 
   @override
   String get aboutBetaProgramTitle => '加入 beta 测试';
@@ -1600,7 +1602,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get alpineBootTasksDesc =>
-      '打开 Omnibot 时会在后台检查已启用的任务，并在对应 ReTerminal 会话内启动命令，适合常驻服务。';
+      '打开 Anna 时会在后台检查已启用的任务，并在对应 ReTerminal 会话内启动命令，适合常驻服务。';
 
   @override
   String get alpineAddTask => '新增任务';
@@ -1661,7 +1663,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get alpineWorkDir => '工作目录';
 
   @override
-  String get alpineBootAutoStart => '打开小万时自动启动';
+  String get alpineBootAutoStart => '打开 Anna 时自动启动';
 
   @override
   String get alpineDevEnv => '开发环境';
@@ -1711,7 +1713,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeDrawerAgentSection => 'Agent';
 
   @override
-  String get homeDrawerOmniAiSection => '小万';
+  String get homeDrawerOmniAiSection => 'Anna';
 
   @override
   String get homeDrawerChatOnlySection => '纯聊天';
@@ -1723,7 +1725,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeDrawerGreeting => '你好！';
 
   @override
-  String get homeDrawerWelcome => '欢迎使用小万';
+  String get homeDrawerWelcome => '欢迎使用 Anna';
 
   @override
   String get homeDrawerDawnGreeting => '凌晨啦';
@@ -1783,7 +1785,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeDrawerLunchGreeting3 => '午餐不知道吃什么？';
 
   @override
-  String get homeDrawerLunchSub3 => '让小万帮你推荐吧！';
+  String get homeDrawerLunchSub3 => '让 Anna 帮你推荐吧！';
 
   @override
   String get homeDrawerAfternoonGreeting => '喝杯茶提提神';
@@ -1831,7 +1833,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeDrawerNightGreeting3 => '该休息了';
 
   @override
-  String get homeDrawerNightSub3 => '让小万帮你定个闹钟吧！';
+  String get homeDrawerNightSub3 => '让 Anna 帮你定个闹钟吧！';
 
   @override
   String get homeDrawerLateNightGreeting => '放下手机早点睡';

@@ -48,9 +48,11 @@ void main() {
   late DesktopProvider profile;
   final notices = <String>[];
 
-  DesktopWorkbenchController buildController() =>
-      DesktopWorkbenchController(store: store, providerService: service)
-        ..onNotice = notices.add;
+  DesktopWorkbenchController buildController() => DesktopWorkbenchController(
+    store: store,
+    providerService: service,
+    scratchDirectory: '${dir.path}/Scratch',
+  )..onNotice = notices.add;
 
   setUp(() async {
     notices.clear();
@@ -113,6 +115,83 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test(
+    '从无项目草稿到真实 ACP 首轮，切换项目和重启都保持各自的模型、目录和历史',
+    () async {
+      Future<String> sendFirst(String text) async {
+        controller.setDraft(controller.newChatDraftKey, text);
+        final id = (await controller.materializeNewChat())!;
+        expect(
+          await controller.submitComposer(id, controller.draftFor(id)),
+          isTrue,
+          reason: notices.toString(),
+        );
+        expect(controller.runtime.lookup(id)!.lastStopReason, 'end_turn');
+        expect(
+          controller.messagesFor(id).where((item) => item.user == 1),
+          hasLength(1),
+        );
+        expect(controller.draftFor(id), isEmpty);
+        return id;
+      }
+
+      final project = await Directory('${dir.path}/project with spaces')
+          .create();
+      controller.beginNewChat(cwd: project.path, initialDraft: '项目里的未发草稿');
+      controller.beginNewChat();
+      await controller.selectModelForChat(profile.preset, 'test-b');
+      controller.setNewChatPermission(DesktopPermissionPolicy.edits);
+      await controller.flushAll();
+      expect(store.loadConversations(), isEmpty);
+      expect(controller.runtime.sessions, isEmpty);
+      expect(provider.chatRequests, isEmpty);
+      expect(Directory('${dir.path}/Scratch').existsSync(), isFalse);
+      final first = await sendFirst('独立消息一');
+      final record = controller.recordById(first)!;
+      expect(record.projectless, isTrue);
+      expect(record.permissionPolicy, DesktopPermissionPolicy.edits);
+      expect(record.modelId, 'test-b');
+      expect(record.cwd, startsWith('${dir.path}/Scratch/Chat-'));
+      expect(record.sessionId, isNotNull);
+      await File('${record.cwd}/local.txt').writeAsString('isolated');
+
+      controller.beginNewChat(cwd: project.path);
+      expect(controller.draftFor(controller.newChatDraftKey), '项目里的未发草稿');
+      expect(controller.newChatPermission, DesktopPermissionPolicy.ask);
+      await controller.selectModelForChat(profile.preset, 'test-a');
+      final inProject = await sendFirst('项目消息');
+      expect(controller.recordById(inProject)!.cwd, project.path);
+      expect(controller.recordById(inProject)!.projectless, isFalse);
+      controller.beginNewChat();
+      final second = await sendFirst('独立消息二');
+      final sibling = controller.recordById(second)!;
+      expect(sibling.cwd, isNot(record.cwd));
+      expect(sibling.sessionId, isNot(record.sessionId));
+      expect(await File('${sibling.cwd}/local.txt').exists(), isFalse);
+      expect(provider.chatRequests.map((r) => r.model), [
+        'test-b',
+        'test-a',
+        'test-a',
+      ]);
+      expect(provider.chatRequests.last.userTexts.single, contains('独立消息二'));
+      controller.beginNewChat();
+      await close();
+      controller = buildController();
+      await controller.init(restoreSelectedSession: false);
+      expect(controller.conversations, hasLength(3));
+      expect(controller.selectedConversationId, isNull);
+      expect(controller.newChatCwd, isNull);
+      expect(controller.recordById(first)!.modelId, 'test-b');
+      expect(controller.recordById(first)!.cwd, record.cwd);
+      expect(controller.recordById(second)!.cwd, sibling.cwd);
+      expect(controller.projects.single.cwd, project.path);
+      expect(controller.runtime.sessions, isEmpty);
+      expect(provider.chatRequests, hasLength(3));
+    },
+    skip: executable == null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   final localPort = Platform.environment['OMNI_DESKTOP_LOCAL_INFERENCE_PORT'];
   if (localPort != null) {
     test('本地推理 · 发现模型并通过打包的 ACP 适配器恢复上一轮信息', () async {
@@ -138,11 +217,18 @@ void main() {
         tools: false,
       );
       await controller.saveProvider(local);
-      final workspace = await Directory('${dir.path}/inference').create();
-      final id = (await controller.createConversation(
-        cwd: workspace.path,
+      final id = (await controller.createConversation(preset: local.preset))!;
+      final workspace = controller.recordById(id)!.cwd;
+      expect(controller.recordById(id)!.projectless, isTrue);
+      expect(controller.projects, isEmpty);
+      await File('$workspace/isolated.txt').writeAsString('first');
+      final sibling = (await controller.createConversation(
         preset: local.preset,
+        select: false,
       ))!;
+      final other = controller.recordById(sibling)!.cwd;
+      expect(other, isNot(workspace));
+      expect(await File('$other/isolated.txt').exists(), isFalse);
       Future<String> ask(String prompt) async {
         final session = await controller.ensureSessionOpen(id);
         expect(
@@ -176,6 +262,10 @@ void main() {
         'What was the project number? Answer with only the four digits.',
       );
       expect(current, previous);
+      expect(controller.projects, isEmpty);
+      expect(controller.recordById(id)!.cwd, workspace);
+      expect(controller.recordById(sibling)!.cwd, other);
+      expect(await File('$workspace/isolated.txt').readAsString(), 'first');
       expect(
         controller.messagesFor(id).where((m) => m.user == 1),
         hasLength(2),

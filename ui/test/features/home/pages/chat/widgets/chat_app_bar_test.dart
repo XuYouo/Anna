@@ -33,7 +33,7 @@ Widget _app({
   String title = 'Inspect the current workspace',
   String? selectedAgent = 'xiaowan-acp',
   List<ChatAcpAgentModeOption> agents = const [
-    ChatAcpAgentModeOption(id: 'xiaowan-acp', name: 'OmniBot Agent'),
+    ChatAcpAgentModeOption(id: 'xiaowan-acp', name: 'Anna Agent'),
     ChatAcpAgentModeOption(id: 'codex-acp', name: 'Codex'),
   ],
   VoidCallback? onBack,
@@ -582,7 +582,7 @@ void main() {
     final title = find.byKey(const ValueKey('chat-app-bar-title'));
     final mark = find.byKey(const ValueKey('chat-app-bar-mode-icon'));
     expect(find.text('Inspect the current workspace'), findsOneWidget);
-    expect(find.text('OmniBot Agent'), findsNothing);
+    expect(find.text('Anna Agent'), findsNothing);
     expect(
       find.byKey(const ValueKey('chat-app-bar-pure-chat-button')),
       findsNothing,
@@ -716,7 +716,7 @@ void main() {
       await _openActions(tester);
       expect(find.text('Pure chat'), findsNothing);
       expect(find.text('Codex'), findsNothing);
-      expect(find.text('OmniBot Agent'), findsNothing);
+      expect(find.text('Anna Agent'), findsNothing);
     },
   );
 

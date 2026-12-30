@@ -17,16 +17,16 @@ class WebChatAvatarServiceTest {
     @Test
     fun `only the default avatar follows the selected launcher artwork`() {
         assertEquals(
-            "flutter_assets/assets/common/app_icon_sparkle.png",
+            "flutter_assets/assets/common/app_icon_ink.png",
             WebChatAvatarService.presetAssetPath(0, null)
         )
         assertEquals(
-            "flutter_assets/assets/common/app_icon_wave.png",
-            WebChatAvatarService.presetAssetPath(0, "wave")
+            "flutter_assets/assets/common/app_icon_paper.png",
+            WebChatAvatarService.presetAssetPath(0, "paper")
         )
         assertEquals(
             "flutter_assets/assets/avatar/default_avatar6.png",
-            WebChatAvatarService.presetAssetPath(5, "wave")
+            WebChatAvatarService.presetAssetPath(5, "paper")
         )
     }
 

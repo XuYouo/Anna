@@ -1,7 +1,9 @@
 <p align="center">
   <picture>
-    <img alt="OpenOmniBot" src="docs/pic/OmniBot.png" width="50%">
+    <img alt="Anna" src="apps/omni_macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png" width="144">
   </picture>
+  <br>
+  <strong>Anna</strong>
 </p>
 
 <p align="center">
@@ -30,9 +32,9 @@ Your On-Device AI Assistant
 |
 </p>
 
-> OmniBot runs directly on your Android device and combines chat, agent tools, local workspaces, and system integrations in one app.
+> Anna combines chat, agent tools and local workspaces on Android and [macOS](apps/omni_macos/README.md).
 
-OmniBot is an on-device AI agent built with native Android Kotlin and Flutter. Instead of stopping at chat, it focuses on the full loop of **understand -> decide -> execute -> reflect**.
+Phones, tablets and Macs share the Flutter interface. Choose from [six app icons](docs/design/README.md) in Settings.
 
 <h2 id="core-capabilities">Core Capabilities</h2>
 
@@ -85,9 +87,9 @@ Interactions use `store=false`. Original model steps and signatures are saved in
 
 Enable individual sources in **Settings → App permissions → Personal context**. AI queries shared device tools on demand; results may be sent to your configured model and are not automatically added to long-term memory. Calendar and contact read/write permissions are separate. Background location needs its own “Allow all the time” grant. Approximate location and selected-only photo access are supported.
 
-Notification access is separate from receiving Omnibot notifications. Observed notifications are cached locally for up to 7 days and 10,000 records, excluded from system backups, and can be cleared manually. Previously dismissed notifications and system-redacted content cannot be recovered. Revocation stops recording and querying without deleting conversations.
+Notification access is separate from receiving Anna notifications. Observed notifications are cached locally for up to 7 days and 10,000 records, excluded from system backups, and can be cleared manually. Previously dismissed notifications and system-redacted content cannot be recovered. Revocation stops recording and querying without deleting conversations.
 
-File queries return metadata first; requested contents are imported into the existing file inbox. Files and folders can be selected and access removed through the system-picker entry. SMS and call history are read-only and depend on installer/system eligibility; Omnibot does not request default SMS, phone or assistant roles. These features require neither root, Shizuku nor accessibility and do not access other apps' private databases.
+File queries return metadata first; requested contents are imported into the existing file inbox. Files and folders can be selected and access removed through the system-picker entry. SMS and call history are read-only and depend on installer/system eligibility; Anna does not request default SMS, phone or assistant roles. These features require neither root, Shizuku nor accessibility and do not access other apps' private databases.
 
 Device MCP and the built-in Agent share tool definitions and execution. `context_capabilities` reports actual access; missing permissions do not open dialogs or terminate ordinary chat. Contact mutations use `rawContactId` and `version` from queries and affect only the selected account record. Calendar queries accept an `offset`; all-day dates use UTC and an exclusive end date.
 
@@ -99,7 +101,7 @@ The agent can query and change supported system toggles, display and sound setti
 
 ### Skills
 
-You can ask OmniBot to install a skill by simply sending it the repository link. Recommended collection: https://github.com/OpenMinis/MinisSkills
+You can ask Anna to install a skill by simply sending it the repository link. Recommended collection: https://github.com/OpenMinis/MinisSkills
 
 Enable or disable skills from the skill repository:
 
@@ -137,7 +139,7 @@ To use Codex mode with Codex running on a PC or Mac, start `codex-bridge` on the
 npx @thuocean/codex-bridge
 ```
 
-Choose the LAN address and token mode in the terminal setup UI, then scan the printed QR code from OpenOmniBot's Codex settings. For advanced options and troubleshooting, see the [codex-bridge README](tools/codex-bridge/README.md).
+Choose the LAN address and token mode in the terminal setup UI, then scan the printed QR code from Anna's Codex settings. For advanced options and troubleshooting, see the [codex-bridge README](tools/codex-bridge/README.md).
 
 </details>
 
@@ -220,7 +222,7 @@ export LLMTHU_API_KEY='your-api-key'
 <h2 id="architecture">Architecture Overview</h2>
 
 ```text
-OpenOmniBot/
+Anna/
 ├── app/                        # Android host app: entry point, agent orchestration, system abilities, MCP, services
 ├── ui/                         # Flutter Android UI: chat, settings, tasks, and memory
 ├── webchat/                    # Flutter WebUI packaging and tests. UI sources live in ui/lib
@@ -232,11 +234,11 @@ OpenOmniBot/
 
 <h2 id="license">License</h2>
 
-OpenOmniBot is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). Third-party code retains its original licenses. See [third-party notices](docs/third-party/).
+Anna is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). Third-party code retains its original licenses. See [third-party notices](docs/third-party/).
 
 <h2 id="community">More</h2>
 
-Thanks to developers from [LINUX.DO](https://linux.do) and other communities for supporting OpenOmniBot.
+Thanks to developers from [LINUX.DO](https://linux.do) and other communities for supporting Anna.
 
 Special thanks to these open-source projects:
 

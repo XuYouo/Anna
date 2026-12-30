@@ -66,7 +66,7 @@ class ChatEmptyGreeting extends StatelessWidget {
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final resolvedAgentName = agentName?.trim() ?? '';
     final displayAgentName = resolvedAgentName.isEmpty
-        ? (isEnglish ? 'Omnibot' : '小万')
+        ? 'Anna'
         : resolvedAgentName;
     final headline = isEnglish
         ? "Hi 👋, I'm $displayAgentName"

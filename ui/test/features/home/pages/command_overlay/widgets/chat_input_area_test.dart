@@ -13,6 +13,7 @@ import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.d
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
 import 'package:ui/widgets/provider_vendor_icon.dart';
+import 'package:ui/services/model_brand.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -588,7 +589,7 @@ void main() {
       find.descendant(
         of: settingsButton,
         matching: find.byKey(
-          const ValueKey('chat-input-agent-run-settings-package-icon'),
+          const ValueKey('chat-input-agent-model-gpt-5-agent-false'),
         ),
       ),
       findsOneWidget,
@@ -609,12 +610,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    final openIcon = tester.widget<Icon>(
-      find.byKey(
-        const ValueKey('chat-input-agent-run-settings-package-open-icon'),
-      ),
+    final openIcon = tester.widget<ProviderVendorIcon>(
+      find.byKey(const ValueKey('chat-input-agent-model-gpt-5-agent-true')),
     );
-    expect(openIcon.icon, LucideIcons.packageOpen);
+    expect(openIcon.brand, ModelBrand.openai);
+    expect(openIcon.forceMonochrome, isTrue);
 
     expect(
       find.byKey(const ValueKey('conversation-model-selector-search')),
@@ -633,7 +633,16 @@ void main() {
       find.byKey(const ValueKey('chat-input-agent-run-settings-group-model')),
       findsOneWidget,
     );
-    expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
+    final activeIcon = find.descendant(
+      of: find.byKey(
+        const ValueKey('chat-input-agent-run-settings-group-model'),
+      ),
+      matching: find.byType(ProviderVendorIcon),
+    );
+    expect(
+      tester.widget<ProviderVendorIcon>(activeIcon).brand,
+      ModelBrand.openai,
+    );
     expect(
       find.byKey(
         const ValueKey('chat-input-agent-run-settings-group-reasoning'),

@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -9,28 +6,34 @@ import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/providers/provider_page.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
-import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/shell/desktop_navigation.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
+import 'package:ui/features/home/pages/settings/app_icon_setting.dart';
 import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
+import 'package:ui/features/home/widgets/home_quick_prompt_icon.dart';
+import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/navigation/page_route.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
-part 'local_commands.dart';
+part 'quick_phrases.dart';
 
 enum DesktopSettingsSection {
   general(
     '通用',
     LucideIcons.slidersHorizontal,
-    '主题 外观 浅色 深色 发送 默认 输入 回车 Git 改动 文件历史',
+    '主题 外观 浅色 深色 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 发送 默认 输入 回车 Git 改动 文件历史',
   ),
+  phrases('快捷短语', LucideIcons.textQuote, '首页 问候语 指令 提示词 固定 prompt'),
   shortcuts('键盘快捷键', LucideIcons.keyboard, '按键 快捷操作 keyboard'),
-  providers('模型提供商', LucideIcons.boxes, 'api 密钥 模型 agent 登录'),
-  registry('ACP 目录', LucideIcons.library, '安装 agent registry 扩展'),
-  commands('本地命令', LucideIcons.terminal, 'cli 预设 自定义 启动路径 命令行'),
+  providers(
+    '模型提供商',
+    LucideIcons.boxes,
+    'api 密钥 模型 agent 登录 ACP 目录 安装 registry 扩展 账号 本地命令 本机智能体 cli 预设 自定义 启动路径 命令行 参数 可执行文件',
+  ),
   runtime('运行环境', LucideIcons.package, 'node.js 下载 本机 环境');
 
   const DesktopSettingsSection(this.label, this.icon, this.keywords);
@@ -43,6 +46,7 @@ Future<AgentCliPreset?> openDesktopSettings(
   BuildContext context, {
   required DesktopWorkbenchController controller,
   String? conversationId,
+  String? initialPresetId,
   DesktopSettingsSection initial = DesktopSettingsSection.general,
 }) => Navigator.of(context).push(
   OmniPageRoute<AgentCliPreset>(
@@ -51,6 +55,7 @@ Future<AgentCliPreset?> openDesktopSettings(
       controller: controller,
       initial: initial,
       conversationId: conversationId,
+      initialPresetId: initialPresetId,
     ),
   ),
 );
@@ -61,10 +66,12 @@ class DesktopSettingsPage extends StatefulWidget {
     required this.controller,
     required this.initial,
     this.conversationId,
+    this.initialPresetId,
   });
   final DesktopWorkbenchController controller;
   final DesktopSettingsSection initial;
   final String? conversationId;
+  final String? initialPresetId;
   @override
   State<DesktopSettingsPage> createState() => _DesktopSettingsPageState();
 }
@@ -74,17 +81,18 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   final _query = TextEditingController();
   final _search = FocusNode();
   final _providers = GlobalKey<DesktopProvidersPageState>();
-  final _commands = GlobalKey<_LocalCommandsState>();
+  final _phrases = GlobalKey<_QuickPhrasesState>();
+  late String? _selectedAgent = widget.initialPresetId;
+  bool _registry = false;
   bool _leaving = false;
   DesktopWorkbenchController get c => widget.controller;
   static const _workspace = [
     DesktopSettingsSection.general,
+    DesktopSettingsSection.phrases,
     DesktopSettingsSection.shortcuts,
   ];
   static const _agents = [
     DesktopSettingsSection.providers,
-    DesktopSettingsSection.registry,
-    DesktopSettingsSection.commands,
     DesktopSettingsSection.runtime,
   ];
 
@@ -98,11 +106,11 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   Future<bool> _canLeave() async {
     if (_leaving ||
         _providers.currentState?.busy == true ||
-        _commands.currentState?.saving == true) {
+        _phrases.currentState?.busy == true) {
       return false;
     }
     if (_providers.currentState?.hasChanges != true &&
-        _commands.currentState?.hasChanges != true) {
+        _phrases.currentState?.hasChanges != true) {
       return true;
     }
     _leaving = true;
@@ -120,18 +128,35 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   }
 
   Future<void> _go(DesktopSettingsSection next) async {
-    if (section == next && _providers.currentState?.editing != true) return;
+    if (section == next &&
+        !_registry &&
+        _providers.currentState?.editing != true &&
+        _phrases.currentState?.editing != true) {
+      return;
+    }
     if (!await _canLeave() || !mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    if (section == next) _providers.currentState?.closeEditor();
+    if (section == next) {
+      _providers.currentState?.closeEditor();
+      _phrases.currentState?.closeEditor();
+    }
     setState(() {
       section = next;
+      _registry = false;
       _query.clear();
     });
   }
 
   Future<void> _back({bool close = false}) async {
     if (!await _canLeave() || !mounted) return;
+    if (!close && _registry) {
+      setState(() => _registry = false);
+      return;
+    }
+    if (!close && _phrases.currentState?.editing == true) {
+      _phrases.currentState!.closeEditor();
+      return;
+    }
     if (!close && _providers.currentState?.editing == true) {
       _providers.currentState?.closeEditor();
       return;
@@ -250,16 +275,30 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   Widget _body() => switch (section) {
     DesktopSettingsSection.general => _GeneralSettings(controller: c),
+    DesktopSettingsSection.phrases => _QuickPhrases(key: _phrases),
     DesktopSettingsSection.shortcuts => const _Shortcuts(),
-    DesktopSettingsSection.commands => _LocalCommands(
-      key: _commands,
+    DesktopSettingsSection.providers when _registry => AgentRegistryPage(
       controller: c,
+      onFinish: (id) {
+        setState(() {
+          _registry = false;
+          if (id != null) _selectedAgent = id;
+        });
+        if (id != null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已添加智能体，可检查 ACP 连接')));
+        }
+      },
     ),
     DesktopSettingsSection.providers => DesktopProvidersPage(
       key: _providers,
       controller: c,
       conversationId: widget.conversationId,
-      onOpenRegistry: () => _go(DesktopSettingsSection.registry),
+      initialPresetId: _selectedAgent,
+      onOpenRegistry: () => setState(() {
+        _selectedAgent = _providers.currentState?.selectedPresetId;
+        _registry = true;
+      }),
       onOpenRuntime: () => _go(DesktopSettingsSection.runtime),
       onSelected: (preset) {
         if (widget.conversationId == null) {
@@ -267,16 +306,6 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
           return;
         }
         Navigator.of(context).pop(preset);
-      },
-    ),
-    DesktopSettingsSection.registry => AgentRegistryPage(
-      controller: c,
-      onFinish: (id) {
-        _go(DesktopSettingsSection.providers);
-        if (id != null) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已添加智能体，可检查 ACP 连接')));
-        }
       },
     ),
     DesktopSettingsSection.runtime => const DesktopNodePage(),
@@ -364,6 +393,7 @@ class _GeneralSettings extends StatelessWidget {
                     );
                   },
                 ),
+                const AppIconSetting(desktop: true),
               ],
             ),
             DesktopDetailSection(
@@ -377,10 +407,15 @@ class _GeneralSettings extends StatelessWidget {
                   trailing: OmniSettingsDropdown<String>(
                     compact: true,
                     value: c.defaultPresetId,
+                    showSelectedLeading: true,
                     maxWidth: 195,
                     options: [
                       for (final item in c.presetsOrderedByAvailability)
-                        OmniSettingsOption(value: item.id, label: item.name),
+                        OmniSettingsOption(
+                          value: item.id,
+                          label: item.name,
+                          leading: AgentBrandIcon(agentId: item.id, size: 16),
+                        ),
                     ],
                     onChanged: (id) {
                       if (id != null) c.setDefaultPreset(id);
@@ -497,8 +532,7 @@ class _Shortcuts extends StatelessWidget {
       child: ListView(
         children: [
           group('工作台', const [
-            ('新建会话', '⌘ N'),
-            ('新建独立会话', '⌘ ⇧ N'),
+            ('新建无项目会话', '⌘ N 或 ⌘ ⇧ N'),
             ('打开项目目录', '⌘ O'),
             ('展开或收起侧栏', '⌘ B'),
             ('搜索会话', '⌘ K'),
@@ -507,6 +541,10 @@ class _Shortcuts extends StatelessWidget {
           group('会话与工具', const [
             ('发送消息', '⌘ Enter'),
             ('输入框换行', '⇧ Enter'),
+            ('搜索快捷短语', '//'),
+            ('补全短语或接受预测', 'Tab'),
+            ('忽略输入预测', 'Esc'),
+            ('在选模器中快速选择', '⌘ 1 – 9'),
             ('暂存或取回草稿', '⌘ S'),
             ('取回最后一条待发消息', '⌥ ↑'),
             ('切换追加方式', '⌘ Enter 或 ⇧⌘ Enter'),

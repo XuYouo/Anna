@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/dispatch/worktree_service.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
@@ -77,7 +79,7 @@ enum DispatchWorkspaceMode { isolatedWorktree, sharedDirectory }
 Future<List<DispatchTarget>?> showDispatchDialog(
   BuildContext context, {
   required String cwd,
-  required List<String> agents,
+  required List<AgentCliPreset> agents,
   required String initialPrompt,
   DispatchWorktreeService? worktreeService,
 }) {
@@ -105,7 +107,7 @@ class DispatchDialog extends StatefulWidget {
   });
 
   final String cwd;
-  final List<String> agents;
+  final List<AgentCliPreset> agents;
   final String initialPrompt;
   final DispatchWorktreeService? worktreeService;
 
@@ -181,8 +183,12 @@ class _DispatchDialogState extends State<DispatchDialog> {
     });
   }
 
+  List<String> get _agentNames => [
+    for (final agent in widget.agents) agent.name,
+  ];
+
   String _agentLabel(int index) {
-    final raw = widget.agents[index].trim();
+    final raw = widget.agents[index].name.trim();
     return raw.isEmpty ? '智能体 ${index + 1}' : raw;
   }
 
@@ -273,7 +279,7 @@ class _DispatchDialogState extends State<DispatchDialog> {
               _worktreeService.buildPlans(
                 repoInfo: info,
                 agentIndices: pendingIndices,
-                agents: widget.agents,
+                agents: _agentNames,
                 batchToken: _batchToken,
               ),
             );
@@ -331,7 +337,7 @@ class _DispatchDialogState extends State<DispatchDialog> {
       final plans = _worktreeService.buildPlans(
         repoInfo: info,
         agentIndices: indices,
-        agents: widget.agents,
+        agents: _agentNames,
         batchToken: _batchToken,
       );
       return {for (final plan in plans) plan.agentIndex: plan};
@@ -653,6 +659,8 @@ class _DispatchDialogState extends State<DispatchDialog> {
                           });
                         },
                 ),
+                AgentBrandIcon(agentId: widget.agents[index].id, size: 17),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _agentLabel(index),

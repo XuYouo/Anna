@@ -93,7 +93,7 @@ internal class PersonalDeviceContext(private val context: Context) {
     private fun requireLocationAccess() {
         access.requireAccess("location")
         if (!NestedBackgroundStateUtil.getInstance().hasVisibleActivity() && !access.granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-            throw PersonalContextException("background_permission_required", "Return to OmniBot or enable background location in Personal context settings.", "background_location")
+            throw PersonalContextException("background_permission_required", "Return to Anna or enable background location in Personal context settings.", "background_location")
         }
     }
 

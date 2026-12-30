@@ -151,7 +151,7 @@ class MyPageState extends State<MyPage> {
                         SettingSection(
                           children: [
                             SettingTile(
-                              title: '关于小万',
+                              title: '关于 Anna',
                               onTap: () {
                                 GoRouterManager.push('/my/about');
                               },

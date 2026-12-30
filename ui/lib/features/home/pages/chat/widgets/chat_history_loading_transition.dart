@@ -116,7 +116,7 @@ class _ChatHistoryLoadingTransitionState
         ? 'Loading conversation'
         : '正在加载聊天记录';
     final label = Text(
-      'OmniBot',
+      'Anna',
       style: TextStyle(
         color: color,
         fontSize: 28,

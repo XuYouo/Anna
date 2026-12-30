@@ -45,7 +45,7 @@ class XiaowanDraftSessionRestoreTest {
             for (load in listOf(false, true)) {
                 val error = runCatching { restore(support, id, load) }.exceptionOrNull()
                 assertTrue(error is IllegalArgumentException)
-                assertEquals("Xiaowan ACP session does not exist: $id", error?.message)
+                assertEquals("Anna ACP session does not exist: $id", error?.message)
             }
         }
     }

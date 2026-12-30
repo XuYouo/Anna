@@ -3319,7 +3319,7 @@ object HttpController {
                     put("call_id", callId)
                     put(
                         "output",
-                        "[OmniBot] Missing tool output for function call $callId. " +
+                        "[Anna] Missing tool output for function call $callId. " +
                             "$reason Do not assume that the tool ran."
                     )
                 }

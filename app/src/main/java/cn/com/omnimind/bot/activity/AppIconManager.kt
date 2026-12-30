@@ -21,52 +21,52 @@ enum class AppIconVariant(
     @DrawableRes val mipmapRes: Int,
     val defaultEnabledInManifest: Boolean = false,
 ) {
-    SPARKLE(
-        storageValue = "sparkle",
+    INK(
+        storageValue = "ink",
         launcherActivity = LauncherActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Dark,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Dark,
         mipmapRes = R.mipmap.ic_launcher,
         defaultEnabledInManifest = true,
     ),
-    DOT(
-        storageValue = "dot",
-        launcherActivity = LauncherDotActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Dot_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Dot_Dark,
-        mipmapRes = R.mipmap.ic_launcher_dot,
+    COBALT(
+        storageValue = "cobalt",
+        launcherActivity = LauncherCobaltActivity::class.java,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Cobalt_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Cobalt_Dark,
+        mipmapRes = R.mipmap.ic_launcher_cobalt,
     ),
-    CURSOR(
-        storageValue = "cursor",
-        launcherActivity = LauncherCursorActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Cursor_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Cursor_Dark,
-        mipmapRes = R.mipmap.ic_launcher_cursor,
+    CAMELLIA(
+        storageValue = "camellia",
+        launcherActivity = LauncherCamelliaActivity::class.java,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Camellia_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Camellia_Dark,
+        mipmapRes = R.mipmap.ic_launcher_camellia,
     ),
-    WAVE(
-        storageValue = "wave",
-        launcherActivity = LauncherWaveActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Wave_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Wave_Dark,
-        mipmapRes = R.mipmap.ic_launcher_wave,
+    PAPER(
+        storageValue = "paper",
+        launcherActivity = LauncherPaperActivity::class.java,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Paper_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Paper_Dark,
+        mipmapRes = R.mipmap.ic_launcher_paper,
     ),
-    OPEN(
-        storageValue = "open",
-        launcherActivity = LauncherOpenActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Open_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Open_Dark,
-        mipmapRes = R.mipmap.ic_launcher_open,
+    MINT(
+        storageValue = "mint",
+        launcherActivity = LauncherMintActivity::class.java,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Mint_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Mint_Dark,
+        mipmapRes = R.mipmap.ic_launcher_mint,
     ),
-    CLASSIC(
-        storageValue = "classic",
-        launcherActivity = LauncherClassicActivity::class.java,
-        lightSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Classic_Light,
-        darkSplashThemeRes = R.style.Theme_OmnibotApp_Splash_Classic_Dark,
-        mipmapRes = R.mipmap.ic_launcher_classic,
+    ORBIT(
+        storageValue = "orbit",
+        launcherActivity = LauncherOrbitActivity::class.java,
+        lightSplashThemeRes = R.style.Theme_Anna_Splash_Orbit_Light,
+        darkSplashThemeRes = R.style.Theme_Anna_Splash_Orbit_Dark,
+        mipmapRes = R.mipmap.ic_launcher_orbit,
     );
 
     companion object {
-        val DEFAULT = SPARKLE
+        val DEFAULT = INK
 
         fun parseStorageValue(raw: String?): AppIconVariant? {
             val normalized = raw?.trim()?.lowercase()

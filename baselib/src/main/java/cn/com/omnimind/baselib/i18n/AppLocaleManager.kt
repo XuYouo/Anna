@@ -131,8 +131,8 @@ object AppLocaleManager {
 
     fun brandName(locale: PromptLocale): String {
         return when (locale) {
-            PromptLocale.ZH_CN -> "小万"
-            PromptLocale.EN_US -> "Omnibot"
+            PromptLocale.ZH_CN -> "Anna"
+            PromptLocale.EN_US -> "Anna"
         }
     }
 

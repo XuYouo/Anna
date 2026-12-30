@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart';
+import 'package:ui/desktop/bridge/tailnet_proxy.dart';
+import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
@@ -12,16 +14,18 @@ import 'package:ui/desktop/workspace/workspace_git.dart';
 import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
+import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart'
     show ChatQueuedPrompt;
-import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/models/chat_message_model.dart';
 
 part 'providers/provider_controller.dart';
+part 'providers/catalog_controller.dart';
 part 'conversations/thread_controller.dart';
+part 'conversations/new_chat.dart';
 part 'conversations/outbox.dart';
 part 'conversations/stash.dart';
 part 'schedule/schedule_controller.dart';
@@ -63,6 +67,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool _backgroundSchedules = false;
   final DesktopProviderService providerService;
   final List<DesktopProvider> _providers = [];
+  final _catalog = <String, DesktopAgentCatalog>{};
+  final _modelPreferences = <String, DesktopModelPreferences>{};
+  final _inspections = <String, Future<void>>{};
+  final _agentFailures = <String, String>{};
+  bool _refreshingAgents = false;
   final Set<String> _switching = {};
   final Set<String> _configuring = {};
   final Set<String> _compacting = {};
@@ -81,6 +90,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   final DesktopRuntime runtime;
   final PhoneBridge phoneBridge;
+  final String? scratchDirectory;
   final DesktopPickDirectoryFn _pickDirectory;
   final DesktopPickFilesFn _pickFiles;
   final String? Function(String executable) _resolveExecutableFn;
@@ -97,6 +107,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     DesktopProviderService? providerService,
     DesktopRuntime? runtime,
     PhoneBridge? phoneBridge,
+    this.scratchDirectory,
     DesktopPickDirectoryFn? pickDirectory,
     DesktopPickFilesFn? pickFiles,
     this.pickExecutableHandler,
@@ -106,7 +117,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
     this.historyMaxStreamingInterval = const Duration(seconds: 8),
   }) : providerService = providerService ?? DesktopProviderService(),
        runtime = runtime ?? DesktopRuntime(),
-       phoneBridge = phoneBridge ?? PhoneBridge(),
+       phoneBridge =
+           phoneBridge ??
+           PhoneBridge(proxyEnvironment: tailnetProxyEnvironment),
        _ownsRuntime = runtime == null,
        _ownsPhoneBridge = phoneBridge == null,
        _pickDirectory = pickDirectory ?? _defaultPickDirectory,
@@ -191,28 +204,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
   ) {
     final result = <AgentCliPreset>[];
     for (final base in kDefaultAgentCliPresets) {
-      final override = overrides[base.id];
-      if (override == null) {
-        result.add(base);
-        continue;
-      }
-      final executable = (override['executable'] ?? '').toString().trim();
-      final rawArgs = override['args'];
-      final args = rawArgs is List
-          ? rawArgs.map((e) => e.toString()).toList(growable: false)
-          : base.args;
-      result.add(
-        base.copyWith(
-          executable: executable.isEmpty ? base.executable : executable,
-          args: args,
-        ),
-      );
+      result.add(base.withOverrides(overrides[base.id]));
     }
     result.addAll(custom);
     result.addAll(_providers.map((p) => p.preset));
     return List<AgentCliPreset>.unmodifiable(result);
   }
 
+  String? _pairingScratch;
+  String? _newChatCwd;
+  String? _newChatBranch;
+  String? _newChatModeId;
+  DesktopPermissionPolicy _newChatPermission = DesktopPermissionPolicy.ask;
   String? _selectedConversationId;
   String? get selectedConversationId => _selectedConversationId;
 
@@ -294,6 +297,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _conversations = List<DesktopConversationRecord>.of(
       store.loadConversations(),
     );
+    _restoreScratchDirectories();
     _restoreProviders();
     _restoreOutbox();
     _drafts.addAll(store.loadDrafts());
@@ -302,6 +306,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _presetOverrides
       ..clear()
       ..addAll(store.loadPresetOverrides());
+    _restoreCatalog();
 
     final prefs = store.loadPreferences();
     themeMode = switch (prefs.themeMode) {
@@ -329,7 +334,6 @@ class DesktopWorkbenchController extends ChangeNotifier {
       defaultPresetId =
           _pickBestInstalledPreset()?.id ??
           (effectivePresets.isNotEmpty ? effectivePresets.first.id : '');
-      _persistPreferences();
     }
 
     await Future.wait<void>(<Future<void>>[
@@ -345,8 +349,16 @@ class DesktopWorkbenchController extends ChangeNotifier {
         _conversations.every((c) => c.id != restored || c.archived)) {
       restored = null;
     }
-    _selectedConversationId ??= restored ?? _firstNonArchivedId();
+    final pending = prefs.newChatProject;
+    if (pending != null && restored == null) {
+      _newChatCwd = _projects.any((project) => project.cwd == pending)
+          ? pending
+          : null;
+    } else {
+      _selectedConversationId ??= restored ?? _firstNonArchivedId();
+    }
     _initialized = true;
+    if (!savedExistsInPresets) _persistPreferences();
     _restoreSchedules();
     _syncRuntimeObservations(notify: false);
     notifyListeners();
@@ -424,6 +436,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       workspacePanelOpen: workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth,
       selectedConversationId: selectedConversationId,
+      newChatProject: selectedConversationId == null ? _newChatCwd ?? '' : null,
       defaultPresetId: defaultPresetId,
       sendWithEnter: sendWithEnter,
       preferSteer: preferSteer,
@@ -518,19 +531,13 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   void setDefaultPreset(String presetId) {
+    if (defaultPresetId != presetId) {
+      _newChatModeId = null;
+      _newChatPermission = DesktopPermissionPolicy.ask;
+    }
     defaultPresetId = presetId;
     _persistPreferences();
     notifyListeners();
-  }
-
-  Future<void> applySettingsResult(DesktopSettingsResult result) async {
-    await applySettings(
-      themeModeName: result.preferences.themeMode,
-      sendWithEnterValue: result.preferences.sendWithEnter,
-      defaultPresetIdValue: result.preferences.defaultPresetId.trim(),
-      customPresetsValue: result.customPresets,
-      presetOverridesValue: result.presetOverrides,
-    );
   }
 
   final _updatingLaunchers = <String>{};
@@ -542,6 +549,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     if (record.executable.isEmpty) return true;
     if (!DesktopProvider.isProviderId(id) &&
         !id.startsWith('custom-') &&
+        !id.startsWith('account-') &&
         !id.startsWith('registry-')) {
       return false;
     }
@@ -566,7 +574,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
       if (replacement == null ||
           replacement.executable != original.executable ||
           !_stringListEquals(original.args, replacement.args) ||
-          !mapEquals(original.registryFlags, replacement.registryFlags)) {
+          !mapEquals(
+            original.launchEnvironment,
+            replacement.launchEnvironment,
+          )) {
         changedIds.add(original.id);
       }
     }
@@ -614,6 +625,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       for (final id in changedIds) {
         if (_forgetProviderBookmarks(id)) changedConversations = true;
         _cliProbeResults.remove(id);
+        _resetCatalog(id, forgetPreferences: true);
       }
       if (changedIds.isNotEmpty) {
         await _safeStoreWriteFuture(
@@ -732,14 +744,12 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   /// Presets ordered with locally installed ACPs first for first-run pickers.
   List<AgentCliPreset> get presetsOrderedByAvailability {
-    final list = List<AgentCliPreset>.of(effectivePresets);
-    list.sort((a, b) {
-      final ra = isPresetInstalled(a) ? 0 : 1;
-      final rb = isPresetInstalled(b) ? 0 : 1;
-      if (ra != rb) return ra.compareTo(rb);
-      return effectivePresets.indexOf(a).compareTo(effectivePresets.indexOf(b));
-    });
-    return List<AgentCliPreset>.unmodifiable(list);
+    final installed = <AgentCliPreset>[];
+    final missing = <AgentCliPreset>[];
+    for (final preset in effectivePresets) {
+      (isPresetInstalled(preset) ? installed : missing).add(preset);
+    }
+    return List<AgentCliPreset>.unmodifiable([...installed, ...missing]);
   }
 
   AgentCliPreset? _pickBestInstalledPreset() {
@@ -899,25 +909,14 @@ class DesktopWorkbenchController extends ChangeNotifier {
     return group;
   }
 
-  Future<String?> openDirectoryFlow({
-    bool createConversationAfter = true,
-  }) async {
+  /// Directory selection is shared with schedules and never opens a thread.
+  Future<String?> openDirectoryFlow() async {
     final picked = await _pickDirectory();
-    if (picked == null || picked.trim().isEmpty) return null;
-    final group = ensureProject(picked);
-    if (!createConversationAfter) {
-      notifyListeners();
-      return group.cwd;
-    }
-    final existingForCwd =
-        _conversations.where((c) => c.cwd == group.cwd && !c.archived).toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    if (existingForCwd.isNotEmpty) {
-      selectConversation(existingForCwd.first.id);
-      return existingForCwd.first.id;
-    }
-    final id = await createConversation(cwd: group.cwd);
-    return id;
+    if (_disposed || picked == null || picked.trim().isEmpty) return null;
+    final cwd = _validatedProject(picked);
+    final group = ensureProject(cwd);
+    notifyListeners();
+    return group.cwd;
   }
 
   void toggleProjectCollapsed(String rawCwd) {
@@ -964,6 +963,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
       _lastSavedHistoryRevision.remove(record.id);
     }
     _projects = _projects.where((p) => p.cwd != cwd).toList();
+    if (_newChatCwd == cwd) {
+      _leaveNewChat();
+      _persistPreferences();
+    }
     _conversations = _conversations.where((c) => c.cwd != cwd).toList();
     _persistProjects();
     _persistConversations();
@@ -999,9 +1002,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   Future<String?> createConversation({
     String? cwd,
+    String? scratchRoot,
     AgentCliPreset? preset,
     String? title,
     String? initialDraft,
+    String? takeDraftFrom,
     bool select = true,
     bool startSession = false,
     DesktopThreadContext thread = const DesktopThreadContext(),
@@ -1010,19 +1015,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
     String? nativeSessionId,
     DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
-    var resolvedCwd = normalizeDesktopPath(cwd ?? '');
-    if (resolvedCwd.isEmpty) {
-      resolvedCwd = selectedConversation?.cwd ?? '';
-      if (resolvedCwd.isEmpty && _projects.isNotEmpty) {
-        resolvedCwd = _projects.first.cwd;
-      }
-    }
-    if (resolvedCwd.isEmpty) {
-      final picked = await _pickDirectory();
-      if (picked == null || picked.trim().isEmpty) return null;
-      resolvedCwd = normalizeDesktopPath(picked);
-    }
-    final group = ensureProject(resolvedCwd);
+    final requested = normalizeDesktopPath(cwd ?? '');
+    final projectless = requested.isEmpty || _isScratchPath(requested);
+    final folder = projectless ? _newScratchDirectory(scratchRoot) : requested;
+    if (!projectless) ensureProject(folder);
     final chosenPreset =
         preset ??
         effectivePresets.where((p) => p.id == defaultPresetId).firstOrNull ??
@@ -1034,11 +1030,26 @@ class DesktopWorkbenchController extends ChangeNotifier {
     final id = _generateConversationId();
     final record = DesktopConversationRecord(
       id: id,
-      cwd: group.cwd,
+      cwd: folder,
+      projectless: projectless,
       title: (title == null || title.trim().isEmpty) ? '新会话' : title.trim(),
       presetId: chosenPreset.id,
-      thread: thread,
-      modelId: modelId ?? providerFor(chosenPreset.id)?.models.first,
+      thread:
+          modelId == null &&
+              nativeSessionId == null &&
+              thread.kind == DesktopThreadKind.main &&
+              thread.taskId == null &&
+              thread.config.isEmpty
+          ? thread.copyWith(config: _newChatConfig(chosenPreset.id))
+          : thread,
+      modelId:
+          modelId ??
+          (nativeSessionId == null &&
+                  thread.kind == DesktopThreadKind.main &&
+                  thread.taskId == null
+              ? newChatModel(chosenPreset.id)
+              : null) ??
+          providerFor(chosenPreset.id)?.models.first,
       modeId: providerFor(chosenPreset.id) != null ? 'on-request' : modeId,
       sessionId: nativeSessionId,
       permissionPolicy: permissionPolicy,
@@ -1048,15 +1059,19 @@ class DesktopWorkbenchController extends ChangeNotifier {
       updatedAt: now,
     );
     _conversations = [record, ..._conversations];
-    if (group.collapsed) {
-      toggleProjectCollapsed(group.cwd);
-    }
     if (select) {
+      _leaveNewChat();
       _selectedConversationId = id;
       _attentionIds.remove(id);
       _persistPreferences();
     }
-    if (initialDraft != null && initialDraft.isNotEmpty) {
+    if (takeDraftFrom != null) {
+      final text = _drafts.remove(takeDraftFrom);
+      final files = _draftAttachments.remove(takeDraftFrom);
+      if (text != null) _drafts[id] = text;
+      if (files != null) _draftAttachments[id] = files;
+      _persistDrafts();
+    } else if (initialDraft != null && initialDraft.isNotEmpty) {
       _drafts[id] = initialDraft;
       _persistDrafts();
     }
@@ -1071,6 +1086,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   void selectConversation(String id, {bool ensureOpen = true}) {
     final record = recordById(id);
     if (record == null) return;
+    _leaveNewChat();
     _selectedConversationId = id;
     _attentionIds.remove(id);
     _persistPreferences();
@@ -1169,10 +1185,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   void _normalizeSelectionAfterRemoval() {
     if (_selectedConversationId != null &&
-        recordById(_selectedConversationId) != null) {
-      return;
+        recordById(_selectedConversationId) == null) {
+      _selectedConversationId = _fallbackConversationAfterRemoval('');
     }
-    _selectedConversationId = _fallbackConversationAfterRemoval('');
     _persistPreferences();
   }
 
@@ -1237,7 +1252,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     openErrors.remove(conversationId);
     notifyListeners();
     try {
-      ensureProject(record.cwd);
+      if (!record.projectless) ensureProject(record.cwd);
       if (!resumeSessionId) {
         _cachedHistory.remove(conversationId);
         _dirtyHistoryIds.remove(conversationId);
@@ -1347,7 +1362,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
         if (session.isReady) {
           if (session.error == null) openErrors.remove(conversationId);
+          final fresh = !restore || record.sessionId == null;
+          // Capture launcher defaults before applying this chat's saved options.
+          if (fresh) {
+            _rememberSession(record.presetId, session, captureDefaults: true);
+          }
           await _applyPendingModelAndMode(conversationId, session);
+          if (currentRequest() &&
+              (!fresh ||
+                  record.modelId != null ||
+                  record.thread.config.isNotEmpty)) {
+            _rememberSession(record.presetId, session);
+          }
         } else if (session.error != null) {
           openErrors[conversationId] = session.error!;
         }
@@ -1396,7 +1422,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
           .where((o) => o['id'] == entry.key)
           .firstOrNull;
       if (option == null ||
-          option['currentValue'] == entry.value ||
+          DesktopSession.configValue(option) == entry.value ||
           const {'mode', 'model'}.contains(option['category'] ?? entry.key)) {
         continue;
       }
@@ -1649,21 +1675,14 @@ class DesktopWorkbenchController extends ChangeNotifier {
   // -- Model & mode switching ----------------------------------------------
 
   List<DesktopChoiceOption> modelOptionsFor(String conversationId) {
-    final session = runtime.lookup(conversationId);
-    if (session == null || session.models.isEmpty) {
-      final provider = providerFor(recordById(conversationId)?.presetId ?? '');
-      return [
-        for (final model in provider?.models ?? const <String>[])
-          DesktopChoiceOption(id: model, label: model),
-      ];
-    }
-    return <DesktopChoiceOption>[
-      for (final choice in session.models)
-        DesktopChoiceOption(
-          id: choice.id,
-          label: choice.name,
-          description: choice.description,
-        ),
+    final record = recordById(conversationId);
+    if (record == null) return const [];
+    return [
+      for (final model in modelsFor(
+        record.presetId,
+        conversationId: conversationId,
+      ))
+        DesktopChoiceOption(id: model.id, label: model.name),
     ];
   }
 
@@ -1691,7 +1710,19 @@ class DesktopWorkbenchController extends ChangeNotifier {
         }
         openErrors.remove(id);
       }
-      _updateRecord(id, (r) => r.copyWith(modelId: value));
+      final before = recordById(id);
+      if (before == null) return false;
+      final config = before.modelId == value
+          ? before.thread.config
+          : _withoutModelOptions(before.presetId, before.thread.config);
+      _updateRecord(
+        id,
+        (r) => r.copyWith(
+          modelId: value,
+          thread: r.thread.copyWith(config: config),
+        ),
+      );
+      if (session?.isReady == true) _rememberSession(before.presetId, session!);
       _persistConversations();
       return true;
     } catch (error) {
@@ -1770,7 +1801,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       );
 
   void setDraft(String conversationId, String value, {bool notify = true}) {
-    if (recordById(conversationId) == null) return;
+    if (!_ownsComposer(conversationId)) return;
     if (value.isEmpty) {
       _drafts.remove(conversationId);
     } else {
@@ -1781,7 +1812,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   Future<void> pickAndAddAttachments(String conversationId) async {
-    if (recordById(conversationId) == null) return;
+    if (!_ownsComposer(conversationId)) return;
     try {
       final picked = await _pickFiles();
       addAttachmentList(conversationId, picked);
@@ -1791,7 +1822,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   void addAttachmentList(String conversationId, List<DesktopAttachment> items) {
-    if (items.isEmpty || recordById(conversationId) == null) return;
+    if (items.isEmpty || !_ownsComposer(conversationId)) return;
     final existing = List<DesktopAttachment>.of(attachmentsFor(conversationId));
     for (final item in items) {
       if (item.path.isEmpty) continue;
@@ -1812,6 +1843,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   void removeAttachment(String conversationId, String path) {
+    if (!_ownsComposer(conversationId)) return;
     final existing = List<DesktopAttachment>.of(attachmentsFor(conversationId))
       ..removeWhere((a) => a.path == path);
     if (existing.isEmpty) {
@@ -1845,7 +1877,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
         onNotice?.call('派发目标缺少工作目录，已跳过');
         continue;
       }
-      final group = ensureProject(targetCwd);
+      final directory = normalizeDesktopPath(targetCwd);
       final title = conversationTitleFromPrompt(target.prompt);
       final id =
           originConversationId != null &&
@@ -1853,7 +1885,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
           ? await startRelated(
               originConversationId,
               kind: DesktopThreadKind.delegated,
-              cwd: group.cwd,
+              cwd: directory,
               title: title,
               preset: preset,
               branch: target.branch,
@@ -1863,7 +1895,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
                   recordById(originConversationId)?.presetId == preset.id,
             )
           : await createConversation(
-              cwd: group.cwd,
+              cwd: directory,
               preset: preset,
               title: title,
               select: createdIds.isEmpty && originConversationId == null,

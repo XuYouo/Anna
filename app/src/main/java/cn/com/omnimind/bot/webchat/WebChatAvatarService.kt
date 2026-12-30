@@ -1,12 +1,9 @@
 package cn.com.omnimind.bot.webchat
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import cn.com.omnimind.bot.activity.AppIconManager
 import cn.com.omnimind.bot.activity.AppIconVariant
 import io.ktor.http.ContentType
-import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class WebChatAvatarPayload(
@@ -45,21 +42,9 @@ class WebChatAvatarService(private val context: Context) {
         val assetPath = presetAssetPath(index, variant)
         val bytes = context.assets.open(assetPath).use { it.readBytes() }
         return WebChatAvatarPayload(
-            bytes = if (index == 0) cropAppIcon(bytes) else bytes,
+            bytes = bytes,
             contentType = ContentType.Image.PNG
         )
-    }
-
-    // Match AgentAvatarCircle's 432 / 268 scale for the launcher artwork.
-    private fun cropAppIcon(bytes: ByteArray): ByteArray {
-        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
-        val size = minOf(source.width, source.height) * 268 / 432
-        if (size == 0) return bytes
-        val crop = Bitmap.createBitmap(
-            source, (source.width - size) / 2, (source.height - size) / 2, size, size
-        )
-        val output = ByteArrayOutputStream()
-        return if (crop.compress(Bitmap.CompressFormat.PNG, 100, output)) output.toByteArray() else bytes
     }
 
     private fun resolveCustomAvatar(path: String): WebChatAvatarPayload? {

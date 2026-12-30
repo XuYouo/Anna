@@ -1,12 +1,13 @@
-# OmniBot macOS 宿主 (`apps/omni_macos`)
+# Anna macOS 宿主 (`apps/omni_macos`)
 
 独立 Flutter macOS 宿主通过 path dependency 复用 `../../ui`（包名 `ui`）。桌面工作台位于 `ui/lib/desktop/`，复用手机和平板的消息、输入、菜单与导航组件。参阅 [Mac 工作台使用指南](../../docs/macos-workbench.zh-CN.md)。
 
 ## 基本信息
 
 - Dart 入口：`lib/main.dart`，调用 `package:ui/desktop/desktop_app.dart` 的 `runOmniDesktop()`。
-- 应用名称：`OmniBot`（`PRODUCT_NAME`、`CFBundleName`、`CFBundleDisplayName`、窗口标题）。
-- Bundle Identifier：`com.omnimind.omnibot.macos`（`macos/Runner/Configs/AppInfo.xcconfig`）。
+- 应用名称：`Anna`（`PRODUCT_NAME`、`CFBundleName`、`CFBundleDisplayName`、窗口标题）。
+- [应用图标](../../docs/design/README.md)可在「设置 → 通用 → 外观」中选择，Dock 和应用内共用同一个选择。
+- Bundle Identifier：`com.xuyouo.anna.macos`（`macos/Runner/Configs/AppInfo.xcconfig`）。
 - 最低系统版本为 macOS 13.0，和终端库、[Go 1.27 的最低要求](https://go.dev/doc/go1.27#darwin) 一致。
 - 窗口尺寸：最小内容尺寸 `960x640`，默认内容尺寸 `1280x800`（`macos/Runner/MainFlutterWindow.swift`，带 frame 持久化与屏幕边界保护）。
 - 品牌图标：`macos/Runner/Assets.xcassets/AppIcon.appiconset`。
@@ -15,6 +16,7 @@
 
 - Flutter 3.50.1+ / Dart 3.13+（`ui` 要求 `flutter: ">=3.50.1"`、`sdk: ^3.13.0`）。系统 PATH 中的旧版 Flutter 不可直接使用，请用 `FLUTTER_BIN` 指定。
 - 构建机需要支持 SwiftPM 的 Xcode。网络组件的 Go 版本见 [go.mod](../../tools/omni-tailnet/go.mod)。
+- 打包 DMG 需要 Python 3.11+，可用 `PYTHON_BIN` 选择解释器。打包工具首次安装到宿主的 `build/dmg-venv`，后续构建复用，使用者无需安装 Python。
 - 构建机需安装 Node.js 22.19.0 或以上版本及 npm。首次构建会下载锁文件中的依赖，后续构建复用 `build/agent-cache/`。用户机器上的 Node 查找和下载由应用在运行时处理。
 
 Flutter SDK 查找顺序（`scripts/build.sh`）：`FLUTTER_BIN` 环境变量 -> 本目录或仓库根目录 `local.properties` 的 `flutter.sdk` -> `$HOME/.local/share/flutter/bin/flutter` -> PATH 中的 `flutter`。
@@ -29,23 +31,27 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 "$FLUTTER_BIN" pub get
 "$FLUTTER_BIN" build macos --release
 
-# 或使用封装脚本（自动准备资源链接、pub get、构建并执行完整签名校验）
+# 推荐用封装脚本构建、校验签名并生成拖放安装盘
 ./scripts/build.sh            # 默认 --release
 ./scripts/build.sh --debug
 ```
 
 产物路径：
 
-- Release：`build/macos/Build/Products/Release/OmniBot.app`
-- Debug：`build/macos/Build/Products/Debug/OmniBot.app`
+- Release 安装盘 `build/releases/Anna-macOS-universal.dmg` 及同名 `.sha256`。仅编译单一架构时，文件名会标为 `arm64` 或 `x86_64`。
+- Release 应用 `build/macos/Build/Products/Release/Anna.app`
+- Debug：`build/macos/Build/Products/Debug/Anna.app`
 
-构建产物在本地直接生成，脚本不会安装到 `/Applications`。
+双击 DMG，在 Finder 窗口中将 Anna 拖到右侧「应用程序」文件夹。目标为系统的 `/Applications`。构建脚本只生成产物。可从完整 Release 应用单独运行 `./scripts/package_dmg.sh` 重新打包。脚本先挂载只读映像，检查应用签名、Finder 图标布局和绝对路径链接，校验通过后替换产物。直接运行 Flutter 构建、调试模式、自定义入口和跳过网络辅助程序的构建只生成应用。
+
+听写功能由 macOS 宿主注册。用户点击输入框麦克风后才请求权限，识别限定在本机完成。
 
 ## 可选构建与测试参数
 
 | 参数 / 环境变量 | 作用 |
 | --- | --- |
 | `./scripts/build.sh --debug` / `--release` | 选择 Debug 或 Release 模式 |
+| `./scripts/build.sh --release --app-only` | 只构建和验证应用，跳过 DMG |
 | `FLUTTER_BIN` | 指定 Flutter 可执行文件路径 |
 | `OMNI_ENTRYPOINT=<dart 文件绝对路径>` | 指定 `scripts/build.sh` 使用的编译入口文件（默认 `lib/main.dart`），也可直接用 `flutter build macos -t <文件>` |
 | `./scripts/build.sh --skip-sidecar` 或 `OMNI_TAILNET_SKIP=1` | 构建不含 sidecar 的宿主包，跳过 Go sidecar 与其许可证嵌入 |
@@ -66,21 +72,21 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 
 ## 验证
 
-构建脚本会检查主程序、内嵌框架和网络组件的芯片架构及最低系统版本。可用 `bash scripts/verify_macos_binaries.sh /path/to/OmniBot.app` 复查解压后的应用。
+构建脚本会检查主程序、内嵌框架和网络组件的芯片架构及最低系统版本，并逐架构检查签名中的目录选择权限。可用 `bash scripts/verify_macos_binaries.sh /path/to/Anna.app` 复查解压后的应用。
 
 在 `apps/omni_macos` 中构建 Release 后运行以下命令。跨进程用例连接回环模型服务，并在独立临时目录中运行已安装的 CLI。
 
 ```bash
 export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 "$FLUTTER_BIN" test --no-pub test/desktop_pty_test.dart
-export OMNI_DESKTOP_ADAPTERS_DIR="$PWD/build/macos/Build/Products/Release/OmniBot.app/Contents/Resources/agents/bin"
+export OMNI_DESKTOP_ADAPTERS_DIR="$PWD/build/macos/Build/Products/Release/Anna.app/Contents/Resources/agents/bin"
 export OMNI_DESKTOP_PI_BIN="$OMNI_DESKTOP_ADAPTERS_DIR/omnibot-pi-acp"
 cd ../../ui
 "$FLUTTER_BIN" pub get
 "$FLUTTER_BIN" test --no-pub test/desktop
 ```
 
-安装了对应程序时，可额外启用 `OMNI_DESKTOP_OPENCODE_E2E=1`。`OMNI_NODE_DOWNLOAD_E2E=1` 和 `OMNI_REGISTRY_E2E=1` 启用需要网络的下载和安装验证。如本机已启动支持 `GET /v1/models` 和流式 `POST /v1/chat/completions` 的免密推理服务，可在上述测试命令前加 `OMNI_DESKTOP_LOCAL_INFERENCE_PORT=端口号`。测试只访问该端口的 `127.0.0.1`，选列表第一个模型，先发送四位数字，再重建控制器与进程并检查第二轮是否能回忆该数字。测试用上下文为 16384，输出上限为 256。
+安装了对应程序时，可额外启用 `OMNI_DESKTOP_OPENCODE_E2E=1`。`OMNI_NODE_DOWNLOAD_E2E=1` 和 `OMNI_REGISTRY_E2E=1` 启用需要网络的下载和安装验证。将 `OMNI_ACP_REGISTRY_FIXTURE` 指向[官方目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)的本地 JSON 副本，可以验证两个架构的智能体分发方式。如本机已启动支持 `GET /v1/models` 和流式 `POST /v1/chat/completions` 的免密推理服务，可在上述测试命令前加 `OMNI_DESKTOP_LOCAL_INFERENCE_PORT=端口号`。测试只访问该端口的 `127.0.0.1`，选列表第一个模型，先发送四位数字，再重建控制器与进程并检查第二轮是否能回忆该数字。测试用上下文为 16384，输出上限为 256。
 
 双节点桥接验收从 `tools/omni-tailnet` 单独运行，见使用指南。
 
@@ -92,16 +98,21 @@ cd ../../ui
 2. 将可执行文件复制到 `Contents/Helpers/omni-tailnet`（权限 `0755`）。
 3. 在签名前将 `<repo>/tools/omni-tailnet/THIRD_PARTY_LICENSES.txt` 复制到 `Contents/Resources/THIRD_PARTY_LICENSES.txt`。
 4. 用当前签名身份（默认本地 ad-hoc `-`）对 sidecar 执行 `codesign` 并单独校验。
-5. 外层 `OmniBot.app` 签名：Xcode 的 CodeSign 与该 Run Script 的执行顺序在干净/增量构建间可能不同。若脚本运行时外层 bundle 已签名，则用其现有 entitlements 仅重签外层（不使用 `--deep`）以覆盖新增的 `Helpers` 与 `Resources` 文件；若尚未签名，则交由 Xcode 随后的 CodeSign 统一签名。
+5. 外层 `Anna.app` 签名：Xcode 的 CodeSign 与该 Run Script 的执行顺序在干净/增量构建间可能不同。若脚本运行时外层 bundle 已签名，则用其现有 entitlements 仅重签外层（不使用 `--deep`）以覆盖新增的 `Helpers` 与 `Resources` 文件；若尚未签名，则交由 Xcode 随后的 CodeSign 统一签名。
 6. `./scripts/build.sh` 在 `flutter build macos` 结束后验证：sidecar 存在且可执行、许可证文件存在且非空、sidecar 单独签名有效、整个 bundle 通过 `codesign --verify --deep --strict`。
 
 ## 运行权限与网络
 
 - App Sandbox：关闭（`app-sandbox = false`，含 Release），用于通过 stdio 拉起本地 ACP CLI 子进程并访问工作目录文件。
+- 文件选择器会校验 `com.apple.security.files.user-selected.read-write`。Debug、Profile 和 Release 都必须保留此权限，`verify_macos_binaries.sh` 会直接检查构建结果的签名。
 - 网络 entitlement：`network.client` 与 `network.server` 在 DebugProfile 和 Release 中均开启，支持回环 HTTP 与本地网络通信；`NSAllowsArbitraryLoads` 未启用。
 - 库校验：Release 保持默认 library validation（未开启 `disable-library-validation`）；DebugProfile 保留 Flutter 默认调试宽松项（JIT、`disable-library-validation`）。
 - `PATH` 环境：`AppDelegate` 在启动时把常见 CLI 安装目录（Homebrew、`~/.local/bin`、npm/pnpm/bun/fnm/mise 等）合并进进程 `PATH`，保证从 Finder/Dock 启动时 `Process.run` 能找到本地 ACP CLI。
 
 ## `ui` 模块资源与插件处理
+
+手机、平板和 macOS 共用 `ui/lib/services/provider_presets.dart` 中的服务商预设、`model_vendor_catalog.dart` 中的识别规则，以及 `ui/lib/widgets/` 下的图标、模型行和预设选择控件。增加图标时请按[资源来源及校验说明](../../docs/third-party/model-icons-NOTICE.md)更新共享目录和测试。Mac 宿主的资源链接直接指向 `ui/assets/`，无需再拷贝一份。
+
+本地 ACP 命令通过「设置 → 模型提供商」统一编辑。内置预设、目录安装和手动命令共用启动参数编辑器及控制器。新增本机命令的入口在「添加提供商」菜单。
 
 `ui` 作为 path dependency 时，Flutter 默认把其资源打包到 `flutter_assets/packages/ui/...`，而 `ui` 内部按 `assets/...` 与 `shaders/...` 无前缀路径加载。本工程通过目录内的 `assets -> ../../ui/assets`、`shaders -> ../../ui/shaders` 符号链接（`scripts/prepare_resources.sh` 自动维护）在宿主 `pubspec.yaml` 中声明同名根级 `assets:` 与 `shaders:`，由 Flutter 官方打包器生成根级资源、编译后 shader 及对应 `AssetManifest` 条目。macOS 插件由 Flutter 通过 SwiftPM 集成并自动注册，插件资源 bundle 由 Xcode 放入 `Contents/Resources/`。

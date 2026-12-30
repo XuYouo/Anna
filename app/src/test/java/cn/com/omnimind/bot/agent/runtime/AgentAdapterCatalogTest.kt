@@ -16,15 +16,15 @@ class AgentAdapterCatalogTest {
         val chinese = AcpAgentCatalog.parse(source, assetReader = assetReader)
 
         val englishXiaowan = requireNotNull(english.definition("xiaowan-acp"))
-        assertEquals("Omnibot", englishXiaowan.name)
+        assertEquals("Anna", englishXiaowan.name)
         assertEquals(
-            "Omnibot's built-in capabilities through the official ACP Agent interface",
+            "Anna's built-in capabilities through the official ACP Agent interface",
             englishXiaowan.description,
         )
 
         val chineseXiaowan = requireNotNull(chinese.definition("xiaowan-acp"))
-        assertEquals("小万", chineseXiaowan.name)
-        assertEquals("小万内置能力通过官方 ACP Agent 接口提供", chineseXiaowan.description)
+        assertEquals("Anna", chineseXiaowan.name)
+        assertEquals("Anna 内置能力通过官方 ACP Agent 接口提供", chineseXiaowan.description)
 
         assertEquals(chinese.officialIds, english.officialIds)
         assertEquals(chinese.retiredAgentIds, english.retiredAgentIds)

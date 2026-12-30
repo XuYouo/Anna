@@ -9,8 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/core/router/go_router_manager.dart';
 import 'package:ui/features/home/pages/agent/agent_mode_setting_page.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
+import 'package:ui/services/assists_core_service.dart';
+import 'package:ui/services/model_brand.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/app_theme.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
 import 'package:ui/widgets/navigation/open_container.dart';
 import 'package:ui/widgets/settings_detail_sheet.dart';
 import 'package:ui/widgets/settings_ui.dart';
@@ -86,6 +89,55 @@ void main() {
         .setMockMethodCallHandler(pluginPlatformChannel, null);
   });
 
+  testWidgets(
+    'default model prefers its family and falls back to the configured provider',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var model = 'claude-sonnet-4';
+      messenger.setMockMethodCallHandler(AssistsMessageService.assistCore, (
+        call,
+      ) async {
+        if (call.method != 'getSceneModelCatalog') return null;
+        return [
+          {
+            'sceneId': 'scene.dispatch.model',
+            'effectiveProviderProfileName': 'OpenRouter',
+            'effectiveModel': model,
+          },
+        ];
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          AssistsMessageService.assistCore,
+          null,
+        ),
+      );
+      await tester.binding.setSurfaceSize(const Size(400, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final entry in {
+        'claude-sonnet-4': ModelBrand.claude,
+        'private-alpha': ModelBrand.openrouter,
+      }.entries) {
+        model = entry.key;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: AgentModeSettingPage(key: ValueKey(model), embedded: true),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final shared = find.byKey(const Key('agent-shared-model'));
+        final mark = find.descendant(
+          of: shared,
+          matching: find.byType(ModelBrandIcon),
+        );
+        expect(tester.widget<ModelBrandIcon>(mark).brand, entry.value);
+        expect(find.text('OpenRouter / $model'), findsOneWidget);
+      }
+    },
+  );
+
   testWidgets('catalog order survives grouping, filters and search', (
     tester,
   ) async {
@@ -98,7 +150,7 @@ void main() {
           if (call.method != 'agent/list') return null;
           return {
             'agents': [
-              _agent('xiaowan-acp', '小万', 'xiaowan', 'online'),
+              _agent('xiaowan-acp', 'Anna', 'xiaowan', 'online'),
               _agent('claude-code-acp', 'Claude Code', 'claude', 'online'),
               _agent('codex-acp', 'Codex', 'codex', 'online'),
               _agent('opencode-acp', 'OpenCode', 'opencode', 'missing'),
@@ -140,7 +192,7 @@ void main() {
     // uninstalled third-party agents neatly underneath.
     expect(find.text('我的助手'), findsOneWidget);
     expect(find.text('自定义 Agent'), findsOneWidget);
-    expectOrder(['小万', 'Claude Code', 'Codex', 'Pi', 'Z Agent', 'A Agent']);
+    expectOrder(['Anna', 'Claude Code', 'Codex', 'Pi', 'Z Agent', 'A Agent']);
     // Uninstalled optional managed agents stay collapsed until expanded.
     expect(find.byKey(const Key('agent-more-third-party-toggle')), findsNothing);
     // Search finds matching agents across the full catalog in order.
@@ -171,7 +223,7 @@ void main() {
             if (call.method != 'agent/list') return null;
             return {
               'agents': [
-                _agent('xiaowan-acp', '小万', 'xiaowan', 'unchecked'),
+                _agent('xiaowan-acp', 'Anna', 'xiaowan', 'unchecked'),
                 unchecked('first'),
                 {...unchecked('present'), 'installed': true},
                 {
@@ -249,7 +301,7 @@ void main() {
             if (call.method != 'agent/list') return null;
             return {
               'agents': [
-                _agent('xiaowan-acp', '小万', 'xiaowan', 'online'),
+                _agent('xiaowan-acp', 'Anna', 'xiaowan', 'online'),
                 _agent(
                   'codex-acp',
                   'Codex',
@@ -281,9 +333,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // Xiaowan-only users see a calm list with optional agents collapsed.
-      expect(find.text('小万'), findsOneWidget);
+      expect(find.text('Anna'), findsOneWidget);
       expectTag(tester, 'xiaowan-acp', '可用', OmniStatusTone.success);
-      final title = tester.getRect(find.text('小万'));
+      final title = tester.getRect(find.text('Anna'));
       final tag = tester.getRect(tagFor('xiaowan-acp'));
       expect(tag.left - title.right, closeTo(8, 0.01));
       expect(tag.center.dy, closeTo(title.center.dy, 0.01));

@@ -66,7 +66,7 @@ class HomeConversationTileContent extends StatelessWidget {
   Widget _avatar(Color backgroundColor) {
     const ink = Color(0xFF20242A);
     final agentId = conversation.agentId?.trim() ?? '';
-    if (agentId.isNotEmpty && agentId.toLowerCase() != 'openclaw') {
+    if (agentId.isNotEmpty) {
       return AgentBrandIcon(
         agentId: agentId,
         size: 28,
@@ -74,14 +74,8 @@ class HomeConversationTileContent extends StatelessWidget {
         avatarBackgroundColor: backgroundColor,
       );
     }
-    if (agentId.toLowerCase() == 'openclaw' ||
-        conversation.mode == ConversationMode.openclaw) {
-      return SvgPicture.asset(
-        'assets/home/openclaw.svg',
-        width: 28,
-        height: 28,
-        colorFilter: const ColorFilter.mode(ink, BlendMode.srcIn),
-      );
+    if (conversation.mode == ConversationMode.openclaw) {
+      return const AgentBrandIcon(agentId: 'openclaw', size: 28, tint: ink);
     }
     if (conversation.mode == ConversationMode.chatOnly) {
       return SvgPicture.asset(
@@ -127,8 +121,7 @@ class HomeConversationTileContent extends StatelessWidget {
                     leading ??
                         AgentBrandIcon(
                           agentId: name,
-                          tint: palette.textSecondary,
-                          size: 14,
+                          size: 15,
                           fallbackColor: palette.textSecondary,
                         ),
                     if (isExecuting)

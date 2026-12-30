@@ -1,5 +1,7 @@
 import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/widgets/conversation_model_selector.dart';
+import 'package:ui/widgets/provider_vendor_icon.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -1119,6 +1121,9 @@ class _AgentConfigPageState extends State<AgentConfigPage> {
         : _providerProfiles
               .where((item) => item.id == binding.providerProfileId)
               .firstOrNull;
+    final model = _providerModels[profile?.id]
+        ?.where((item) => item.id == binding?.modelId)
+        .firstOrNull;
     final label = binding == null
         ? _text('请选择 Provider / 模型', 'Select Provider / model')
         : '${profile?.name ?? binding.providerProfileId} / ${binding.modelId}';
@@ -1127,6 +1132,18 @@ class _AgentConfigPageState extends State<AgentConfigPage> {
         '统一 Agent Provider / 模型',
         'Shared Agent Provider / model',
       ),
+      prefixIcon: binding == null || _sharedModelLoading
+          ? null
+          : Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: ProviderVendorIcon.option(
+                model ??
+                    ProviderModelOption(id: binding.modelId, displayName: ''),
+                profile: profile,
+                size: 19,
+              ),
+            ),
       suffixIcon: _sharedModelSaving
           ? const Padding(
               padding: EdgeInsets.all(12),

@@ -20,7 +20,7 @@ const bridgeStartedAt = Date.now();
 let activeConnections = 0;
 
 function printHelp() {
-  console.log(`Omnibot Codex Bridge
+  console.log(`Anna Codex Bridge
 
 Usage:
   codex-bridge [project-dir] [options]
@@ -738,7 +738,7 @@ async function interactiveSetup(options) {
   if (!shouldRunInteractiveSetup(options)) {
     return {};
   }
-  console.log(`\n${color.heading('Omnibot Codex Bridge setup')}`);
+  console.log(`\n${color.heading('Anna Codex Bridge setup')}`);
   console.log(
     `${color.dim('Press')} ${color.key('Enter')} ${color.dim('to accept the highlighted choice.')}\n`
   );
@@ -1633,7 +1633,7 @@ await once(server, 'listening');
 const advertised = advertisedHosts();
 const primaryBridgeUrl = bridgeWebSocketUrl(advertised[0].address);
 const payload = quickConnectPayload(primaryBridgeUrl);
-console.log(`\n${color.heading('Omnibot Codex bridge')}`);
+console.log(`\n${color.heading('Anna Codex bridge')}`);
 logField('Bridge version', bridgePackage.version || 'unknown', color.accent);
 logField('Listening', `ws://${host}:${port}/codex`, color.green);
 logField('Health check', `http://${host}:${port}/health`, color.prompt);

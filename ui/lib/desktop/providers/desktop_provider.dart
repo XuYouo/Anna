@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 
@@ -171,7 +172,7 @@ abstract interface class DesktopCredentialStore {
 
 class MacProviderKeychain implements DesktopCredentialStore {
   const MacProviderKeychain();
-  static const _channel = MethodChannel('com.omnimind.omnibot.macos/provider');
+  static const _channel = MethodChannel('$desktopBundleId/provider');
   @override
   Future<String?> read(String id) =>
       _channel.invokeMethod<String>('read', {'id': id});
@@ -317,7 +318,7 @@ class DesktopProviderService {
     }
     final base =
         directory ??
-        '${Platform.environment['HOME']}/Library/Application Support/com.omnimind.omnibot.macos/providers';
+        '${Platform.environment['HOME']}/$desktopSupportPath/providers';
     final root = Directory('$base/${profile.id}');
     await root.create(recursive: true);
     final grant = await _ProviderGrant.open(profile, key, createHttpClient);

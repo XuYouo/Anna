@@ -208,8 +208,11 @@ class DesktopSchedule {
     if (id.isEmpty || title.trim().isEmpty || prompt.trim().isEmpty) {
       throw const FormatException('请填写任务名称和提示词');
     }
-    if (!cwd.startsWith('/') || presetId.isEmpty) {
-      throw const FormatException('请先选择项目和提供商');
+    if (presetId.isEmpty) throw const FormatException('请先选择提供商');
+    if (cwd.isEmpty
+        ? destination != DesktopDestination.separate || worktree
+        : !cwd.startsWith('/')) {
+      throw const FormatException('请选择有效的项目目录');
     }
     if (destination != DesktopDestination.separate &&
         (threadId == null || worktree)) {

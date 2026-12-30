@@ -1,10 +1,25 @@
 part of 'desktop_runtime.dart';
 
+/// Only app-owned messages are safe to show verbatim in a conversation.
+/// Third-party stderr and RPC details still go through the shared formatter.
+class _DesktopAgentProblem extends StateError {
+  _DesktopAgentProblem(super.message);
+  _DesktopAgentProblem.login() : super('请在「模型提供商」中登录此智能体，再返回会话发送。');
+}
+
+String _desktopProblem(Object error) => error is _DesktopAgentProblem
+    ? error.message
+    : formatAgentRuntimeErrorForUser(error);
+
 /// Keep NDJSON framing, request IDs, response matching, bidirectional requests
 /// and request-scoped cancellation in the ACP SDK. The host owns process
 /// lifetime and projects only session/update + PromptResponse into chat.
 class DesktopAcpConnection {
-  DesktopAcpConnection._(this.process, Map<String, String> environment) {
+  DesktopAcpConnection._(
+    this.process,
+    Map<String, String> environment,
+    this._codex,
+  ) {
     _secrets = environment.entries
         .where(
           (e) => RegExp(
@@ -19,7 +34,9 @@ class DesktopAcpConnection {
     _rpc = acp.Connection(
       (method, params) => _dispatch(method, params, null),
       (method, params) async {
-        if (method == 'session/update' && params is Map) {
+        if (method == 'auth/status_update' && params is Map) {
+          _acceptStatus(params);
+        } else if (method == 'session/update' && params is Map) {
           onNotification?.call({'method': method, 'params': params});
         }
       },
@@ -74,9 +91,38 @@ class DesktopAcpConnection {
       canStart: canStart,
     ),
     environment,
+    isCodexAdapter(executable, args),
   );
 
   final Process process;
+  final bool _codex;
+  DesktopAuthStatus? _status;
+  final _knownStatus = Completer<void>();
+  DesktopAuthStatus get status => _status ?? const DesktopAuthStatus();
+
+  void _acceptStatus(Map raw) {
+    final next = DesktopAuthStatus.fromJson(raw);
+    if (next.state == 'unknown' && _status?.state != null) return;
+    _status = next;
+    if (next.state != 'unknown' && !_knownStatus.isCompleted) {
+      _knownStatus.complete();
+    }
+  }
+
+  Future<void> readStatus(Map<String, dynamic> init) async {
+    final auth = _normalizeStringKeyMap(init['agentCapabilities'])?['auth'];
+    if (auth is! Map || auth['status'] is! Map) return;
+    final response = await request('auth/status', {});
+    if (response is Map) _acceptStatus(response);
+    // Slow agents return unknown immediately and publish the result later.
+    if (status.state == 'unknown') {
+      await _knownStatus.future.timeout(
+        const Duration(milliseconds: 900),
+        onTimeout: () {},
+      );
+    }
+  }
+
   late final acp.AcpStream _transport;
   late final acp.Connection _rpc;
   final _stderr = <String>[];
@@ -124,11 +170,20 @@ class DesktopAcpConnection {
         acp.InitializeRequest(
           protocolVersion: acp.acpProtocolVersion,
           clientInfo: acp.Implementation(
-            name: 'omnibot',
-            title: 'OmniBot',
+            name: 'anna',
+            title: 'Anna',
             version: '1.0.0',
           ),
           clientCapabilities: acp.ClientCapabilities(
+            // Versioned metadata for per-model effort and prompt suggestions.
+            // All messages and configuration changes still use standard ACP.
+            meta: _codex
+                ? const {
+                    'jetbrains': {
+                      'air': {'version': 1},
+                    },
+                  }
+                : null,
             auth: login ? acp.AuthCapabilities(terminal: true) : null,
             elicitation: login
                 ? acp.ElicitationCapabilities(
@@ -143,18 +198,32 @@ class DesktopAcpConnection {
     );
     if (response == null ||
         response['protocolVersion'] != acp.acpProtocolVersion) {
-      throw StateError('此 Agent 不支持当前版本的 ACP，请检查程序和启动参数');
+      throw _DesktopAgentProblem('此智能体不支持当前版本的 ACP，请检查程序和启动参数。');
     }
     return response;
   }
 
-  Future<void> terminate() async {
+  Future<void>? _terminating;
+
+  Future<void> terminate() => _terminating ??= _terminate();
+
+  Future<void> _terminate() async {
     dispose();
+    // EOF lets a launcher stop its own child and finish writing account state.
+    // Codex supervises the app server for two seconds before signalling it.
+    if (await _waitForExit(_codex ? 2500 : 300)) return;
     process.kill();
+    if (await _waitForExit(500)) return;
+    process.kill(ProcessSignal.sigkill);
+    await _waitForExit(500);
+  }
+
+  Future<bool> _waitForExit(int milliseconds) async {
     try {
-      await process.exitCode.timeout(const Duration(milliseconds: 500));
+      await process.exitCode.timeout(Duration(milliseconds: milliseconds));
+      return true;
     } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
+      return false;
     }
   }
 
@@ -180,9 +249,11 @@ class DesktopAcpConnection {
           : data is String
           ? data
           : null;
-      final message = error.code == -32000
-          ? 'Agent 尚未登录，请在「模型提供商」中完成登录。'
-          : '${error.message}${detail == null ? '' : ' · $detail'}';
+      if (error.code == -32000) {
+        _acceptStatus({'state': 'unauthenticated'});
+        throw _DesktopAgentProblem.login();
+      }
+      final message = '${error.message}${detail == null ? '' : ' · $detail'}';
       throw StateError(_redact(message));
     } on StateError {
       if (_rpc.isClosed) throw _exitError();

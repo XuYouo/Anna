@@ -4,11 +4,115 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/features/home/pages/chat/widgets/acp_config_button.dart';
+import 'package:ui/services/model_brand.dart';
 import 'package:ui/widgets/conversation_model_selector.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
 import 'package:ui/widgets/provider_vendor_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
 void main() {
+  testWidgets(
+    'a separate parameters button keeps its label when ACP returns a model',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AcpConfigButton(
+              isRunning: false,
+              actionLabel: '参数',
+              load: () async => {
+                'sessionId': 'settings',
+                'configOptions': [
+                  {
+                    'id': 'model',
+                    'type': 'select',
+                    'currentValue': 'gpt-4.1',
+                    'options': [
+                      {'value': 'gpt-4.1'},
+                    ],
+                  },
+                ],
+              },
+              write: (_, _, _) async => {},
+            ),
+          ),
+        ),
+      );
+      final button = find.byKey(const ValueKey('chat-acp-config-button'));
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('acp-config-model')), findsOneWidget);
+      expect(
+        find.descendant(of: button, matching: find.text('参数')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: button, matching: find.byType(ProviderVendorIcon)),
+        findsNothing,
+      );
+      await tester.tapAt(const Offset(760, 550));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'uncategorized model options retain search, provider fallback and specific brands',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AcpConfigButton(
+              isRunning: false,
+              modelLabel: 'private-alpha',
+              fallbackBrand: ModelBrand.openrouter,
+              load: () async => {
+                'sessionId': 'private-model',
+                'configOptions': [
+                  {
+                    'id': 'model',
+                    'type': 'select',
+                    'currentValue': 'private-alpha',
+                    'options': [
+                      {
+                        'name': 'Third party',
+                        'options': [
+                          {'value': 'private-alpha', 'name': 'Custom'},
+                          {'value': 'gpt-4.1', 'name': 'Alternate'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              write: (_, _, _) async => {},
+            ),
+          ),
+        ),
+      );
+      final icons = find.byType(ModelBrandIcon);
+      expect(tester.widget<ModelBrandIcon>(icons).brand, ModelBrand.openrouter);
+      await tester.tap(find.byKey(const ValueKey('chat-acp-config-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('acp-config-model')));
+      await tester.pumpAndSettle();
+      final panel = find.byType(ConversationModelSelectorContent);
+      expect(
+        find.descendant(of: panel, matching: find.byType(TextField)),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widgetList<ModelBrandIcon>(
+              find.descendant(of: panel, matching: icons),
+            )
+            .map((item) => item.brand),
+        [ModelBrand.openrouter, ModelBrand.openai],
+      );
+      await tester.tapAt(const Offset(760, 550));
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('ACP model handoff waits for source return and runs only once', (
     tester,
   ) async {

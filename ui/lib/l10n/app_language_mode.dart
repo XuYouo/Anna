@@ -35,7 +35,7 @@ class ResolvedAppLocale {
   bool get isPortuguese => locale.languageCode == 'pt';
   bool get isArabic => locale.languageCode == 'ar';
   bool get isChinese => locale.languageCode == 'zh';
-  String get brandName => isChinese ? '小万' : 'Omnibot';
+  String get brandName => 'Anna';
 }
 
 ResolvedAppLocale resolveAppLocale({

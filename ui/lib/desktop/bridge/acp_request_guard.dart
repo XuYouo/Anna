@@ -152,7 +152,7 @@ AcpRequestGuardResult _rejected({required Object? id, required String reason}) {
       'id': id,
       'error': <String, dynamic>{
         'code': _kInvalidParamsCode,
-        'message': 'Omnibot phone bridge rejected the request: $reason',
+        'message': 'Anna phone bridge rejected the request: $reason',
       },
     });
   }

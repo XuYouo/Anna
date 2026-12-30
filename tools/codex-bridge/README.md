@@ -1,8 +1,8 @@
-# Omnibot Codex Bridge
+# Anna Codex Bridge
 
-Self-host this small bridge on a Windows, macOS, or Linux PC that has the official `codex-acp` adapter available. Omnibot connects to the bridge over WebSocket; the bridge forwards ACP JSON-RPC over stdio without exposing harness-specific methods.
+Self-host this small bridge on a Windows, macOS, or Linux PC that has the official `codex-acp` adapter available. Anna connects to the bridge over WebSocket; the bridge forwards ACP JSON-RPC over stdio without exposing harness-specific methods.
 
-The bridge also exposes authenticated HTTP helpers used by Omnibot:
+The bridge also exposes authenticated HTTP helpers used by Anna:
 
 - `GET /health`: check bridge and Codex CLI availability.
 - `GET /fs/list?path=/abs/path`: list remote directories for the in-app cwd picker.
@@ -45,7 +45,7 @@ npm install -g @thuocean/codex-bridge
 codex-bridge
 ```
 
-When the bridge starts, it prints a terminal QR code. In Omnibot, tap Settings -> 服务与环境 -> Codex -> 扫码连接 to fill the remote Bridge URL, cwd, and token automatically.
+When the bridge starts, it prints a terminal QR code. In Anna, tap Settings -> 服务与环境 -> Codex -> 扫码连接 to fill the remote Bridge URL, cwd, and token automatically.
 
 For local development from this repository:
 
@@ -55,7 +55,7 @@ npm install
 npm start -- --cwd "/Users/you/code/project" --token auto --no-interactive
 ```
 
-If you do not use the QR code, set these values in Omnibot under Settings -> 服务与环境 -> Codex:
+If you do not use the QR code, set these values in Anna under Settings -> 服务与环境 -> Codex:
 
 - Bridge URL: the printed `Quick connect bridge URL`, usually `ws://<pc-lan-ip>:17321/codex`
 - Remote cwd: the project path passed with `--cwd`
@@ -102,7 +102,7 @@ For unattended scripts or service managers, pass `--no-interactive` or set `OMNI
 
 ## Troubleshooting
 
-If Omnibot can reach the bridge but reports that remote Codex is unavailable, open the printed health check URL:
+If Anna can reach the bridge but reports that remote Codex is unavailable, open the printed health check URL:
 
 ```bash
 curl -H "Authorization: Bearer <token>" http://<pc-lan-ip>:17321/health

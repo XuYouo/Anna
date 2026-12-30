@@ -6,14 +6,14 @@ import org.junit.Test
 
 class AppIconVariantTest {
     @Test
-    fun `the six storage values are stable and Sparkle is the default`() {
+    fun `the six storage values are stable and Ink is the default`() {
         val variants = AppIconVariant.entries
-        assertEquals(listOf("sparkle", "dot", "cursor", "wave", "open", "classic"), variants.map { it.storageValue })
-        assertEquals(listOf(AppIconVariant.SPARKLE), variants.filter { it.defaultEnabledInManifest })
+        assertEquals(listOf("ink", "cobalt", "camellia", "paper", "mint", "orbit"), variants.map { it.storageValue })
+        assertEquals(listOf(AppIconVariant.INK), variants.filter { it.defaultEnabledInManifest })
         variants.forEach { assertEquals(it, AppIconVariant.fromStorageValue(it.storageValue)) }
-        assertEquals(AppIconVariant.WAVE, AppIconVariant.fromStorageValue(" WAVE "))
-        assertEquals(AppIconVariant.SPARKLE, AppIconVariant.fromStorageValue(null))
-        assertEquals(AppIconVariant.SPARKLE, AppIconVariant.fromStorageValue("unknown"))
+        assertEquals(AppIconVariant.PAPER, AppIconVariant.fromStorageValue(" PAPER "))
+        assertEquals(AppIconVariant.INK, AppIconVariant.fromStorageValue(null))
+        assertEquals(AppIconVariant.INK, AppIconVariant.fromStorageValue("unknown"))
         assertNull(AppIconVariant.parseStorageValue("unknown"))
     }
 }

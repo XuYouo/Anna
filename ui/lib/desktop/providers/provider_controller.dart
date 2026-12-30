@@ -9,35 +9,81 @@ extension DesktopProviders on DesktopWorkbenchController {
       providerFor(presetId)?.handoffBudget ?? 32000;
 
   Map<String, String> registryFlagsFor(DesktopConversationRecord record) {
-    final preset = _customPresets
+    final preset = effectivePresets
         .where(
           (p) => p.id == record.presetId && p.executable == record.executable,
         )
         .firstOrNull;
-    return preset?.registryFlags ?? const {};
+    return preset == null ? const {} : launcherFlags(preset);
   }
 
-  Future<void> addRegistryAgent(AgentCliPreset item) async {
-    final using = conversations.where((r) => r.presetId == item.id);
-    if (using.any(
-          (r) => isThreadOccupied(r.id) || queuedFor(r.id).isNotEmpty,
-        ) ||
-        phoneBridge.providerId == item.id) {
-      throw StateError('请先结束此智能体的活动会话、桥接与队列');
+  Map<String, String> launcherFlags(AgentCliPreset preset) {
+    return {
+      ...preset.launchEnvironment,
+      if (isCodexAdapter(preset.executable, preset.args) &&
+          !modelPreferences(preset.id).suggestions)
+        'CODEX_ACP_PROMPT_SUGGESTIONS': 'false',
+    };
+  }
+
+  /// Registry installs, additional accounts and user commands all use the
+  /// same persisted preset. Only store changes to built-in defaults.
+  Future<void> saveAgentLauncher(AgentCliPreset item) async {
+    final base = kDefaultAgentCliPresets
+        .where((p) => p.id == item.id)
+        .firstOrNull;
+    if (item.id.trim().isEmpty ||
+        DesktopProvider.isProviderId(item.id) ||
+        (base != null) != item.builtIn) {
+      throw StateError('无效的本机智能体标识');
     }
-    await applySettings(
-      themeModeName: themeMode.name,
-      sendWithEnterValue: sendWithEnter,
-      defaultPresetIdValue: defaultPresetId,
-      customPresetsValue: [
-        for (final p in customPresets)
-          if (p.id != item.id) p,
-        item,
-      ],
-      presetOverridesValue: presetOverrides,
-    );
+    if (item.executable.trim().isEmpty || item.name.trim().isEmpty) {
+      throw StateError('请填写名称和启动命令');
+    }
+    final custom = [...customPresets];
+    final overrides = {...presetOverrides}..remove(item.id);
+    if (base == null) {
+      final index = custom.indexWhere((p) => p.id == item.id);
+      if (index < 0) {
+        custom.add(item);
+      } else {
+        custom[index] = item;
+      }
+    } else if (item.name != base.name ||
+        item.executable != base.executable ||
+        !DesktopWorkbenchController._stringListEquals(item.args, base.args) ||
+        item.configHome.isNotEmpty) {
+      overrides[item.id] = {
+        'name': item.name,
+        'executable': item.executable,
+        'args': item.args,
+        if (item.configHome.isNotEmpty) 'configHome': item.configHome,
+      };
+    }
+    await _applyLaunchers(custom, overrides);
     await probeCliPreset(item, force: true);
   }
+
+  Future<void> removeAgentLauncher(String id) async {
+    if (customPresets.every((p) => p.id != id)) {
+      throw StateError('只能移除已添加的本机智能体');
+    }
+    await _applyLaunchers(
+      customPresets.where((p) => p.id != id).toList(),
+      {...presetOverrides}..remove(id),
+    );
+  }
+
+  Future<void> _applyLaunchers(
+    List<AgentCliPreset> custom,
+    Map<String, Map<String, dynamic>> overrides,
+  ) => applySettings(
+    themeModeName: themeMode.name,
+    sendWithEnterValue: sendWithEnter,
+    defaultPresetIdValue: defaultPresetId,
+    customPresetsValue: custom,
+    presetOverridesValue: overrides,
+  );
 
   void _restoreProviders() {
     for (final raw in store.loadWorkbenchItems('providers')) {
@@ -199,6 +245,7 @@ extension DesktopProviders on DesktopWorkbenchController {
       ..clear()
       ..addAll(next);
     if (_forgetProviderBookmarks(id)) _persistConversations();
+    _resetCatalog(id, forgetPreferences: true);
     if (defaultPresetId == id) {
       setDefaultPreset(
         _pickBestInstalledPreset()?.id ?? effectivePresets.first.id,
@@ -230,7 +277,7 @@ extension DesktopProviders on DesktopWorkbenchController {
         executable: launch?.executable ?? preset.executable,
         args: profile == null ? preset.args : const [],
         resources: launch,
-        environment: launch?.environment ?? preset.registryFlags,
+        environment: launch?.environment ?? preset.launchEnvironment,
       );
       final session = runtime.lookup(id);
       if (session == null || !session.isReady) {
@@ -467,7 +514,9 @@ extension DesktopProviders on DesktopWorkbenchController {
           thread: r.thread.copyWith(
             bookmarks: bookmarks,
             pendingContext: context,
-            config: target?.config ?? const {},
+            config: selected != saved && target != null
+                ? _withoutModelOptions(preset.id, target.config)
+                : target?.config ?? const {},
           ),
           permissionPolicy: DesktopPermissionPolicy.ask,
         ),
@@ -563,6 +612,8 @@ extension DesktopProviders on DesktopWorkbenchController {
         ),
       );
       _persistConversations();
+      final record = recordById(id);
+      if (record != null) _rememberSession(record.presetId, session);
       return configFor(id);
     } finally {
       _configuring.remove(id);

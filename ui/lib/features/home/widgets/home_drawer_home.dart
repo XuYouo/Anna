@@ -18,7 +18,7 @@ class _HomeConversationFilter {
   static const xiaowan = _HomeConversationFilter(
     id: 'xiaowan-acp',
     agentId: 'xiaowan-acp',
-    name: '小万',
+    name: 'Anna',
   );
 
   final String id;
@@ -337,7 +337,7 @@ extension _HomeDrawerHome on HomeDrawerState {
     return switch (filter.id) {
       'all' => english ? 'All' : '全部',
       'chat' => english ? 'Chat' : '纯聊天',
-      'xiaowan-acp' => english ? 'Xiaowan' : '小万',
+      'xiaowan-acp' => 'Anna',
       _ => filter.name ?? filter.id,
     };
   }

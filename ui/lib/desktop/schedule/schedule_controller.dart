@@ -240,7 +240,9 @@ extension DesktopSchedules on DesktopWorkbenchController {
             .where((p) => p.id == task.presetId)
             .firstOrNull;
         if (preset == null) throw StateError('任务提供商已移除，请重新选择');
-        if (!await Directory(task.cwd).exists()) throw StateError('项目目录已不存在');
+        if (task.cwd.isNotEmpty && !await Directory(task.cwd).exists()) {
+          throw StateError('项目目录已不存在');
+        }
         if (!_runPending(runId)) return false;
         String target;
         if (task.destination == DesktopDestination.separate) {

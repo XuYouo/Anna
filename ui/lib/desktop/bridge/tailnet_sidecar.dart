@@ -33,19 +33,21 @@ class TailnetSidecarEvent {
 /// Manages the Mac helper binary `.app/Contents/Helpers/omni-tailnet`.
 ///
 /// The sidecar is spawned with `--mode serve --state-dir STATE_DIR --hostname
-/// omnibot-mac --target 127.0.0.1:PORT`; its stdin is kept open for the whole
+/// anna-mac --target 127.0.0.1:PORT`; its stdin is kept open for the whole
 /// lifetime and each stdout line is parsed as NDJSON.
 class TailnetSidecar {
   TailnetSidecar({
     String? binaryPath,
     String? stateDir,
     this.onLog,
+    this.proxyEnvironment,
     @visibleForTesting this.debugSpawnDelay,
   }) : _explicitBinaryPath = binaryPath,
        _explicitStateDir = stateDir;
 
   final String? _explicitBinaryPath;
   final String? _explicitStateDir;
+  final Future<Map<String, String>> Function()? proxyEnvironment;
   final void Function(String message)? onLog;
 
   /// Test-only: awaited just before spawning so start/stop races can be
@@ -95,6 +97,8 @@ class TailnetSidecar {
       await Future<void>.delayed(debugSpawnDelay!);
       if (generation != _generation) return;
     }
+    final environment = await proxyEnvironment?.call();
+    if (generation != _generation) return;
     final process = await Process.start(binary, <String>[
       '--mode',
       'serve',
@@ -104,16 +108,11 @@ class TailnetSidecar {
       hostname,
       '--target',
       '127.0.0.1:$targetPort',
-    ]);
+    ], environment: environment);
     if (generation != _generation) {
       // A stop() raced the spawn: reap the late process instead of leaking
       // it, and emit nothing.
-      try {
-        process.kill();
-      } catch (_) {}
-      try {
-        process.stdin.close();
-      } catch (_) {}
+      await _terminate(process);
       return;
     }
     _process = process;
@@ -153,19 +152,38 @@ class TailnetSidecar {
   }
 
   Future<void> stop() async {
-    _generation++;
+    final generation = ++_generation;
     final process = _process;
     _process = null;
-    await _stdoutSub?.cancel();
-    await _stderrSub?.cancel();
-    await _doneSub?.cancel();
+    final subscriptions = [
+      _stdoutSub?.cancel(),
+      _stderrSub?.cancel(),
+      _doneSub?.cancel(),
+    ];
+    _stdoutSub = null;
+    _stderrSub = null;
+    _doneSub = null;
+    await Future.wait<void>([
+      ...subscriptions.nonNulls,
+      if (process != null) _terminate(process),
+    ]);
+    if (generation == _generation) phase = TailnetSidecarPhase.idle;
+  }
+
+  // Wait for the node to release the persistent state and listening port
+  // before a user-initiated restart. Both EOF and SIGTERM request shutdown.
+  Future<void> _terminate(Process process) async {
+    process.stdin.close().ignore();
+    process.kill();
     try {
-      process?.kill();
-    } catch (_) {}
-    try {
-      process?.stdin.close();
-    } catch (_) {}
-    phase = TailnetSidecarPhase.idle;
+      await process.exitCode.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode.timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () => -1,
+      );
+    }
   }
 
   void _handleLine(String line) {
@@ -216,7 +234,7 @@ class TailnetSidecar {
   }
 
   /// Resolution order: explicit path, `OMNI_TAILNET_BIN`, the macOS app
-  /// bundle helpers directory, then plain PATH lookup by name.
+  /// bundle helpers directory.
   String? resolveBinaryPath() {
     final explicit =
         _explicitBinaryPath ?? Platform.environment['OMNI_TAILNET_BIN'] ?? '';
@@ -239,6 +257,6 @@ class TailnetSidecar {
     final explicit = _explicitStateDir;
     if (explicit != null && explicit.isNotEmpty) return explicit;
     final supportDir = await getApplicationSupportDirectory();
-    return '$supportDir/omni-tailnet';
+    return '${supportDir.absolute.path}/omni-tailnet';
   }
 }

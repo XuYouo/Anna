@@ -14,7 +14,7 @@ class ChatGptOAuthProtocolTest {
     @Test fun firstRegistrationUsesDynamicClientAndExactLoopbackUri() {
         val url = authorization(null)
         assertEquals("dynamic_agent_client", url.queryParameter("client_id"))
-        assertEquals("OmniBot", url.queryParameter("agent_name_hint"))
+        assertEquals("Anna", url.queryParameter("agent_name_hint"))
         assertEquals("urn:uuid:host", url.queryParameter("ext_agent_host_id"))
         assertEquals(REDIRECT, url.queryParameter("redirect_uri"))
         assertEquals("S256", url.queryParameter("code_challenge_method"))

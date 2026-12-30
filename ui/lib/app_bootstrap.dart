@@ -197,7 +197,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     final widget = MaterialApp.router(
       debugShowCheckedModeBanner: false,
       onGenerateTitle: (context) =>
-          AppLocalizations.of(context)?.appName ?? 'Omnibot',
+          AppLocalizations.of(context)?.appName ?? 'Anna',
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,

@@ -210,6 +210,87 @@ class _FakeAgent {
       'sessionCapabilities': <String, dynamic>{'close': <String, dynamic>{}},
   };
 
+  String _selectedModel = 'fake-model-a';
+  String _effort = 'medium';
+  String _speed = 'off';
+  bool _loggedIn = false;
+  final _models = [
+    {
+      'name': 'Group',
+      'options': [
+        for (final id in ['a', 'b'])
+          {
+            'value': 'fake-model-$id',
+            'name': 'Model ${id.toUpperCase()}',
+            '_meta': {
+              'jetbrains': {
+                'air': {
+                  'reasoningEfforts': {
+                    'values': ['low', 'medium', if (id == 'a') 'persistent'],
+                    'recommended': 'medium',
+                  },
+                },
+              },
+            },
+          },
+      ],
+    },
+  ];
+  List<Map<String, dynamic>> get _options => [
+    {
+      'id': 'driver-model',
+      'category': 'model',
+      'type': 'select',
+      'currentValue': _selectedModel,
+      'options': _models,
+    },
+    {
+      'id': 'thinking',
+      'category': 'thought_level',
+      'type': 'select',
+      'currentValue': _effort,
+      'options': [
+        for (final v in [
+          'low',
+          'medium',
+          if (_selectedModel.endsWith('a')) 'persistent',
+        ])
+          {'value': v, 'name': v},
+      ],
+    },
+    if (_selectedModel.endsWith('a'))
+      {
+        'id': 'fast-mode',
+        'category': 'speed',
+        'type': 'select',
+        'currentValue': _speed,
+        'options': [
+          {'value': 'off', 'name': 'Standard'},
+          {'value': 'fast', 'name': 'Fast'},
+        ],
+      },
+  ];
+
+  void _authUpdate() {
+    _send({
+      'jsonrpc': '2.0',
+      'method': 'auth/status_update',
+      'params': {
+        'state': _loggedIn ? 'authenticated' : 'unauthenticated',
+        if (_loggedIn)
+          'accounts': [
+            {'label': 'Other', 'active': false},
+            {
+              'label': 'Test plan',
+              'email': 'fake@example.test',
+              'active': true,
+              'token': 'never-store',
+            },
+          ],
+      },
+    });
+  }
+
   Future<void> _handleRequest(
     Object id,
     String method,
@@ -220,6 +301,38 @@ class _FakeAgent {
         : <String, dynamic>{};
     switch (method) {
       case 'initialize':
+        if (script == 'catalog' || script == 'account') {
+          _loggedIn = script == 'catalog';
+          _respond(id, {
+            'protocolVersion': 1,
+            'agentCapabilities': {
+              'auth': {'status': {}, 'logout': {}},
+              'sessionCapabilities': {
+                'close': {},
+                '_meta': {'ephemeral': {}},
+              },
+            },
+            'agentInfo': {'name': 'Catalog', 'version': '1.0.2'},
+            '_meta': {
+              'jetbrains': {
+                'air': {
+                  'version': 1,
+                  'capabilities': ['knownModels'],
+                },
+              },
+            },
+            'authMethods': [
+              {
+                'id': 'api-key',
+                'name': 'API Key',
+                '_meta': {
+                  'api-key': {'provider': 'openai'},
+                },
+              },
+            ],
+          });
+          return;
+        }
         if (script == 'crashBoot') exit(3);
         if (script == 'questions' &&
             params['clientCapabilities']?['elicitation']?['form'] is! Map) {
@@ -250,7 +363,35 @@ class _FakeAgent {
           },
         });
         return;
+      case 'auth/status':
+        _respond(id, {'state': 'unknown'});
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        _authUpdate();
+        return;
+      case 'logout':
+        _loggedIn = false;
+        _authUpdate();
+        _respond(id, {});
+        return;
+      case '_providers/models':
+        _respond(id, {
+          'knownModels': [
+            {'id': 'known', 'name': 'Known without login'},
+          ],
+        });
+        return;
       case 'authenticate':
+        if (script == 'account') {
+          final key = params['_meta']?['api-key']?['apiKey'];
+          if (key != 'test-key') {
+            _respondError(id, -32602, 'invalid key $key');
+            return;
+          }
+          _loggedIn = true;
+          _authUpdate();
+          _respond(id, {});
+          return;
+        }
         if (script != 'login' || params['methodId'] != 'browser') {
           _respondError(id, -32602, 'unsupported login');
           return;
@@ -274,6 +415,16 @@ class _FakeAgent {
         return;
       case 'session/new':
         _sessionId = 'fake-session-${++_nextId - 100}';
+        if (script == 'catalog' || script == 'account') {
+          if (!_loggedIn ||
+              params['_meta']?['codex']?['ephemeral'] != true &&
+                  Directory.current.path.contains('omni-catalog-')) {
+            _respondError(id, -32000, 'login required');
+            return;
+          }
+          _respond(id, {'sessionId': _sessionId, 'configOptions': _options});
+          return;
+        }
         _respond(id, <String, dynamic>{
           'sessionId': _sessionId,
           ..._configPayload,
@@ -321,6 +472,24 @@ class _FakeAgent {
         _respond(id, <String, dynamic>{});
         return;
       case 'session/set_config_option':
+        if (script == 'catalog') {
+          final value = params['value'] as String;
+          switch (params['configId']) {
+            case 'thinking':
+              if (value != 'unconfirmed') _effort = value;
+            case 'driver-model':
+              _selectedModel = value;
+              _effort = 'medium';
+              _speed = 'off';
+            case 'fast-mode':
+              _speed = value;
+            default:
+              _respondError(id, -32602, 'invalid config id');
+              return;
+          }
+          _respond(id, {'configOptions': _options});
+          return;
+        }
         _lastConfigValue = params['value']?.toString();
         _sendUpdate(<String, dynamic>{
           'sessionUpdate': 'config_option_update',
@@ -352,6 +521,36 @@ class _FakeAgent {
         ? ((rawPrompt.first as Map?)?['text']?.toString() ?? '')
         : '';
     switch (script) {
+      case 'suggest':
+        _sendChunk('ok');
+        _respond(id, {
+          'stopReason': text == 'cancel' ? 'cancelled' : 'end_turn',
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        final update = {
+          'sessionUpdate': 'session_info_update',
+          '_meta': {
+            'promptSuggestions': {
+              'suggestions': [
+                {'text': 'Next: $text'},
+              ],
+            },
+          },
+        };
+        if (text == 'foreign') {
+          _send({
+            'jsonrpc': '2.0',
+            'method': 'session/update',
+            'params': {'sessionId': 'another-session', 'update': update},
+          });
+        } else {
+          _sendUpdate(update);
+        }
+        return;
+      case 'catalog':
+        _sendChunk('$_selectedModel/$_effort/$_speed');
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
       case 'crash':
         exit(3);
       case 'cancelEcho':

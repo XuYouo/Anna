@@ -7,7 +7,7 @@ private val WebChatPhase.heading: String
         WebChatPhase.IDLE, WebChatPhase.PREPARING -> "正在准备 WebUI"
         WebChatPhase.DOWNLOADING -> "正在下载 WebUI"
         WebChatPhase.VERIFYING -> "正在校验 WebUI"
-        WebChatPhase.READY -> "正在打开小万"
+        WebChatPhase.READY -> "正在打开 Anna"
         WebChatPhase.FAILED -> "WebUI 下载或校验失败"
     }
 
@@ -26,7 +26,7 @@ internal fun webChatStatusPage(progress: WebChatProgress): String {
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <meta name="referrer" content="no-referrer">
-          <title>小万 · WebUI</title>
+          <title>Anna · WebUI</title>
           <style>
             :root {
               color-scheme:light dark;

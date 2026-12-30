@@ -74,6 +74,42 @@ class DesktopSession {
   Map<String, dynamic> _lastUsage = const {};
   Map<String, dynamic> get lastUsage => Map.unmodifiable(_lastUsage);
   String? _lastStopReason;
+  String? _suggestion;
+  String? get promptSuggestion =>
+      _ready && !_busy && _lastStopReason == 'end_turn' ? _suggestion : null;
+  void dismissPromptSuggestion() {
+    if (_suggestion == null) return;
+    _suggestion = null;
+    _owner._notifyDesktopChanged();
+  }
+
+  void _readPromptSuggestion() {
+    // Only read metadata admitted by the shared session reducer. It never
+    // becomes a chat item or draft until the user explicitly accepts it.
+    final meta = _normalizeStringKeyMap(_runtime.acpSessionInfo['_meta']);
+    final hints = _normalizeStringKeyMap(
+      meta?['promptSuggestions'],
+    )?['suggestions'];
+    if (hints is! List) return;
+    _suggestion = null;
+    if (!_ready || _busy || _lastStopReason != 'end_turn') return;
+    for (final hint in hints) {
+      final text = hint is Map ? hint['text'] : null;
+      if (text is String && text.trim().isNotEmpty && text.length <= 1000) {
+        _suggestion = text.trim();
+        return;
+      }
+    }
+  }
+
+  String? _version;
+  String? get agentVersion => _version;
+  DesktopAuthStatus _auth = const DesktopAuthStatus();
+  DesktopAuthStatus get authStatus => _connection?.status ?? _auth;
+  bool get supportsLogout =>
+      _normalizeStringKeyMap(_agentCapabilities['auth'])?['logout'] is Map;
+  bool _supportsLogin = false;
+  bool get supportsLogin => _supportsLogin;
   String? get lastStopReason => _lastStopReason;
   String? _modeConfigId;
   String? get activePromptId => _activeTaskId;
@@ -176,8 +212,28 @@ class DesktopSession {
       connection.onClosed = (error) =>
           _owner._handleConnectionClosed(this, error);
 
-      final initResult = await connection.initialize();
+      final initResult = await connection.initialize(login: _owner._inspect);
       _applyInitializeResult(initResult);
+      final sessionCaps = _normalizeStringKeyMap(
+        _agentCapabilities['sessionCapabilities'],
+      );
+      final ephemeral =
+          _normalizeStringKeyMap(sessionCaps?['_meta'])?['ephemeral'] is Map;
+      if (_owner._inspect) {
+        await connection.readStatus(initResult);
+        _auth = connection.status;
+        if (_auth.state == 'unauthenticated') {
+          final capabilities = _airMetadata(initResult)?['capabilities'];
+          if (capabilities is List && capabilities.contains('knownModels')) {
+            final known = await connection.request('_providers/models', {});
+            _models = parseConfigChoices(
+              _normalizeStringKeyMap(known)?['knownModels'],
+            );
+          }
+          // Authentication can be inspected before an Agent accepts session/new.
+          return;
+        }
+      }
 
       final httpMcp =
           _normalizeStringKeyMap(
@@ -189,6 +245,10 @@ class DesktopSession {
       if (_closed || _failed) return;
       final setupParams = <String, dynamic>{
         'cwd': cwd,
+        if (_owner._inspect && ephemeral)
+          '_meta': {
+            'codex': {'ephemeral': true},
+          },
         'mcpServers': [
           ?localTools,
           for (final server in mcpServers)
@@ -254,6 +314,7 @@ class DesktopSession {
       // The session never secured its identity: stop claiming the requested
       // id so the dead session cannot be mistaken for a live connection.
       _sessionId = null;
+      _auth = authStatus;
       _fail(error);
       await _kill();
     }
@@ -287,6 +348,11 @@ class DesktopSession {
   void _applyInitializeResult(Object? result) {
     final map = _normalizeStringKeyMap(result);
     if (map == null) return;
+    _version = _normalizeStringKeyMap(
+      map['agentInfo'],
+    )?['version']?.toString().trim();
+    _supportsLogin =
+        map['authMethods'] is List && (map['authMethods'] as List).isNotEmpty;
     final capabilities = _normalizeStringKeyMap(map['agentCapabilities']);
     _agentCapabilities = capabilities ?? <String, dynamic>{};
     final meta = _normalizeStringKeyMap(map['_meta']);
@@ -307,14 +373,14 @@ class DesktopSession {
 
     final modesObject = _normalizeStringKeyMap(map['modes']);
     if (modesObject != null) {
-      final parsed = _parseConfigChoices(modesObject['availableModes']);
+      final parsed = parseConfigChoices(modesObject['availableModes']);
       if (parsed.isNotEmpty) _modes = parsed;
       final current = modesObject['currentModeId']?.toString().trim() ?? '';
       if (current.isNotEmpty) _currentModeId = current;
     }
     final modelsObject = _normalizeStringKeyMap(map['models']);
     if (modelsObject != null) {
-      final parsed = _parseConfigChoices(modelsObject['availableModels']);
+      final parsed = parseConfigChoices(modelsObject['availableModels']);
       if (parsed.isNotEmpty) _models = parsed;
       final current = modelsObject['currentModelId']?.toString().trim() ?? '';
       if (current.isNotEmpty) _currentModelId = current;
@@ -333,6 +399,11 @@ class DesktopSession {
     }
   }
 
+  static Object? configValue(Map<String, dynamic> option) {
+    final raw = option['currentValue'];
+    return raw is Map ? raw['value'] ?? raw['id'] : raw;
+  }
+
   void _absorbConfigOptions(List<Map<String, dynamic>> options) {
     for (final option in options) {
       final category = (option['category'] ?? option['id'] ?? '')
@@ -341,12 +412,9 @@ class DesktopSession {
           .trim();
       final rawChoices = option['options'];
       if (rawChoices is! List) continue;
-      final parsed = _parseConfigChoices(rawChoices);
+      final parsed = parseConfigChoices(rawChoices);
       if (parsed.isEmpty) continue;
-      final rawCurrent = option['currentValue'];
-      final currentId = rawCurrent is Map
-          ? ((rawCurrent['value'] ?? rawCurrent['id'])?.toString().trim() ?? '')
-          : (rawCurrent?.toString().trim() ?? '');
+      final currentId = configValue(option)?.toString().trim() ?? '';
       if (category == 'mode') {
         _modeConfigId = option['id']?.toString();
         _modes = parsed;
@@ -360,7 +428,13 @@ class DesktopSession {
     }
   }
 
-  static List<DesktopConfigChoice> _parseConfigChoices(Object? rawChoices) {
+  static Map<String, dynamic>? _airMetadata(Map<String, dynamic> map) {
+    final meta = _normalizeStringKeyMap(map['_meta']);
+    final extensions = _normalizeStringKeyMap(meta?['jetbrains']);
+    return _normalizeStringKeyMap(extensions?['air']);
+  }
+
+  static List<DesktopConfigChoice> parseConfigChoices(Object? rawChoices) {
     if (rawChoices is! List) return const <DesktopConfigChoice>[];
     final choices = <DesktopConfigChoice>[];
     for (final rawChoice in rawChoices) {
@@ -372,11 +446,13 @@ class DesktopSession {
         final group = (choice['name'] ?? choice['group'] ?? '')
             .toString()
             .trim();
-        for (final sub in _parseConfigChoices(choice['options'])) {
+        for (final sub in parseConfigChoices(choice['options'])) {
           choices.add(
             DesktopConfigChoice(
               id: sub.id,
               name: sub.name,
+              efforts: sub.efforts,
+              recommendedEffort: sub.recommendedEffort,
               description: [
                 if (group.isNotEmpty) group,
                 if (sub.description.isNotEmpty) sub.description,
@@ -390,9 +466,17 @@ class DesktopSession {
           ?.toString()
           .trim();
       if (id == null || id.isEmpty) continue;
+      final effort = _normalizeStringKeyMap(
+        _airMetadata(choice)?['reasoningEfforts'],
+      );
+      final values = effort?['values'];
       choices.add(
         DesktopConfigChoice(
           id: id,
+          efforts: values is List
+              ? values.whereType<String>().toList()
+              : const [],
+          recommendedEffort: effort?['recommended']?.toString(),
           name: choice['name']?.toString().trim().isNotEmpty == true
               ? choice['name'].toString()
               : id,
@@ -473,6 +557,7 @@ class DesktopSession {
     _busy = true;
     _error = null;
     _lastStopReason = null;
+    _suggestion = null;
     _lastUsage = const {};
     final coordinator = _owner._coordinator;
     // The host commits the user message before the official turn starts;
@@ -559,7 +644,7 @@ class DesktopSession {
       }
       _cancelPermissions();
       if (failure != null) {
-        _error = formatAgentRuntimeErrorForUser(failure);
+        _error = _desktopProblem(failure);
       }
       // One logical turn, one terminal: the official PromptResponse (or its
       // transport terminal) goes through the same reducer path as phone.
@@ -739,6 +824,15 @@ class DesktopSession {
     final response = _normalizeStringKeyMap(result);
     if (response?['configOptions'] is List) {
       _applySessionSetup({'configOptions': response!['configOptions']});
+      final actual = configOptions
+          .where((o) => o['id'] == configId)
+          .firstOrNull;
+      if (actual == null || configValue(actual) != value) {
+        // A full option list is authoritative, even when the agent answered
+        // successfully but kept a different value.
+        _owner._notifyDesktopChanged();
+        throw StateError('智能体未确认 ${actual?['name'] ?? configId} 的更改');
+      }
     } else {
       // Some v1 agents acknowledge with {} and only send an update when a
       // dependent choice changes. A successful reply confirms this one value.
@@ -962,7 +1056,7 @@ class DesktopSession {
     _failed = true;
     unawaited(_tools?.close());
     unawaited(_resources?.close());
-    _error = formatAgentRuntimeErrorForUser(error);
+    _error = _desktopProblem(error);
     final activeTaskId = _activeTaskId;
     if (activeTaskId != null) {
       _owner._coordinator.applyDesktopAcpPromptResponse(

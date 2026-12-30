@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify each architecture, including native assets built outside Xcode.
 set -euo pipefail
-contents="${1:?Usage: verify_macos_binaries.sh path/to/OmniBot.app}/Contents"
+contents="${1:?Usage: verify_macos_binaries.sh path/to/Anna.app}/Contents"
 plist="$contents/Info.plist"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")"
 main="$contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
@@ -36,6 +36,31 @@ check_macos_binary() {
     ' >&2
   done
 }
+
+# The file picker checks this on the signed app before opening a native panel.
+entitlements="$(mktemp)"
+trap 'rm -f "$entitlements"' EXIT
+for arch in $architectures; do
+  codesign -d --arch "$arch" --entitlements :- "$1" > "$entitlements" 2>/dev/null
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.files.user-selected.read-write' "$entitlements" 2>/dev/null)" != "true" ]]; then
+    echo "error: missing user-selected file access in $1 ($arch)" >&2
+    exit 1
+  fi
+done
+
+for key in CFBundleDisplayName CFBundleName CFBundleExecutable; do
+  if [[ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist")" != Anna ]]; then
+    echo "error: $key must be Anna" >&2
+    exit 1
+  fi
+done
+for icon in AppIcon AppIcons/{cobalt,camellia,paper,mint,orbit}; do
+  resource="$contents/Resources/$icon.icns"
+  if [[ ! -s "$resource" ]] || ! sips -g pixelWidth "$resource" 2>/dev/null | grep -Eq 'pixelWidth: [1-9][0-9]*'; then
+    echo "error: missing or unreadable app icon $resource" >&2
+    exit 1
+  fi
+done
 
 check_macos_binary "$main"
 for framework in "$contents"/Frameworks/*.framework; do

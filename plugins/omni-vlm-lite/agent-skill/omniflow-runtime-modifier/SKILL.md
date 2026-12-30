@@ -1,6 +1,6 @@
 ---
 name: omniflow-runtime-modifier
-description: Safely inspect, edit, validate, hot reload, and recover the OmniFlow Python runtime inside OpenOmniBot. Use when changing the VLM planner, prompts, GUI execution policy, replay, retry, checker, Function, or RunLog behavior through the official OmniFlow developer override tools.
+description: Safely inspect, edit, validate, hot reload, and recover the OmniFlow Python runtime inside Anna. Use when changing the VLM planner, prompts, GUI execution policy, replay, retry, checker, Function, or RunLog behavior through the official OmniFlow developer override tools.
 ---
 
 # Modify OmniFlow Runtime

@@ -1,6 +1,6 @@
 # OmniFlow Shared Schemas
 
-These files are the wire contracts shared by OpenOmniBot and OmniFlow. Copies
+These files are the wire contracts shared by Anna and OmniFlow. Copies
 in both repositories must remain byte-for-byte identical.
 
 Omni VLM uses these contracts from the built-in Android implementation. Enabling

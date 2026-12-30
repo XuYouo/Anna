@@ -32,7 +32,7 @@ class PermissionRequest : Activity() {
          */
         private val PERMISSION_PURPOSES: Map<String, String> = mapOf(
             android.Manifest.permission.POST_NOTIFICATIONS to "为及时向您推送消息通知",
-            android.Manifest.permission.ACCESS_LOCAL_NETWORK to "用于连接您配置的局域网电脑、模型服务和 MCP 服务，或通过局域网访问小万",
+            android.Manifest.permission.ACCESS_LOCAL_NETWORK to "用于连接您配置的局域网电脑、模型服务和 MCP 服务，或通过局域网访问 Anna",
             android.Manifest.permission.BLUETOOTH_CONNECT to "为连接蓝牙设备以提供相关服务",
             android.Manifest.permission.BLUETOOTH_SCAN to "为扫描并发现蓝牙设备",
             android.Manifest.permission.RECORD_AUDIO to "用于在您主动使用语音输入、语音唤醒或语音转文字功能时采集声音",
@@ -89,7 +89,7 @@ class PermissionRequest : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setTheme(R.style.Theme_OmnibotApp_Permission)
+        setTheme(R.style.Theme_Anna_Permission)
 
         val permissions = intent.getStringArrayExtra(EXTRA_PERMISSIONS)
         if (permissions == null || permissions.isEmpty()) {

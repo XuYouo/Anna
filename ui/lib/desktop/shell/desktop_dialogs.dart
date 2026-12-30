@@ -2,24 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_models.dart';
-import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/features/home/widgets/home_search_header.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/widgets/omni_status_tag.dart';
-
-class DesktopSettingsResult {
-  final DesktopPreferences preferences;
-  final List<AgentCliPreset> customPresets;
-  final Map<String, Map<String, dynamic>> presetOverrides;
-
-  const DesktopSettingsResult({
-    required this.preferences,
-    required this.customPresets,
-    required this.presetOverrides,
-  });
-}
 
 Future<String?> showDesktopQuickSearchDialog(
   BuildContext context, {
@@ -252,7 +240,9 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
                                     label: item.title,
                                     subtitle:
                                         _snippets[item.id] ??
-                                        '${_projectLabel(item.cwd)} · ${desktopShortCwd(item.cwd, maxLength: 40)}',
+                                        (item.projectless
+                                            ? '无项目'
+                                            : '${_projectLabel(item.cwd)} · ${desktopShortCwd(item.cwd, maxLength: 40)}'),
                                     selected: highlighted,
                                     leading: busy
                                         ? SizedBox.square(
@@ -262,12 +252,11 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
                                               color: palette.accentPrimary,
                                             ),
                                           )
-                                        : Icon(
-                                            item.archived
-                                                ? LucideIcons.archive
-                                                : LucideIcons.bot,
+                                        : AgentBrandIcon(
+                                            agentId: item.presetId,
                                             size: 18,
-                                            color: palette.textSecondary,
+                                            fallbackColor:
+                                                palette.textSecondary,
                                           ),
                                     trailing: item.archived
                                         ? const OmniStatusTag(

@@ -1,11 +1,11 @@
 ---
 name: install-codex-pet
-description: Install shared Codex pet packages into Omnibot with the official codex-pets npm CLI. Use when the user asks to add, install, download, import, or sync a pet by slug or collection, especially requests containing commands such as "npx codex-pets add".
+description: Install shared Codex pet packages into Anna with the official codex-pets npm CLI. Use when the user asks to add, install, download, import, or sync a pet by slug or collection, especially requests containing commands such as "npx codex-pets add".
 ---
 
 # Install Codex Pet
 
-Install pets into Omnibot's selectable pet directory while preserving the
+Install pets into Anna's selectable pet directory while preserving the
 official Codex package format.
 
 ## Workflow
@@ -14,7 +14,7 @@ official Codex package format.
    guess when no slug is present.
 2. Confirm `node`, `npm`, and `npx` are available. If they are missing, report
    that the embedded {{OMNIBOT_TERMINAL_DISTRIBUTION}} environment needs its base packages installed.
-3. Point the official CLI at Omnibot's Codex-compatible pet root, then run the
+3. Point the official CLI at Anna's Codex-compatible pet root, then run the
    requested command:
 
 ```sh
@@ -42,7 +42,7 @@ sh /workspace/.omnibot/skills/install-codex-pet/scripts/validate_codex_pet.sh cl
 ## Rules
 
 - Keep `CODEX_HOME=/workspace/.omnibot` for every `codex-pets` command. The
-  package defaults to `/root/.codex`, which the Omnibot appearance scanner does
+  package defaults to `/root/.codex`, which the Anna appearance scanner does
   not use.
 - Use the npm CLI directly. Do not generate replacement art, rewrite the
   downloaded manifest, or hand-build a package.

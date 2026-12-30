@@ -87,7 +87,7 @@ internal fun buildKimiCodeManagedFiles(
     val models = (providerModels.orEmpty() + ProviderModelOption(id = model))
         .filter { it.id.isNotBlank() }.distinctBy { it.id }
     val config = buildString {
-        appendLine("# Managed by OpenOmniBot from the selected Provider catalog.")
+        appendLine("# Managed by Anna from the selected Provider catalog.")
         appendLine("default_model = ${tomlString(if (providerModels == null) "omnibot" else model)}")
         reasoningEffort?.trim()?.lowercase()?.takeIf(String::isNotEmpty)?.let {
             appendLine("[thinking]")

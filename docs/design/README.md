@@ -1,28 +1,30 @@
-# 应用图标与开屏动画
+# Anna 应用图标
 
-在「设置 → 外观设置 → 应用图标」中可以选择以下六款图标。灵光星芒是首次安装和旧版本升级后的默认款。
+Mac 上按 `⌘,` 打开设置，在「通用 → 外观 → 应用图标」中选择。Android 手机和平板在「设置 → 外观设置 → 应用图标」中选择。点选后立即生效，下次打开时保留选择。
 
-| 图标 | 资源标识 | 设计方案 |
-| --- | --- | --- |
-| 灵光星芒 | `sparkle` | C · 默认 |
-| 在线圆点 | `dot` | A |
-| 终端光标 | `cursor` | B |
-| 倾听声波 | `wave` | D |
-| 纯净断口 | `open` | E |
-| 经典侧耳 | `classic` | 原版 |
+|  | 图标 | 资源名 | 原图 |
+| --- | --- | --- | --- |
+| <img src="../../ui/assets/common/app_icon_ink.png" width="52" alt="墨影"> | 墨影（默认） | `ink` | B1-Ink |
+| <img src="../../ui/assets/common/app_icon_cobalt.png" width="52" alt="蓝橙"> | 蓝橙 | `cobalt` | B2-Cobalt |
+| <img src="../../ui/assets/common/app_icon_camellia.png" width="52" alt="山茶"> | 山茶 | `camellia` | B3-Camellia |
+| <img src="../../ui/assets/common/app_icon_paper.png" width="52" alt="白墨"> | 白墨 | `paper` | A1-Paper |
+| <img src="../../ui/assets/common/app_icon_mint.png" width="52" alt="薄荷"> | 薄荷 | `mint` | A2-Mint |
+| <img src="../../ui/assets/common/app_icon_orbit.png" width="52" alt="夜紫"> | 夜紫 | `orbit` | A3-Orbit |
 
-图标会同步到 Android 桌面入口、最近任务、开屏和 Flutter 应用内标识。Android 12 及以上使用系统开屏动画，Android 10/11 使用同款静态图标。两套开屏资源均有浅色和深色版本。
+## 各端显示位置
 
-`app-icons/` 保存六款 SVG 设计稿。`splash-logo.svg` 是默认款的开屏源文件，其他款直接使用各自的 SVG。修改后运行以下命令重新生成浅色和深色的静态图、动画及开屏背景。
+- Mac 会更新运行中的 Dock 图标、侧栏和启动页。安装盘、访达和启动前的应用图标使用随包签名的「墨影」。
+- Android 会更新桌面入口、最近任务和深浅色开屏。Android 12 及以上由系统执行开屏过渡动画。
+- 内置助手的默认头像跟随本机图标，单独选过的头像优先。手机提供的网页聊天复用手机上的助手头像，网页标签使用「墨影」。
 
-```sh
-python3 scripts/generate_splash_animation.py
-```
+## 更新图稿
 
-动画共 900 ms，六款共用转动、缩放回弹和眨眼关键帧。生成脚本支持填充路径、描边、平移分组和 `0.4 0 0.2 1` 分段缓动。调整时长时，同步更新 SVG 和 `values-v31/themes.xml` 中的 `windowSplashScreenAnimationDuration`。
-
-桌面自适应图标前景位于 `app/src/main/res/drawable-nodpi/launcher_logo*.png`，Flutter 预览和应用内图标位于 `ui/assets/common/app_icon_*.png`。更新图形时同步导出这两处的对应 PNG。
+构建时使用仓库里的资源。重新导入图稿时，在 Mac 上从仓库根目录运行下列脚本。
 
 ```sh
-./gradlew --no-daemon :app:processDevelopStandardDebugResources -Ptarget=lib/main_standard.dart
+./scripts/import_anna_icons.sh /path/to/Omni-Mac-Icons
 ```
+
+省略路径时，脚本读取 `output/imagegen/Omni-Mac-Icons`。每套目录包含全幅的 `Original.png` 和带系统留白的 `Omni-<目录名>.icns`，默认款还包含 `AppIcon.appiconset`。
+
+脚本把全幅图导出到 Flutter 的 `ui/assets/common` 和 Android 的 `app/src/main/res/drawable-nodpi`。Android 自适应图标在 XML 中设置前景留白。Mac 的默认资源放在 Xcode 资产目录里，备选图标随包放在 `Contents/Resources/AppIcons`，切换时由 AppKit 加载。

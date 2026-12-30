@@ -83,17 +83,19 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
     widget.bridge.addListener(_onChanged);
     if (!widget.bridge.running &&
         widget.bridge.status.phase == PhoneBridgePhase.idle) {
-      unawaited(
-        widget.bridge.start(
-          cwd: widget.cwd,
-          executable: widget.executable,
-          args: widget.args,
-          spawnAgent: widget.spawnAgent,
-          providerId: widget.providerId,
-        ),
-      );
+      _start();
     }
   }
+
+  void _start() => unawaited(
+    widget.bridge.start(
+      cwd: widget.cwd,
+      executable: widget.executable,
+      args: widget.args,
+      spawnAgent: widget.spawnAgent,
+      providerId: widget.providerId,
+    ),
+  );
 
   @override
   void dispose() {
@@ -125,7 +127,9 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
     try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw StateError('Unable to launch browser');
+      }
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -147,7 +151,6 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
     final status = widget.bridge.status;
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
       backgroundColor: palette.pageBackground,
       appBar: CommonAppBar(
         title: _text('手机扫码配对', 'Phone Pairing'),
@@ -157,7 +160,9 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
           IconButton(
             tooltip: _text('停止服务', 'Stop service'),
             icon: const Icon(LucideIcons.square),
-            onPressed: widget.bridge.running
+            onPressed:
+                widget.bridge.running ||
+                    status.phase == PhoneBridgePhase.starting
                 ? () => unawaited(widget.bridge.stop())
                 : null,
           ),
@@ -171,7 +176,6 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
             padding: edgeToEdgeScrollPadding(
               context,
               const EdgeInsets.fromLTRB(22, 12, 22, 28),
-              includeTop: true,
             ),
             children: [
               SettingsSectionTitle(
@@ -182,6 +186,7 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
                 ),
               ),
               _StatusCard(status: status, text: _text, palette: palette),
+              const SizedBox(height: 12),
               if (status.phase == PhoneBridgePhase.login &&
                   (status.loginUrl?.isNotEmpty ?? false))
                 _LoginCard(
@@ -198,23 +203,21 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
                   palette: palette,
                   onCopy: () => _copyPayload(status.qrPayload!),
                 ),
-              if (status.phase == PhoneBridgePhase.error) ...[
-                _ErrorCard(status: status, text: _text, palette: palette),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => unawaited(
-                    widget.bridge.start(
-                      cwd: widget.cwd,
-                      executable: widget.executable,
-                      args: widget.args,
-                      spawnAgent: widget.spawnAgent,
-                      providerId: widget.providerId,
+              if (status.phase == PhoneBridgePhase.error ||
+                  status.phase == PhoneBridgePhase.idle)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('phone-pairing-start'),
+                    onPressed: _start,
+                    icon: const Icon(LucideIcons.refreshCw, size: 16),
+                    label: Text(
+                      status.phase == PhoneBridgePhase.error
+                          ? _text('重试', 'Retry')
+                          : _text('启动配对', 'Start pairing'),
                     ),
                   ),
-                  icon: const Icon(LucideIcons.refreshCw, size: 16),
-                  label: Text(_text('重试', 'Retry')),
                 ),
-              ],
               SettingsSectionTitle(
                 label: _text('权限与范围', 'Permissions and scope'),
                 topPadding: 8,
@@ -303,13 +306,29 @@ class _StatusCard extends StatelessWidget {
           Icon(icon, color: accent, size: 22),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: accent,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (status.phase == PhoneBridgePhase.error) ...[
+                  const SizedBox(height: 5),
+                  SelectableText(
+                    status.error ?? text('未知错误', 'Unknown error'),
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           if (status.phase == PhoneBridgePhase.starting ||
@@ -487,45 +506,6 @@ class _InfoRow extends StatelessWidget {
                 color: palette.textPrimary,
                 fontSize: 12,
                 fontFamily: 'monospace',
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({
-    required this.status,
-    required this.text,
-    required this.palette,
-  });
-
-  final PhoneBridgeStatus status;
-  final _TextFn text;
-  final OmniThemePalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return OmniSettingsCard(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            LucideIcons.circleAlert,
-            color: Theme.of(context).colorScheme.error,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: SelectableText(
-              status.error ?? text('未知错误', 'Unknown error'),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 13,
-                height: 1.4,
               ),
             ),
           ),

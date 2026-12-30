@@ -156,7 +156,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Omnibot'), findsOneWidget);
+    expect(find.text('Anna'), findsOneWidget);
     expect(find.text('桌面工作台'), findsNothing);
     expect(find.byType(Image), findsOneWidget);
     expect(find.byType(HomeDrawerSearchField), findsOneWidget);

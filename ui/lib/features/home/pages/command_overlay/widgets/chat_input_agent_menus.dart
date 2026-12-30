@@ -180,7 +180,7 @@ class _AgentRunSettingsMenuContentState
 
   Widget _buildOverviewRow({
     required Key key,
-    required IconData icon,
+    required Widget icon,
     required String label,
     required String value,
     required VoidCallback onTap,
@@ -191,7 +191,7 @@ class _AgentRunSettingsMenuContentState
       onTap: onTap,
       child: Row(
         children: [
-          Icon(icon),
+          icon,
           const SizedBox(width: OmniMenuStyle.iconGap),
           Text(label),
           const SizedBox(width: 12),
@@ -221,7 +221,10 @@ class _AgentRunSettingsMenuContentState
         children: [
           _buildOverviewRow(
             key: const ValueKey('chat-input-agent-run-settings-group-model'),
-            icon: LucideIcons.sparkles,
+            icon: ProviderVendorIcon.model(
+              widget.currentModelId,
+              size: OmniMenuStyle.iconSize,
+            ),
             label: widget.modelHeader,
             value: widget.currentModelId,
             onTap: () => _showPage(_AgentRunSettingsMenuPage.models),
@@ -230,7 +233,7 @@ class _AgentRunSettingsMenuContentState
             key: const ValueKey(
               'chat-input-agent-run-settings-group-reasoning',
             ),
-            icon: LucideIcons.brain,
+            icon: const Icon(LucideIcons.brain),
             label: widget.reasoningHeader,
             value: widget.effortLabelBuilder(widget.currentReasoningEffort),
             onTap: () => _showPage(_AgentRunSettingsMenuPage.reasoning),
@@ -312,10 +315,7 @@ class _AgentRunSettingsMenuContentState
       label: label,
       selected: selected,
       leading: showVendorIcon
-          ? ProviderVendorIcon(
-              vendor: ModelVendorCatalog.resolve(value),
-              size: OmniMenuStyle.iconSize,
-            )
+          ? ProviderVendorIcon.model(value, size: OmniMenuStyle.iconSize)
           : null,
       trailing: SizedBox(
         width: OmniMenuStyle.iconSize,

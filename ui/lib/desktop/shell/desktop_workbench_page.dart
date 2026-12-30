@@ -16,6 +16,7 @@ import 'package:ui/desktop/shell/desktop_message_actions.dart';
 import 'package:ui/desktop/shell/question_sheet.dart';
 import 'package:ui/desktop/workspace/interactive_terminal.dart';
 import 'package:ui/features/home/pages/chat/widgets/acp_config_button.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
@@ -48,7 +49,7 @@ part 'workbench_actions.dart';
 typedef ShowDispatchDialogFn = Future<List<DispatchTarget>?> Function(
   BuildContext context, {
   required String cwd,
-  required List<String> agents,
+  required List<AgentCliPreset> agents,
   required String initialPrompt,
 });
 
@@ -90,8 +91,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
 
   late bool _lastSyncedSidebarCollapsed;
   late bool _lastSyncedWorkspaceOpen;
-  static const String _homeDraftKey = 'desktop-home-local-draft';
-  String _homeDraft = '';
+  String get _homeDraftKey => controller.newChatDraftKey;
+  String get _homeDraft => controller.draftFor(_homeDraftKey);
+  bool get _hasWorkspace =>
+      controller.selectedConversation != null || controller.newChatCwd != null;
   bool _homeActionInFlight = false;
   int _narrowPaneIndex = 1;
   bool _schedulesOpen = false;
@@ -179,12 +182,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   void initState() {
     super.initState();
     _lastSyncedSidebarCollapsed = controller.sidebarCollapsed;
-    _lastSyncedWorkspaceOpen =
-        controller.workspacePanelOpen &&
-        controller.selectedConversation != null;
+    _lastSyncedWorkspaceOpen = controller.workspacePanelOpen && _hasWorkspace;
     try {
       loadHdPadPanePreferences(defaultRightWidth: 360);
     } catch (_) {}
+    unawaited(HomeGreetingSettingsService.load());
+    HomeGreetingSettingsService.notifier.addListener(_handleControllerChanged);
     controller.onNotice = _showSnack;
     controller.confirmAgentAction = (parent, title, details) async {
       if (!mounted) return false;
@@ -239,6 +242,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     }
     controller.confirmAgentAction = null;
     controller.proposeSchedule = null;
+    HomeGreetingSettingsService.notifier.removeListener(
+      _handleControllerChanged,
+    );
     controller.removeListener(_handleControllerChanged);
     _messageScrollController.dispose();
     _sideFocus.dispose();
@@ -273,9 +279,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         MediaQuery.viewPaddingOf(context).horizontal;
 
     final wantWorkspaceOpen =
-        !_schedulesOpen &&
-        controller.workspacePanelOpen &&
-        controller.selectedConversation != null;
+        !_schedulesOpen && controller.workspacePanelOpen && _hasWorkspace;
     final workspaceChanged = wantWorkspaceOpen != _lastSyncedWorkspaceOpen;
     if (initial ||
         workspaceChanged ||
@@ -315,7 +319,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   void _toggleRightPaneUser() {
-    if (controller.selectedConversation == null) return;
+    if (!_hasWorkspace) return;
     if (!_isWorkspaceViewport()) {
       setState(() {
         controller.setWorkspacePanelOpen(true);
@@ -427,82 +431,118 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     return KeyEventResult.ignored;
   }
 
-  Future<void> _createConversationFlow() async {
-    final id = await controller.createConversation(startSession: true);
-    if (id != null && mounted) {
-      _showChatPane();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _composerFocusNode.requestFocus();
-      });
+  Future<void> _createConversationFlow({
+    AgentCliPreset? preset,
+    String? cwd,
+    String? initialDraft,
+  }) async {
+    if (_homeActionInFlight) return;
+    try {
+      controller.beginNewChat(
+        cwd: cwd,
+        preset: preset,
+        initialDraft: initialDraft,
+      );
+      _showNewChat();
+    } catch (e) {
+      if (mounted) _showSnack('无法新建会话，${workbenchError(e)}');
     }
   }
 
-  Future<void> _createConversationWithPresetFlow(AgentCliPreset preset) async {
-    final id = await controller.createConversation(
-      preset: preset,
-      startSession: true,
-    );
-    if (id != null && mounted) {
-      controller.setDefaultPreset(preset.id);
-      _showChatPane();
+  void _showNewChat() {
+    _showChatPane();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !_schedulesOpen &&
+          controller.selectedConversationId == null) {
+        _composerKey.currentState?.requestComposerFocus();
+      }
+    });
+  }
+
+  Future<bool> _chooseDraftProject(String? cwd) async {
+    final previous = controller.selectedConversationId ?? _homeDraftKey;
+    final carry = controller.selectedConversationId == null;
+    if (carry && cwd == controller.newChatCwd) {
+      _showNewChat();
+      return true;
+    }
+    if (carry && controller.wouldMergeNewChatDraft(cwd)) {
+      if (!await confirmWorkbenchAction(
+        context,
+        title: '合并未发送的草稿？',
+        message: '目标位置已有草稿。将保留原文，并在末尾追加当前输入和附件。',
+        action: '合并',
+      )) {
+        return false;
+      }
+    }
+    if (!mounted ||
+        previous != (controller.selectedConversationId ?? _homeDraftKey)) {
+      return false;
+    }
+    try {
+      controller.beginNewChat(cwd: cwd, carryInput: carry);
+      _showNewChat();
+      return true;
+    } catch (error) {
+      _showSnack('切换项目失败，${workbenchError(error)}');
+      return false;
     }
   }
 
   Future<void> _openDirectoryFlow() async {
     if (_homeActionInFlight) return;
-    final wasHome = controller.selectedConversation == null;
-    _homeActionInFlight = true;
-    if (mounted) setState(() {});
+    final previous = controller.selectedConversationId ?? _homeDraftKey;
+    setState(() => _homeActionInFlight = true);
     try {
-      final id = await controller.openDirectoryFlow();
-      if (id == null || !mounted) return;
-      if (wasHome) {
-        _adoptHomeDraft(id);
-        unawaited(controller.ensureSessionOpen(id));
+      final cwd = await controller.openDirectoryFlow();
+      if (!mounted ||
+          cwd == null ||
+          previous != (controller.selectedConversationId ?? _homeDraftKey)) {
+        return;
       }
-      _showChatPane();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _composerFocusNode.requestFocus();
-      });
+      await _chooseDraftProject(cwd);
     } catch (error) {
-      _showSnack('打开目录失败：$error');
+      if (mounted) _showSnack('打开目录失败：${workbenchError(error)}');
     } finally {
       _homeActionInFlight = false;
       if (mounted) setState(() {});
     }
   }
 
-  void _adoptHomeDraft(String conversationId) {
-    final draft = _homeDraft;
-    if (draft.isNotEmpty) {
-      controller.setDraft(conversationId, draft, notify: false);
-      _homeDraft = '';
-    }
-  }
-
   Future<void> _sendFromHome() async {
-    if (_homeActionInFlight) return;
+    if (_homeActionInFlight || controller.selectedConversation != null) return;
+    final key = _homeDraftKey;
     final text = _homeDraft;
-    if (text.trim().isEmpty) return;
-    _homeActionInFlight = true;
-    if (mounted) setState(() {});
+    final files = controller.attachmentsFor(key);
+    if (text.trim().isEmpty && files.isEmpty) return;
+    if (files.isEmpty &&
+        text.trimLeft().startsWith('/') &&
+        await _handleLocalCommand(key, text)) {
+      return;
+    }
+    if (!mounted ||
+        _homeActionInFlight ||
+        key != _homeDraftKey ||
+        _homeDraft != text ||
+        controller.selectedConversation != null) {
+      return;
+    }
+    setState(() => _homeActionInFlight = true);
     try {
-      final id = await controller.openDirectoryFlow();
+      final id = await controller.materializeNewChat();
       if (id == null || !mounted) return;
-      _homeDraft = '';
-      controller.setDraft(id, text, notify: false);
       _showChatPane();
       _homeActionInFlight = false;
-      final ok = await controller.submitComposer(id, text);
-      if (!ok) {
-        _showSnack('消息未发出，草稿已保留在会话中');
-      } else if (mounted &&
+      await _sendFromComposer(id, parseCommands: false);
+      if (mounted &&
           controller.selectedConversationId == id &&
           !_sideFocus.hasFocus) {
         _composerFocusNode.requestFocus();
       }
     } catch (error) {
-      _showSnack('发送失败：$error');
+      if (mounted) _showSnack('发送失败：${workbenchError(error)}');
     } finally {
       _homeActionInFlight = false;
       if (mounted) setState(() {});
@@ -516,6 +556,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }) async {
     if (paths.isEmpty || _homeActionInFlight) return;
     final home = conversationId == null;
+    final entry = _homeDraftKey;
     if (home) setState(() => _homeActionInFlight = true);
     try {
       final attachments = <DesktopAttachment>[];
@@ -543,18 +584,16 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         _showSnack('未找到可用的本地文件');
         return;
       }
-      var id = conversationId;
-      if (id == null) {
-        if (controller.selectedConversation != null) return;
-        id = project == null
-            ? await controller.startScratch(draft: _homeDraft)
-            : await controller.createConversation(
-                cwd: project,
-                initialDraft: _homeDraft,
-              );
-        if (!mounted || id == null) return;
-        _homeDraft = '';
+      if (conversationId == null) {
+        if (controller.selectedConversation != null || _homeDraftKey != entry) {
+          return;
+        }
+        if (project != null && !await _chooseDraftProject(project)) return;
+        controller.addAttachmentList(_homeDraftKey, attachments);
+        _showNewChat();
+        return;
       }
+      final id = conversationId;
       if (controller.recordById(id)?.archived != false) return;
       controller.addAttachmentList(id, attachments);
       if (!side &&
@@ -578,17 +617,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       await controller.pickAndAddAttachments(record.id);
       return;
     }
-    _homeActionInFlight = true;
-    if (mounted) setState(() {});
+    final key = _homeDraftKey;
+    setState(() => _homeActionInFlight = true);
     try {
-      final id = await controller.openDirectoryFlow();
-      if (id == null || !mounted) return;
-      _adoptHomeDraft(id);
-      unawaited(controller.ensureSessionOpen(id));
-      _showChatPane();
-      await controller.pickAndAddAttachments(id);
-    } catch (error) {
-      _showSnack('添加附件失败：$error');
+      await controller.pickAndAddAttachments(key);
+      if (mounted &&
+          key == _homeDraftKey &&
+          controller.selectedConversation == null) {
+        _showNewChat();
+      }
     } finally {
       _homeActionInFlight = false;
       if (mounted) setState(() {});
@@ -619,28 +656,40 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       return;
     }
     final record = controller.selectedConversation;
-    final cwd = record?.cwd;
-    if (cwd == null || cwd.isEmpty) {
-      _showSnack('请先打开一个项目目录后再使用手机桥接');
+    final preset = controller.presetById(
+      record?.presetId ?? controller.defaultPresetId,
+    );
+    final presetId = record?.presetId ?? preset.id;
+    final executable = record?.executable ?? preset.executable;
+    final args = record?.args ?? preset.args;
+    final profile = controller.providerFor(presetId);
+    final model = record == null
+        ? controller.newChatModel(presetId)
+        : record.modelId;
+    if (executable.isEmpty ||
+        (record != null && controller.launcherMissing(record))) {
+      _showSnack('请先选择可用的模型提供商');
       return;
     }
-    final executable = record!.executable;
-    final args = record.args;
-    final profile = controller.providerFor(record.presetId);
-    if (controller.launcherMissing(record)) {
-      _showSnack('请先选择可用的模型提供商');
+    final String cwd;
+    try {
+      cwd = controller.preparePairingDirectory();
+    } catch (error) {
+      _showSnack('准备配对目录失败，${workbenchError(error)}');
       return;
     }
     final workbench = controller;
     await showPhoneBridge(
       context,
-      providerId: record.presetId,
+      providerId: presetId,
       spawnAgent: profile == null
           ? (exe, arguments, folder) => startDesktopAgent(
               exe,
               arguments,
               folder,
-              environment: workbench.registryFlagsFor(record),
+              environment: record == null
+                  ? workbench.launcherFlags(preset)
+                  : workbench.registryFlagsFor(record),
             )
           : (_, _, cwd) {
               if (workbench.providerFor(profile.id)?.revision !=
@@ -649,7 +698,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               }
               return workbench.providerService.startBridgeAgent(
                 profile,
-                record.modelId,
+                model,
                 cwd,
               );
             },
@@ -676,13 +725,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       return;
     }
     final snapshot = controller.effectivePresets;
-    final agents = <String>[for (final preset in snapshot) preset.name];
     final initialPrompt = controller.draftFor(record.id);
     try {
       final targets = await widget.showDispatchDialogFn(
         context,
         cwd: record.cwd,
-        agents: agents,
+        agents: snapshot,
         initialPrompt: initialPrompt,
       );
       if (!mounted || targets == null || targets.isEmpty) return;
@@ -789,42 +837,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     }
   }
 
-  Future<void> _showCustomModelDialog(String conversationId) async {
-    final textController = TextEditingController(
-      text: controller.currentModelIdFor(conversationId) ?? '',
-    );
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('切换模型', style: TextStyle(fontSize: 15)),
-        content: TextField(
-          key: const ValueKey('custom-model-field'),
-          controller: textController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '模型 ID',
-            hintText: '输入 Agent 支持的模型标识',
-          ),
-          onSubmitted: (v) => Navigator.of(dialogContext).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(textController.text),
-            child: const Text('应用'),
-          ),
-        ],
-      ),
-    );
-    if (result != null && result.trim().isNotEmpty) {
-      await controller.setModel(conversationId, result.trim());
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
@@ -879,12 +891,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     return DesktopSidebarCallbacks(
       onNewConversation: () => unawaited(_createConversationFlow()),
       onNewConversationWithPreset: (preset) =>
-          unawaited(_createConversationWithPresetFlow(preset)),
-      onNewConversationInProject: (cwd) => unawaited(
-        controller.createConversation(cwd: cwd, startSession: true).then((_) {
-          if (mounted) _showChatPane();
-        }),
-      ),
+          unawaited(_createConversationFlow(preset: preset)),
+      onNewConversationInProject: (cwd) =>
+          unawaited(_createConversationFlow(cwd: cwd)),
       onOpenDirectory: () => unawaited(_openDirectoryFlow()),
       onOpenSearch: () => unawaited(_openQuickSearch()),
       onDropFiles: (id, paths) => unawaited(_receiveFiles(id, paths)),
@@ -965,15 +974,17 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       title: record?.title,
       activeAcpAgentId: activePresetId,
       agentLabel: agentLabel,
-      workspaceName: record == null ? null : _workspaceDisplayName(record.cwd),
-      workspacePath: record?.cwd,
+      workspaceName: record == null
+          ? _pendingProjectName
+          : _workspaceDisplayName(record),
+      workspacePath: record?.cwd ?? controller.newChatCwd,
       showMenuButton: !padHeader,
       showSidebarExpandButton: padHeader && leftHidden,
       showTrafficLightInset: !padHeader || leftHidden,
-      workspacePaneVisible: record != null && padHeader && !rightHidden,
+      workspacePaneVisible: _hasWorkspace && padHeader && !rightHidden,
       onMenuTap: _toggleLeftPaneUser,
       onConversationPaneTap: padHeader ? _toggleLeftPaneUser : null,
-      onWorkspacePaneTap: record == null ? null : _toggleFiles,
+      onWorkspacePaneTap: _hasWorkspace ? _toggleFiles : null,
       onProviders: () => unawaited(_openProviders(record?.id)),
       onSideChat: record == null
           ? null
@@ -1008,11 +1019,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             icon: LucideIcons.squarePen,
             onSelected: (_) => _createConversationFlow(),
           ),
-          ChatAppBarAction(
-            label: '新建独立会话',
-            icon: LucideIcons.folderPlus,
-            onSelected: (_) => _scratch(),
-          ),
         ],
         ChatAppBarAction(
           label: '模型提供商',
@@ -1035,7 +1041,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
 
   Widget _buildTabletWorkspacePane() {
     final record = controller.selectedConversation;
-    if (record == null ||
+    if (!_hasWorkspace ||
         !controller.workspacePanelOpen ||
         currentPadLayout().rightWidth <= 0) {
       return const SizedBox.shrink();
@@ -1048,7 +1054,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final session = record == null
         ? null
         : controller.runtime.lookup(record.id);
-    final pageIndex = (_narrowPaneIndex == 2 && record == null)
+    final pageIndex = (_narrowPaneIndex == 2 && !_hasWorkspace)
         ? 1
         : _narrowPaneIndex;
     return IndexedStack(
@@ -1070,7 +1076,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           ),
           leftHidden: true,
         ),
-        if (record != null)
+        if (_hasWorkspace)
           Column(
             children: [
               ListenableBuilder(
@@ -1116,6 +1122,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     bool side = false,
   }) {
     final palette = context.omniPalette;
+    final inputId = record?.id ?? _homeDraftKey;
+    final cwd = record?.cwd ?? controller.newChatCwd;
     final messages = record == null
         ? const <ChatMessageModel>[]
         : controller.messagesFor(record.id);
@@ -1125,11 +1133,38 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final connecting = record != null && controller.isConnecting(record.id);
     final compacting = record != null && controller.isCompacting(record.id);
     final queued = record != null && controller.queuedFor(record.id).isNotEmpty;
-    final sharedModel =
+    bool otherOption(Map<String, dynamic> option) {
+      final category = option['category'] ?? option['id'];
+      if (category == 'model') return false;
+      if (const {
+            'speed',
+            'thought_level',
+            'fast-mode',
+            'reasoning_effort',
+          }.contains(category) &&
+          option['options'] is List &&
+          (option['options'] as List).isNotEmpty) {
+        return false;
+      }
+      if (category == 'mode' &&
+          controller.providerFor(record?.presetId ?? '') != null) {
+        return false;
+      }
+      return true;
+    }
+
+    Map<String, dynamic> remaining(Map<String, dynamic> data) => {
+      ...data,
+      'configOptions': (data['configOptions'] as List)
+          .whereType<Map<String, dynamic>>()
+          .where(otherOption)
+          .toList(),
+    };
+    final sharedConfig =
         record != null &&
         session != null &&
         session.isReady &&
-        session.configOptions.isNotEmpty;
+        session.configOptions.any(otherOption);
     final modeInConfig =
         session?.configOptions.any(
           (item) => (item['category'] ?? item['id']) == 'mode',
@@ -1197,7 +1232,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           if (record != null && _errorMessageFor(record, session) != null)
             _ErrorBanner(
               message: _errorMessageFor(record, session)!,
-              onProvider: () => _openProviders(record.id),
+              loginRequired: session?.authStatus.state == 'unauthenticated',
+              onProvider: () => _openProviders(record.id, record.presetId),
               onRetry: controller.launcherMissing(record)
                   ? null
                   : () => unawaited(
@@ -1274,22 +1310,18 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               emptyGreetingQuickPrompts: homeGreeting.quickPrompts,
               emptyGreetingPinnedQuickPromptIds:
                   homeGreeting.pinnedQuickPromptIds,
-              onQuickPromptSelected: (prompt) {
-                if (side && record != null) {
-                  _draftMessage(record.id, prompt.resolvePrompt(context));
-                } else {
-                  unawaited(_applyQuickPrompt(prompt));
-                }
-              },
+              onQuickPromptSelected: (prompt) =>
+                  _applyQuickPrompt(prompt, side: side),
               emptyGreetingAgentName: record == null
                   ? controller.presetById(controller.defaultPresetId).name
                   : presetLabelFor(record),
-              emptyGreetingAgentWorkspaceName: record == null
+              emptyGreetingAgentWorkspaceName:
+                  record == null || record.projectless
                   ? null
-                  : _workspaceDisplayName(record.cwd),
+                  : _workspaceDisplayName(record),
               onEmptyGreetingAgentWorkspaceTap: record == null
                   ? null
-                  : () => unawaited(_openDirectoryFlow()),
+                  : () => unawaited(_moveToProject(record.id)),
             ),
           ),
           if (decision?.question != null && record != null)
@@ -1321,9 +1353,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           DesktopComposer(
             key: side ? _sideKey : _composerKey,
             commands: session?.commands ?? const [],
-            onMention: record == null
+            phrases: homeGreeting.quickPrompts,
+            onMention: cwd == null
                 ? null
-                : (path) => controller.addAttachmentPath(record.id, path),
+                : (path) => controller.addAttachmentPath(inputId, path),
             queueEnabled: record != null,
             activity: compacting
                 ? '正在生成压缩摘要…'
@@ -1339,20 +1372,42 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       showDesktopContext(context, controller, record.id),
                     ),
                   ),
-            modelControl: !sharedModel
+            suggestion:
+                record != null &&
+                    !queued &&
+                    controller.modelPreferences(record.presetId).suggestions
+                ? session?.promptSuggestion
+                : null,
+            onDismissSuggestion: session?.dismissPromptSuggestion,
+            modelControl: DesktopModelPicker(
+              controller: controller,
+              conversationId: record?.id,
+              presetId: record?.presetId ?? controller.defaultPresetId,
+              onSelect: (preset, model) =>
+                  _choosePreset(record?.id, preset, model: model),
+              onManage: (presetId) => _openProviders(record?.id, presetId),
+              onFocus: () => (side ? _sideKey : _composerKey).currentState
+                  ?.requestComposerFocus(),
+              readOnly: busy || queued || connecting || compacting,
+            ),
+            configControl: !sharedConfig
                 ? null
                 : AcpConfigButton(
                     key: ValueKey('acp-config-${record.id}'),
-                    load: () async => controller.configFor(record.id),
-                    refresh: () async => controller.configFor(record.id),
-                    write: (sessionId, key, value) => controller.changeConfig(
-                      record.id,
-                      sessionId,
-                      key,
-                      value,
+                    load: () async =>
+                        remaining(controller.configFor(record.id)),
+                    refresh: () async =>
+                        remaining(controller.configFor(record.id)),
+                    write: (sessionId, key, value) async => remaining(
+                      await controller.changeConfig(
+                        record.id,
+                        sessionId,
+                        key,
+                        value,
+                      ),
                     ),
                     isRunning: busy || connecting || compacting || queued,
-                    modelLabel: session.currentModelId,
+                    actionLabel: '参数',
                     presentationIdentity: (
                       record.id,
                       session.sessionId,
@@ -1360,27 +1415,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                     ),
                     configureModel: (_) => _openProviders(record.id),
                   ),
-            conversationId: record?.id ?? _homeDraftKey,
-            initialDraft: record == null
-                ? _homeDraft
-                : controller.draftFor(record.id),
-            onDraftChanged: (value) {
-              if (record != null) {
-                controller.setDraft(record.id, value, notify: false);
-              } else {
-                _homeDraft = value;
-              }
-            },
-            attachments: record == null
-                ? const <DesktopAttachment>[]
-                : controller.attachmentsFor(record.id),
+            conversationId: inputId,
+            initialDraft: controller.draftFor(inputId),
+            onDraftChanged: (value) =>
+                controller.setDraft(inputId, value, notify: false),
+            attachments: controller.attachmentsFor(inputId),
             onAddAttachments: () =>
                 unawaited(_addAttachmentsForConversation(record)),
-            onRemoveAttachment: (path) {
-              if (record != null) {
-                controller.removeAttachment(record.id, path);
-              }
-            },
+            onRemoveAttachment: (path) =>
+                controller.removeAttachment(inputId, path),
             busy: busy || record != null && controller.isSending(record.id),
             sending:
                 (record == null && _homeActionInFlight) ||
@@ -1427,24 +1470,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 record == null || controller.stashedDrafts(record.id).isEmpty
                 ? null
                 : () => _useStash(record.id, browse: true),
-            presets: controller.presetsOrderedByAvailability,
-            onProviders: () => unawaited(_openProviders(record?.id)),
-            presetId: record?.presetId ?? controller.defaultPresetId,
-            onPresetChanged: (preset) =>
-                unawaited(_choosePreset(record?.id, preset)),
-            modelOptions: record == null
-                ? const <DesktopChoiceOption>[]
-                : controller.modelOptionsFor(record.id),
-            selectedModelId: record == null
-                ? null
-                : controller.currentModelIdFor(record.id),
-            onModelChanged: record == null
-                ? null
-                : (modelId) =>
-                      unawaited(controller.setModel(record.id, modelId)),
-            onCustomModel: record == null
-                ? null
-                : () => unawaited(_showCustomModelDialog(record.id)),
             modeOptions: record == null || modeInConfig
                 ? const <DesktopChoiceOption>[]
                 : controller.modeOptionsFor(record.id),
@@ -1456,54 +1481,47 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 : (modeId) => unawaited(controller.setMode(record.id, modeId)),
             onOpenWorkspace: _toggleFiles,
             workspaceOpen:
-                record != null &&
+                cwd != null &&
                 (_isWorkspaceViewport()
                     ? currentPadLayout().rightWidth > 0
                     : _narrowPaneIndex == 2),
-            showWorkspaceButton: record != null && !side,
-            onPickDirectory: record == null
-                ? () => unawaited(_openDirectoryFlow())
-                : null,
-            pickDirectoryEnabled: !_homeActionInFlight,
+            showWorkspaceButton: cwd != null && !side,
+            projectBar: side || (record != null && !record.projectless)
+                ? null
+                : DesktopProjectBar(
+                    key: ValueKey('project-bar-$inputId'),
+                    projects: controller.projects,
+                    selected: controller.newChatCwd,
+                    onPair: () => unawaited(_openPhoneBridgePage()),
+                    pick: _homeActionInFlight
+                        ? null
+                        : record == null
+                        ? () => unawaited(_openDirectoryFlow())
+                        : () => unawaited(_moveToProject(record.id)),
+                    onSelect: record == null
+                        ? (path) => unawaited(_chooseDraftProject(path))
+                        : null,
+                  ),
+            permissionControl: DesktopPermissionButton(
+              key: ValueKey('permission-$inputId'),
+              controller: controller,
+              record: record,
+            ),
             onDispatch: record == null || side
                 ? null
                 : () => unawaited(_dispatchFromComposer()),
             externalFocusNode: side ? _sideFocus : _composerFocusNode,
-            cwd: record?.cwd ?? '',
+            cwd: cwd ?? '',
           ),
         ],
       ),
     );
   }
 
-  Future<void> _applyQuickPrompt(HomeQuickPrompt prompt) async {
+  void _applyQuickPrompt(HomeQuickPrompt prompt, {bool side = false}) {
     final text = prompt.resolvePrompt(context).trim();
-    if (text.isEmpty || !mounted) return;
-    var record = controller.selectedConversation;
-    if (record == null) {
-      if (_homeActionInFlight) return;
-      _homeActionInFlight = true;
-      String? id;
-      try {
-        id = await controller.openDirectoryFlow();
-      } finally {
-        _homeActionInFlight = false;
-      }
-      if (!mounted || id == null) return;
-      _homeDraft = '';
-      record = controller.recordById(id);
-    }
-    final target = record;
-    if (target == null) return;
-    controller.setDraft(target.id, text, notify: true);
-    _fillComposer(text, focus: true);
-  }
-
-  void _fillComposer(String text, {required bool focus}) {
-    _composerKey.currentState?.setDraftText(text);
-    if (text.isNotEmpty || focus) {
-      _composerKey.currentState?.requestComposerFocus();
-    }
+    if (text.isEmpty || _homeActionInFlight) return;
+    (side ? _sideKey : _composerKey).currentState?.insertPhrase(text);
   }
 
   Set<String> _resolveActiveTurnIds(DesktopSession? session) {
@@ -1521,7 +1539,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     }
   }
 
-  String _workspaceDisplayName(String cwd) {
+  String? get _pendingProjectName {
+    final cwd = controller.newChatCwd;
+    return cwd == null ? null : _projectName(cwd);
+  }
+
+  String _workspaceDisplayName(DesktopConversationRecord record) =>
+      record.projectless ? '无项目' : _projectName(record.cwd);
+
+  String _projectName(String cwd) {
     for (final project in controller.projects) {
       if (project.cwd == cwd && project.name.trim().isNotEmpty) {
         return project.name.trim();
@@ -1581,18 +1607,21 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       return;
     }
     final preset = controller.presetById(source.presetId);
-    await controller.createConversation(
-      cwd: source.cwd,
+    await _createConversationFlow(
+      cwd: source.projectless ? null : source.cwd,
       preset: preset,
-      startSession: true,
     );
   }
 
-  Future<void> _sendFromComposer(String conversationId) async {
+  Future<void> _sendFromComposer(
+    String conversationId, {
+    bool parseCommands = true,
+  }) async {
     final text = controller.draftFor(conversationId);
     final attachments = controller.attachmentsFor(conversationId);
     if (text.trim().isEmpty && attachments.isEmpty) return;
-    if (attachments.isEmpty &&
+    if (parseCommands &&
+        attachments.isEmpty &&
         text.trimLeft().startsWith('/') &&
         await _handleLocalCommand(conversationId, text)) {
       return;
@@ -1611,7 +1640,19 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       key.currentState?.setDraftText('');
       key.currentState?.requestComposerFocus();
     }
-    if (!await submitted && mounted) _showSnack('消息未发出，草稿已保留');
+    if (await submitted || !mounted) return;
+    final record = controller.recordById(conversationId);
+    if (record == null ||
+        (controller.selectedConversationId != conversationId &&
+            controller.sideConversation?.id != conversationId) ||
+        _errorMessageFor(record, controller.runtime.lookup(conversationId)) !=
+            null) {
+      return;
+    }
+    if (controller.draftFor(conversationId).isNotEmpty ||
+        controller.attachmentsFor(conversationId).isNotEmpty) {
+      _showSnack('消息未发出，草稿已保留');
+    }
   }
 }
 
@@ -1682,6 +1723,7 @@ class _ErrorBanner extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback onProvider;
   final bool carryHistory;
+  final bool loginRequired;
   final VoidCallback? onFreshStart;
 
   const _ErrorBanner({
@@ -1689,6 +1731,7 @@ class _ErrorBanner extends StatelessWidget {
     required this.onRetry,
     required this.onProvider,
     required this.carryHistory,
+    required this.loginRequired,
     this.onFreshStart,
   });
 
@@ -1702,7 +1745,10 @@ class _ErrorBanner extends StatelessWidget {
         TextButton(
           key: const ValueKey('error-provider-button'),
           onPressed: onProvider,
-          child: const Text('切换提供商', style: TextStyle(fontSize: 12)),
+          child: Text(
+            loginRequired ? '去登录' : '切换提供商',
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
         if (onFreshStart != null)
           TextButton(

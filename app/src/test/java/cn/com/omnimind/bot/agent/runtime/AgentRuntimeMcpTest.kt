@@ -125,7 +125,7 @@ class AgentRuntimeMcpTest {
             )
             throw AssertionError("expected unavailable MCP server to be rejected")
         } catch (error: IllegalArgumentException) {
-            assertEquals("Omnibot MCP server is not running.", error.message)
+            assertEquals("Anna MCP server is not running.", error.message)
         }
     }
 

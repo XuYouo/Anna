@@ -196,7 +196,7 @@ class AgentMusicToolService(
     fun seek(positionSeconds: Int): Map<String, Any?> {
         require(positionSeconds >= 0) { "positionSeconds 不能为负数" }
         val snapshot = AgentMusicPlaybackStateStore.snapshot()
-        require(canSeekLocalPlayback(snapshot)) { "当前没有可定位的 Omnibot 音频播放" }
+        require(canSeekLocalPlayback(snapshot)) { "当前没有可定位的 Anna 音频播放" }
 
         val updated = snapshot.copy(positionMs = positionSeconds * 1000L)
         AgentMusicPlaybackStateStore.set(updated)
@@ -255,7 +255,7 @@ class AgentMusicToolService(
                     ?: "最近一次播放出现错误。"
             }
 
-            else -> "当前没有 Omnibot 托管的音频播放。"
+            else -> "当前没有 Anna 托管的音频播放。"
         }
         return buildResponse(summary = summary, snapshot = snapshot)
     }

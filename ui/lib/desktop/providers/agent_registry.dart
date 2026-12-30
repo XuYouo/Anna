@@ -429,7 +429,7 @@ class DesktopAgentRegistry {
     if (script == null ||
         script.startsWith('/') ||
         script.split('/').contains('..')) {
-      throw StateError('找不到明确的 npm 启动命令，请在「本地命令」中添加');
+      throw StateError('找不到明确的 npm 启动命令，请在「模型提供商」中选择「添加本地命令」');
     }
     final executable = await File('${pkg.path}/$script').resolveSymbolicLinks();
     final resolved = await stage.resolveSymbolicLinks();

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://omniflow.local/schemas/oob/omniflow_function.v2.json",
   "title": "OmniFlow Function",
-  "description": "The single reusable Function representation shared by OpenOmniBot and OmniFlow.",
+  "description": "The single reusable Function representation shared by Anna and OmniFlow.",
   "type": "object",
   "additionalProperties": false,
   "required": [

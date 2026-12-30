@@ -1,30 +1,52 @@
 part of '../desktop_controller.dart';
 
 extension DesktopThreads on DesktopWorkbenchController {
-  /// Give a new conversation its own real directory even when the user
-  /// has no repository to open. Generated files survive application restarts.
-  Future<String?> startScratch({String? root, String? draft}) async {
+  String? get _scratchRoot {
+    if (scratchDirectory != null) return scratchDirectory;
     final home = Platform.environment['HOME'];
-    if (root == null && (home == null || home.isEmpty)) {
-      throw StateError('无法定位用户目录');
-    }
-    final base = Directory(
-      root ??
-          '$home/Library/Application Support/com.omnimind.omnibot.macos/Scratch',
-    );
-    await base.create(recursive: true);
-    final folder = await base.createTemp('Chat-');
-    if (_disposed) return null;
-    final id = await createConversation(cwd: folder.path, initialDraft: draft);
-    if (id != null) {
-      final date = now();
-      renameProject(
-        folder.path,
-        '独立会话 · ${date.month}/${date.day} ${desktopTime(date)}',
-      );
-    }
-    return id;
+    if (home == null || home.isEmpty) return null;
+    return '$home/$desktopSupportPath/Scratch';
   }
+
+  bool _isScratchPath(String cwd) {
+    if (_conversations.any((r) => r.projectless && r.cwd == cwd)) return true;
+    final root = _scratchRoot;
+    return root != null &&
+        cwd.startsWith('$root/Chat-') &&
+        !cwd.substring(root.length + 1).contains('/');
+  }
+
+  // Migrate folders created by the former standalone-conversation action.
+  // Keep every path and its files intact, only remove synthetic project rows.
+  void _restoreScratchDirectories() {
+    final root = _scratchRoot;
+    if (root == null) return;
+    final paths = {
+      for (final r in _conversations)
+        if (r.cwd.startsWith('$root/Chat-') &&
+            !r.cwd.substring(root.length + 1).contains('/'))
+          r.cwd,
+    };
+    if (paths.isEmpty) return;
+    _projects.removeWhere((p) => paths.contains(p.cwd));
+    for (var i = 0; i < _conversations.length; i++) {
+      final row = _conversations[i];
+      if (!row.projectless && paths.contains(row.cwd)) {
+        _conversations[i] = row.copyWith(projectless: true);
+      }
+    }
+  }
+
+  String _newScratchDirectory(String? override) {
+    final root = override ?? _scratchRoot;
+    if (root == null) throw StateError('无法定位用户目录');
+    final base = Directory(root)..createSync(recursive: true);
+    // Atomic allocation keeps simultaneous sends and restarts independent.
+    return base.createTempSync('Chat-').path;
+  }
+
+  Future<String?> startScratch({String? root, String? draft}) =>
+      createConversation(scratchRoot: root, initialDraft: draft);
 
   Future<String?> pickWorkspace() => _pickDirectory();
 
@@ -35,6 +57,7 @@ extension DesktopThreads on DesktopWorkbenchController {
     if (previous == null) return;
     final path = normalizeDesktopPath(directory);
     if (path == previous.cwd) return;
+    if (_isScratchPath(path)) throw StateError('请选择其他项目目录');
     if (!path.startsWith('/') || !await Directory(path).exists()) {
       throw StateError('目标目录不可用');
     }
@@ -66,10 +89,12 @@ extension DesktopThreads on DesktopWorkbenchController {
       if (_disposed || recordById(id) == null) return;
       ensureProject(path);
       _sidePanes.removeWhere((parent, side) => parent == id || side == id);
+      final modelKeys = _modelOptionKeys(previous.presetId);
       _updateRecord(
         id,
         (r) => r.copyWith(
           cwd: path,
+          projectless: false,
           clearSessionId: true,
           clearModeId: true,
           permissionPolicy: DesktopPermissionPolicy.ask,
@@ -77,7 +102,12 @@ extension DesktopThreads on DesktopWorkbenchController {
           thread: r.thread.copyWith(
             clearLocation: true,
             bookmarks: const {},
-            config: const {},
+            // Preserve the model controls, while dropping workspace-specific
+            // permissions and session settings at the directory boundary.
+            config: {
+              for (final entry in r.thread.config.entries)
+                if (modelKeys.contains(entry.key)) entry.key: entry.value,
+            },
             pendingContext: pending,
             detach: true,
             importHistory: false,
@@ -236,6 +266,10 @@ extension DesktopThreads on DesktopWorkbenchController {
       DesktopThreadKind.fork => '分支',
       _ => '子智能体',
     };
+    final sameModel = model == null || model == parent.modelId;
+    final inheritedConfig = sameModel
+        ? parent.thread.config
+        : _withoutModelOptions(parent.presetId, parent.thread.config);
     final child = await createConversation(
       cwd: cwd ?? parent.cwd,
       preset: childPreset,
@@ -257,7 +291,7 @@ extension DesktopThreads on DesktopWorkbenchController {
         pendingContext: inherited,
         config: parent.presetId == childPreset.id
             ? {
-                for (final e in parent.thread.config.entries)
+                for (final e in inheritedConfig.entries)
                   if (kind != DesktopThreadKind.delegated ||
                       const {
                         'thought_level',

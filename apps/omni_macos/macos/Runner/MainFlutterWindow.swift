@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import SystemConfiguration
 
 /// Non-interactive accessory view that expands AppKit's titlebar container to
 /// match the Flutter top toolbar height without intercepting pointer events
@@ -11,10 +12,10 @@ private final class PassthroughTitlebarAccessoryView: NSView {
 }
 
 class MainFlutterWindow: NSWindow, NSDraggingDestination {
-  private static let windowChannelName = "com.omnimind.omnibot.macos/window"
+  private static let windowChannelName = "com.xuyouo.anna.macos/window"
   private let defaultContentSize = NSSize(width: 1280, height: 800)
   private let minimumContentSize = NSSize(width: 960, height: 640)
-  private let windowAutosaveName = NSWindow.FrameAutosaveName("OmniBotMacMainWindow")
+  private let windowAutosaveName = NSWindow.FrameAutosaveName("AnnaMainWindow")
 
   private let topBarHeight: CGFloat = 44
   private let trafficLightSize: CGFloat = 12
@@ -55,7 +56,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
-    title = "OmniBot"
+    title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Anna"
     contentMinSize = minimumContentSize
 
     configureIntegratedTitlebar()
@@ -76,6 +77,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     setFrameAutosaveName(windowAutosaveName)
 
     layoutTrafficLights()
+    AppIconChannel.register(with: flutterViewController.engine.binaryMessenger)
     ProviderKeychain.register(with: flutterViewController.engine.binaryMessenger)
     setupWindowChannel(binaryMessenger: flutterViewController.engine.binaryMessenger)
     registerForDraggedTypes([.fileURL])
@@ -214,6 +216,16 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
       case "backgroundSchedules":
         self.keepRunningOnClose = (call.arguments as? Bool) ?? false
         result(nil)
+      case "systemProxySettings":
+        // Read only manual endpoint and bypass fields at launch of a helper.
+        // Never expose authentication data or mutate the app's environment.
+        let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
+        let keys: Set<String> = [
+          "HTTPEnable", "HTTPProxy", "HTTPPort",
+          "HTTPSEnable", "HTTPSProxy", "HTTPSPort",
+          "SOCKSEnable", "SOCKSProxy", "SOCKSPort", "ExceptionsList",
+        ]
+        result(settings.filter { keys.contains($0.key) })
       case "isFullScreen":
         result(self.styleMask.contains(.fullScreen))
       default:

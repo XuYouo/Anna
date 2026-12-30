@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>OmniBot</string>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -35,13 +35,15 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>OmniBot 使用相机扫描二维码或执行任务所需的画面。 / OmniBot uses the camera to scan QR codes or capture task context you request.</string>
+	<string>Anna 使用相机扫描二维码或执行任务所需的画面。 / Anna uses the camera to scan QR codes or capture task context you request.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>在本机将你主动口述的内容转成输入框草稿。 / Transcribe your dictation on this Mac into an editable draft.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OmniBot 使用麦克风进行语音输入。 / OmniBot uses the microphone for voice input you initiate.</string>
+	<string>Anna 使用麦克风进行语音输入。 / Anna uses the microphone for voice input you initiate.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

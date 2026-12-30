@@ -22,7 +22,7 @@ class AcpAgentProfileStoreTest {
         languagePreferences.edit().putString("flutter.language_option", "zhHans").commit()
         val store = AcpAgentProfileStore(context)
         val original = store.requireProfile(AcpAgentProfileStore.XIAOWAN_AGENT_ID)
-        assertEquals("小万", original.name)
+        assertEquals("Anna", original.name)
         val configured = store.save(original.copy(
             command = "custom-xiaowan-acp",
             arguments = listOf("--fixture"),
@@ -38,8 +38,8 @@ class AcpAgentProfileStoreTest {
         languagePreferences.edit().putString("flutter.language_option", "en").commit()
         val english = store.requireProfile(original.id)
         assertEquals(configured.copy(
-            name = "Omnibot",
-            description = "Omnibot's built-in capabilities through the official ACP Agent interface",
+            name = "Anna",
+            description = "Anna's built-in capabilities through the official ACP Agent interface",
         ), english)
         val englishPayload = (store.catalogPayload()["agents"] as List<*>)
             .map { it as Map<*, *> }.single { it["id"] == original.id }

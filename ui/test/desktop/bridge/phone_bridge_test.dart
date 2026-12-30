@@ -28,6 +28,44 @@ void main() {
   });
 
   test(
+    'silent startup times out, releases the loopback server and supports retry',
+    () async {
+      final helper = File('${tempDir.path}/silent');
+      await helper.writeAsString('#!/bin/sh\nexec cat > /dev/null\n');
+      await Process.run('chmod', ['+x', helper.path]);
+      final bridge = PhoneBridge(
+        tailnetBinaryPath: helper.path,
+        tailnetStateDir: '${tempDir.path}/state',
+        startupTimeout: const Duration(milliseconds: 350),
+      );
+      addTearDown(bridge.dispose);
+      await bridge.start(
+        cwd: workspace.path,
+        executable: 'agent',
+        args: const [],
+      );
+      final error = await _waitForPhase(bridge, PhoneBridgePhase.error);
+      expect(error.error, contains('网络和系统代理'));
+      expect(bridge.debugServerPort, isNull);
+      expect(bridge.running, isFalse);
+
+      await helper.writeAsString(
+        '#!/bin/sh\nexec "$fakeSidecarBinary" --events=login\n',
+      );
+      await bridge.start(
+        cwd: workspace.path,
+        executable: 'agent',
+        args: const [],
+      );
+      await _waitForPhase(bridge, PhoneBridgePhase.login);
+      await Future<void>.delayed(const Duration(milliseconds: 460));
+      expect(bridge.status.phase, PhoneBridgePhase.login);
+      expect(bridge.running, isTrue);
+      await bridge.stop();
+    },
+  );
+
+  test(
     'start reaches ready with a scannable payload; dispose cleans up',
     () async {
       final bridge = PhoneBridge(
@@ -42,7 +80,7 @@ void main() {
         executable:
             '${Directory.current.path}/test/desktop/bridge/fake_acp_agent.sh',
         args: const <String>[],
-        hostname: 'omnibot-mac',
+        hostname: 'anna-mac',
       );
 
       final ready = await _waitForPhase(bridge, PhoneBridgePhase.ready);

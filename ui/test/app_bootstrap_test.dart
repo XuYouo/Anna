@@ -26,7 +26,7 @@ void main() {
 
   test('startup reconciles a saved app icon before the first frame', () async {
     SharedPreferences.setMockInitialValues({
-      StorageService.kAppIconVariantKey: 'cursor',
+      StorageService.kAppIconVariantKey: 'camellia',
     });
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -35,15 +35,15 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'getAppIconVariant');
-      expect(AppIconController.currentNotifier.value, AppIconVariant.cursor);
-      return 'open';
+      expect(AppIconController.currentNotifier.value, AppIconVariant.camellia);
+      return 'mint';
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     await initializeMainStartupPrerequisites(configureSystemUi: () async {});
 
-    expect(AppIconController.currentNotifier.value, AppIconVariant.open);
-    expect(StorageService.getAppIconVariant(), AppIconVariant.open);
+    expect(AppIconController.currentNotifier.value, AppIconVariant.mint);
+    expect(StorageService.getAppIconVariant(), AppIconVariant.mint);
   });
 
   for (final systemUiFirst in [true, false]) {

@@ -116,7 +116,7 @@ String? bundledDesktopAgent(String name) {
 }
 
 String get desktopAgentRegistryDirectory =>
-    '${Platform.environment['HOME']}/Library/Application Support/com.omnimind.omnibot.macos/Agents';
+    '${Platform.environment['HOME']}/$desktopSupportPath/Agents';
 
 /// Only packaged launchers and installed registry Node packages are managed. User-supplied commands
 /// keep their own execution environment and need no runtime download.
@@ -164,6 +164,13 @@ String? resolveDesktopAgentExecutable(String executable) {
   return null;
 }
 
+bool isCodexAdapter(String executable, [List<String> args = const []]) {
+  // A launcher can be wrapped in env to isolate a profile.
+  bool matches(String path) => desktopAdapterName(path) == 'codex-acp';
+  return matches(executable) ||
+      (desktopFileName(executable) == 'env' && args.any(matches));
+}
+
 /// Spawns an Agent process on stdio with a GUI-complete PATH.
 ///
 /// This is the shared stdio launcher for every desktop consumer, including
@@ -188,7 +195,19 @@ Future<Process> startDesktopAgent(
       'codex-acp' => 'codex',
       _ => executable,
     };
-    throw StateError('未找到「$requiredCli」。请安装所需的命令行工具，或在设置中选择模型提供商并检查本地命令。');
+    throw _DesktopAgentProblem(
+      '未找到「${desktopFileName(requiredCli)}」，请安装命令行工具或在「模型提供商」中更换启动命令。',
+    );
+  }
+  if (isCodexAdapter(resolved)) {
+    final profile =
+        environment['CODEX_HOME'] ?? Platform.environment['CODEX_HOME'];
+    if (profile != null &&
+        profile.startsWith('/') &&
+        !await Directory(profile).exists()) {
+      // A removed account directory must not silently select a different login.
+      throw _DesktopAgentProblem('Codex 配置目录不存在，请在「模型提供商 → 启动设置」中重新选择配置目录。');
+    }
   }
   final node = desktopAgentNeedsNode(resolved)
       ? await DesktopNodeRuntime.shared.ensureReady()

@@ -2,13 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/bridge/tailnet_sidecar.dart';
 import 'package:ui/desktop/bridge/bridge_server.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart'
     show buildPairingPayload, generateBridgeToken;
 import 'package:ui/desktop/runtime/desktop_runtime.dart' show startDesktopAgent;
 import 'package:ui/features/home/pages/agent/codex_bridge_qr_scanner_page.dart'
     show CodexBridgeQrScanResult;
+
+// Only the local tunnel client needs real sockets. The test binding used for
+// path_provider otherwise replaces all HTTP responses with HTTP 400.
+class _TunnelClient extends HttpOverrides {}
 
 const String _optInEnvironmentVariable = 'OMNI_BRIDGE_TAILNET_E2E';
 const String _handoffFileEnvironmentVariable = 'OMNI_BRIDGE_E2E_HANDOFF';
@@ -136,6 +142,7 @@ void main(List<String> args) {
 ''';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test(
     'desktop BridgeServer pairing, auth and ACP turn traverse real tsnet nodes',
     () async {
@@ -150,6 +157,16 @@ void main() {
       final handoff = jsonDecode(
         await File(handoffPath).readAsString(),
       ) as Map<String, dynamic>;
+      // Exercise the application-support path used by the shipping helper.
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(pathChannel, (call) async {
+        expect(call.method, 'getApplicationSupportDirectory');
+        return '${File(handoffPath).parent.path}/Library/Application Support/com.xuyouo.anna.macos';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(pathChannel, null));
+      final stateDir = await TailnetSidecar().resolveStateDir();
       final controlAddr = handoff['controlAddr'] as String;
       final controlToken = handoff['controlToken'] as String;
       final controlUri = Uri.parse('tcp://$controlAddr');
@@ -239,6 +256,7 @@ void main() {
         'type': 'hello_from_dart',
         'controlToken': controlToken,
         'bridgePort': bridge.port,
+        'stateDir': stateDir,
         'token': token,
         'authorizedCwd': bridge.authorizedCwd,
       });
@@ -249,7 +267,7 @@ void main() {
       final servePort = tunnelReady['servePort'] as int;
       final dialPort = tunnelReady['dialPort'] as int;
 
-      final http = HttpClient()
+      final http = _TunnelClient().createHttpClient(null)
         ..connectionTimeout = const Duration(seconds: 10);
       http.findProxy = (uri) => 'DIRECT';
       httpClient = http;

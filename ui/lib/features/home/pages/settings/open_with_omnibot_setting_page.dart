@@ -113,7 +113,7 @@ class _OpenWithOmnibotSettingPageState
     final palette = context.omniPalette;
     final sections = [
       _SettingSection(
-        label: context.trLegacy('使用小万打开'),
+        label: context.trLegacy('使用 Anna 打开'),
         items: [
           _SettingItem(
             icon: LucideIcons.image,
@@ -151,7 +151,7 @@ class _OpenWithOmnibotSettingPageState
       extendBodyBehindAppBar: true,
       backgroundColor: palette.pageBackground,
       appBar: CommonAppBar(
-        title: context.trLegacy('使用小万打开'),
+        title: context.trLegacy('使用 Anna 打开'),
         primary: true,
         frostedBackdrop: true,
       ),

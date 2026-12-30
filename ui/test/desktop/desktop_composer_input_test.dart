@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,8 +7,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_theme.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
+import 'package:ui/desktop/shell/desktop_dictation.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/chat_composer_surface.dart';
 import 'package:ui/widgets/flclash/liquid_glass.dart';
+
+class _Dictation implements DesktopDictation {
+  var result = Completer<String?>();
+  ValueChanged<String>? preview;
+  int cancelled = 0;
+  int started = 0;
+
+  @override
+  Future<String?> listen(String locale, ValueChanged<String> onPreview) {
+    started++;
+    preview = onPreview;
+    result = Completer<String?>();
+    return result.future;
+  }
+
+  @override
+  Future<void> stop({bool cancel = false}) async {
+    if (cancel) {
+      cancelled++;
+    } else {
+      result.complete('听写文本');
+    }
+  }
+}
 
 void main() {
   const modelOptions = [
@@ -108,6 +134,60 @@ void main() {
       onMention: onMention,
     );
   }
+
+  testWidgets('本机听写只插入光标处，组词中不启动，取消和切换后丢弃延迟结果', (tester) async {
+    final speech = _Dictation();
+    desktopDictation = speech;
+    addTearDown(() => desktopDictation = null);
+    var sent = 0;
+    await tester.pumpWidget(wrap(buildComposer(onSend: () => sent++)));
+    final mic = find.byKey(const ValueKey('desktop-dictation-button'));
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    final editor = tester.widget<TextField>(field).controller!;
+    await tester.tap(field);
+    editor.value = const TextEditingValue(
+      text: 'ni',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 0, end: 2),
+    );
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pump();
+    expect(speech.started, 0);
+    editor.value = const TextEditingValue(
+      text: '前后',
+      selection: TextSelection.collapsed(offset: 1),
+    );
+    await tester.tap(mic);
+    await tester.pump();
+    expect(speech.started, 1);
+    speech.preview!('听写预览');
+    await tester.pump();
+    expect(find.text('听写预览'), findsOneWidget);
+    expect(editor.text, '前后');
+    await tester.tap(mic);
+    await tester.pump();
+    expect(editor.text, '前听写文本后');
+    expect(sent, 0);
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    speech.result.complete('已经取消');
+    await tester.pump();
+    expect(speech.cancelled, 1);
+    expect(editor.text, '前听写文本后');
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.pumpWidget(
+      wrap(buildComposer(conversationId: 'c2', initialDraft: '另一段对话')),
+    );
+    speech.result.complete('旧的结果');
+    await tester.pump();
+    expect(speech.cancelled, 2);
+    expect(editor.text, '另一段对话');
+    expect(sent, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('运行中按偏好选择排队或即时补充，另一快捷键反转一次，附件和命令只排队', (tester) async {
     final actions = <String>[];

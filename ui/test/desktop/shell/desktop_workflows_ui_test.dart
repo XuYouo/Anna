@@ -18,6 +18,12 @@ import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/storage_service.dart';
+import 'package:ui/services/model_brand.dart';
+import 'package:ui/theme/app_icon_controller.dart';
+import 'package:ui/theme/app_icon_variant.dart';
+import 'package:ui/widgets/app_icon.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
+import 'package:ui/services/home_greeting_settings_service.dart';
 
 import '../workspace/temp_workspace.dart';
 import 'fake_desktop_runtime.dart';
@@ -112,9 +118,11 @@ void main() {
       runtime: runtime,
       providerService: DesktopProviderService(
         credentials: vault,
-        bundledLauncher: '/test/agent',
+        bundledLauncher: (File('${cwd.path}/test-agent')..createSync()).path,
+        directory: '${cwd.path}/providers',
       ),
       scheduleTimers: false,
+      scratchDirectory: '${cwd.path}/Scratch',
       pickDirectory: () async => cwd.path,
       resolveExecutable: (path) => '/test/$path',
       isExecutableFile: (_) => true,
@@ -157,7 +165,7 @@ void main() {
     const codec = StandardMethodCodec();
     final reply = Completer<bool>();
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'com.omnimind.omnibot.macos/window',
+      'com.xuyouo.anna.macos/window',
       codec.encodeMethodCall(
         MethodCall(
           event,
@@ -272,6 +280,116 @@ void main() {
     await close();
   });
 
+  workbenchTest('通用设置能连续切换六款图标，恢复 Dock 选择并保留对话草稿', (tester) async {
+    const channel = MethodChannel('cn.com.omnimind.bot/app_state');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final applied = <String>[];
+    var dock = 'mint';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getAppIconVariant') return dock;
+      if (call.method == 'setAppIconVariant') {
+        dock = call.arguments['variant'] as String;
+        applied.add(dock);
+        return null;
+      }
+      throw MissingPluginException();
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      AppIconController.currentNotifier.value = AppIconVariant.ink;
+    });
+    await boot(tester, blank: true);
+    expect(find.text('Anna'), findsOneWidget);
+    expect(
+      find.image(AssetImage(AppIconVariant.mint.assetPath)),
+      findsOneWidget,
+    );
+    final field = key('desktop-composer-field');
+    await enter(field, '稍后继续');
+    await tap(key('sidebar-settings-button'));
+    expect(find.text('应用图标'), findsOneWidget);
+    expect(find.textContaining('Dock'), findsOneWidget);
+    expect(find.text('默认'), findsOneWidget);
+    expect(find.byType(AppIconImage), findsNWidgets(6));
+    Finder choice(AppIconVariant icon) =>
+        key('appearance-app-icon-${icon.storageValue}');
+    expect(
+      ui.widget<Semantics>(choice(AppIconVariant.mint)).properties.selected,
+      isTrue,
+    );
+    final row = ui.getTopLeft(choice(AppIconVariant.ink)).dy;
+    for (final variant in AppIconVariant.values) {
+      final button = choice(variant);
+      expect(ui.getTopLeft(button).dy, row);
+      await ui.tap(button);
+      await settle();
+      expect(ui.widget<Semantics>(button).properties.selected, isTrue);
+      expect(StorageService.getAppIconVariant(), variant);
+      expect(dock, variant.name);
+    }
+    expect(applied, ['ink', 'cobalt', 'camellia', 'paper', 'mint', 'orbit']);
+    await tap(key('settings-close-button'));
+    expect(
+      find.image(AssetImage(AppIconVariant.orbit.assetPath)),
+      findsOneWidget,
+    );
+    expect(ui.widget<TextField>(field).controller!.text, '稍后继续');
+    await close();
+  });
+
+  workbenchTest('首页内置短语直接插入并保留原草稿，设置可管理，双斜杠和 Tab 只填入不发送', (tester) async {
+    await boot(tester, blank: true, size: const Size(960, 640));
+    final field = key('desktop-composer-field');
+    String text() => ui.widget<TextField>(field).controller!.text;
+    final notifier = HomeGreetingSettingsService.notifier;
+    addTearDown(() => notifier.value = HomeGreetingSettings.defaults);
+    await HomeGreetingSettingsService.togglePinnedQuickPrompt(
+      'builtin_summarize',
+    );
+    await HomeGreetingSettingsService.togglePinnedQuickPrompt(
+      'builtin_install_minis_skills',
+    );
+    await settle();
+    await enter(field, '原有内容');
+    await tap(find.text('总结一下'));
+    expect(text(), startsWith('原有内容\n请帮我总结'));
+    await tap(find.text('安装技能'));
+    expect(text(), contains('MinisSkills'));
+    expect(c.projects, isEmpty);
+    expect(c.conversations, isEmpty);
+    expect(ui.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await tap(key('sidebar-settings-button'));
+    expect(key('settings-registry'), findsNothing);
+    await tap(key('settings-phrases'));
+    await tap(key('phrase-pin-builtin_summarize'));
+    await tap(key('phrase-add'));
+    await enter(key('phrase-title'), '测试短语');
+    await enter(key('phrase-text'), '请汇总今天的提交');
+    await tap(key('phrase-save'));
+    final added = notifier.value.quickPrompts.first;
+    expect(added.title, '测试短语');
+    await tap(key('phrase-pin-${added.id}'));
+    await tap(key('phrase-${added.id}'));
+    await enter(key('phrase-text'), '请汇总昨天的提交');
+    await tap(key('phrase-save'));
+    expect(
+      StorageService.getString(kHomeGreetingSettingsStorageKey),
+      contains('请汇总昨天的提交'),
+    );
+    await tap(key('settings-close-button'));
+    expect(find.text('测试短语'), findsOneWidget);
+    expect(text(), contains('MinisSkills'));
+    await enter(field, '前缀 //测试');
+    await settle();
+    expect(key('suggest-测试短语'), findsOneWidget);
+    await ui.sendKeyEvent(LogicalKeyboardKey.tab);
+    await settle();
+    expect(text(), '前缀 请汇总昨天的提交');
+    expect(runtime.sentPrompts, isEmpty);
+    expect(c.conversations, isEmpty);
+    await close();
+  });
+
   workbenchTest('整窗设置可搜索和返回，任务页按 Esc 不会停止后台会话', (tester) async {
     await boot(tester, size: const Size(960, 640));
     runtime.autoRespond = false;
@@ -283,11 +401,12 @@ void main() {
     await tap(key('sidebar-settings-button'));
     expect(key('desktop-settings-page'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
-    await enter(key('settings-search'), '模型');
+    await enter(key('settings-search'), '本地命令');
     expect(key('settings-commands'), findsNothing);
     await tap(key('settings-providers'));
-    expect(key('settings-commands'), findsOneWidget);
+    expect(key('settings-commands'), findsNothing);
     await tap(key('provider-add'));
+    await tap(key('add-api-provider'));
     await enter(key('provider-name'), '未保存的配置');
     await tap(key('settings-close-button'));
     expect(find.byType(AlertDialog), findsOneWidget);
@@ -346,6 +465,260 @@ void main() {
     await close();
   });
 
+  workbenchTest('桌面预测只在空草稿按 Tab 接受，Esc 忽略，保留输入和附件', (tester) async {
+    await boot(tester);
+    final field = key('desktop-composer-field');
+    final session = runtime.requireFake(id);
+    session.promptSuggestion = '继续跑测试';
+    runtime.configurationChanged();
+    await settle();
+    expect(key('accept-prompt-suggestion'), findsOneWidget);
+    await tap(field);
+    await ui.sendKeyEvent(LogicalKeyboardKey.tab);
+    await settle();
+    expect(c.draftFor(id), '继续跑测试');
+    expect(session.promptSuggestion, isNull);
+    expect(runtime.sentPrompts, isEmpty);
+    session.promptSuggestion = '下一句';
+    runtime.configurationChanged();
+    await settle();
+    expect(key('accept-prompt-suggestion'), findsNothing);
+    await ui.showKeyboard(field);
+    ui.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'ni',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+    );
+    await settle();
+    await ui.sendKeyEvent(LogicalKeyboardKey.tab);
+    await settle();
+    expect(c.draftFor(id), 'ni');
+    expect(session.promptSuggestion, '下一句');
+    expect(runtime.sentPrompts, isEmpty);
+    await enter(field, '');
+    await settle();
+    await ui.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    expect(session.promptSuggestion, isNull);
+    expect(c.draftFor(id), '');
+    session.promptSuggestion = '不要替换附件';
+    c.addAttachmentPath(id, '${cwd.path}/one.txt');
+    runtime.configurationChanged();
+    await settle();
+    expect(key('accept-prompt-suggestion'), findsNothing);
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('统一选模器支持收藏、快捷键、搜索、按模型展示思考强度和 Fast', (tester) async {
+    await boot(tester, size: const Size(960, 640));
+    final s = runtime.requireFake(id);
+    s.configOptions = [
+      {
+        'id': 'effort',
+        'name': 'Reasoning',
+        'type': 'select',
+        'category': 'thought_level',
+        'currentValue': 'low',
+        'options': [
+          for (final v in [
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+            'ultra',
+            'persistent',
+          ])
+            {'value': v, 'name': v},
+        ],
+      },
+      {
+        'id': 'fast-mode',
+        'name': 'Speed',
+        'type': 'select',
+        'category': 'speed',
+        'currentValue': 'off',
+        'options': [
+          {'value': 'off', 'name': 'Standard'},
+          {'value': 'fast', 'name': 'Fast'},
+        ],
+      },
+    ];
+    runtime.configurationChanged();
+    await settle();
+    final p = c.recordById(id)!.presetId;
+    final button = key('desktop-model-selector');
+    await tap(button);
+    expect(find.text('Extra High'), findsOneWidget);
+    expect(key('speed-fast'), findsOneWidget);
+    await tap(key('favorite-$p-model-a'));
+    expect(c.modelPreferences(p).favorites, contains('model-a'));
+    await tap(key('picker-provider-*'));
+    expect(key('picker-model-$p-model-a'), findsOneWidget);
+    expect(key('picker-model-$p-model-b'), findsNothing);
+    await tap(key('effort-persistent'));
+    expect(c.recordById(id)!.thread.config['effort'], 'persistent');
+    await tap(button);
+    await tap(key('speed-fast'));
+    expect(c.recordById(id)!.thread.config['fast-mode'], 'fast');
+    expect(runtime.sentPrompts, isEmpty);
+    await tap(button);
+    await enter(key('picker-search'), 'model-b');
+    expect(key('picker-model-$p-model-b'), findsOneWidget);
+    expect(key('picker-model-$p-model-a'), findsNothing);
+    expect(key('speed-fast'), findsNothing);
+    await ui.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await ui.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await ui.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await settle();
+    expect(s.currentModelId, 'model-b');
+    expect(c.recordById(id)!.thread.config, isEmpty);
+    await tap(button);
+    await ui.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(s.currentModelId, 'model-a');
+    await tap(button);
+    await tap(key('picker-current-mode'));
+    await tap(key('picker-mode-mode-plan'));
+    expect(s.currentModeId, 'mode-plan');
+    expect(c.recordById(id)!.modeId, 'mode-plan');
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('选模器直接管理预览中的账号，不切换当前会话和默认提供商', (tester) async {
+    await boot(tester, size: const Size(960, 640));
+    final active = c.recordById(id)!.presetId;
+    final initial = c.defaultPresetId;
+    final other = c.effectivePresets.firstWhere((p) => p.id != active).id;
+    await tap(key('desktop-model-selector'));
+    await tap(key('picker-provider-$other'));
+    await tap(key('picker-provider-settings'));
+    expect(key('detect-$other'), findsOneWidget);
+    await tap(key('settings-close-button'));
+    expect(c.recordById(id)!.presetId, active);
+    expect(c.defaultPresetId, initial);
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('设置只在提供商内打开 ACP 目录，隐藏、显示与添加 ID 会同步到聊天', (tester) async {
+    await boot(tester, size: const Size(960, 640));
+    final p = c.recordById(id)!.presetId;
+    await tap(key('open-providers'));
+    expect(key('settings-registry'), findsNothing);
+    expect(key('open-registry'), findsOneWidget);
+    expect(key('refresh-all-agents'), findsOneWidget);
+    await tap(key('model-visible-model-b'));
+    expect(c.modelPreferences(p).hidden, contains('model-b'));
+    await tap(key('add-custom-model'));
+    await enter(find.byType(TextField).last, 'custom-agent-model');
+    await tap(find.text('添加').last);
+    expect(c.modelPreferences(p).custom, contains('custom-agent-model'));
+    await tap(key('settings-close-button'));
+    await tap(key('desktop-model-selector'));
+    expect(key('picker-model-$p-model-b'), findsNothing);
+    expect(key('picker-model-$p-custom-agent-model'), findsOneWidget);
+    await ui.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    expect(key('desktop-model-menu'), findsNothing);
+    await close();
+  });
+
+  workbenchTest('从共享预设添加服务商，选模器保留品牌、真实模型 ID 和无项目会话', (tester) async {
+    await boot(tester, blank: true);
+    String field(String id) => ui
+        .widget<TextField>(
+          find.descendant(of: key(id), matching: find.byType(TextField)),
+        )
+        .controller!
+        .text;
+    ModelBrand mark(String id) => ui
+        .widget<ModelBrandIcon>(
+          find.descendant(of: key(id), matching: find.byType(ModelBrandIcon)),
+        )
+        .brand;
+    Future<void> showPresets() async {
+      final editor = Scrollable.of(ui.element(key('provider-models')));
+      editor.position.jumpTo(editor.position.minScrollExtent);
+      await settle();
+    }
+
+    await tap(key('open-providers'));
+    await tap(key('provider-add'));
+    await tap(key('add-api-provider'));
+    expect(key('provider-preset-chip-gemini_interactions'), findsNothing);
+    await tap(key('provider-preset-chip-openai_compatible'));
+    expect(field('provider-name'), 'OpenAI');
+    await tap(key('provider-preset-chip-deepseek'));
+    expect(field('provider-url'), 'https://api.deepseek.com');
+    expect(field('provider-name'), 'DeepSeek');
+    await enter(key('provider-key'), 'dummy-secret');
+    await enter(key('provider-models'), 'deepseek-chat');
+    await showPresets();
+    await tap(key('provider-preset-chip-anthropic'));
+    await tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+    );
+    expect(field('provider-key'), 'dummy-secret');
+    expect(field('provider-url'), 'https://api.deepseek.com');
+    await tap(key('provider-preset-chip-anthropic'));
+    await tap(find.text('切换'));
+    expect(field('provider-key'), isEmpty);
+    expect(field('provider-models'), isEmpty);
+    expect(field('provider-url'), 'https://api.anthropic.com');
+    expect(field('provider-name'), 'Anthropic');
+    await tap(key('provider-preset-chip-custom'));
+    await enter(key('provider-name'), '工作账号');
+    await enter(key('provider-url'), 'https://openrouter.ai/api/v1');
+    const claude = 'anthropic/claude-sonnet-4';
+    const gpt = 'openai/gpt-5.4';
+    await enter(key('provider-models'), '$claude\n$gpt');
+    await showPresets();
+    await tap(key('provider-preset-chip-custom'));
+    expect(field('provider-url'), 'https://openrouter.ai/api/v1');
+    await tap(key('provider-save'));
+    final profile = c.providers.single;
+    final pid = profile.id;
+    expect(profile.api, DesktopWireApi.chat);
+    expect(profile.models, [claude, gpt]);
+    expect(vault.data, isEmpty);
+    expect(mark('provider-use-$pid'), ModelBrand.openrouter);
+    expect(mark('agent-model-$claude'), ModelBrand.claude);
+    await tap(key('settings-close-button'));
+    await tap(key('desktop-model-selector'));
+    expect(key('desktop-model-menu'), findsOneWidget);
+    expect(key('picker-provider-$pid').hitTestable(), findsOneWidget);
+    expect(mark('picker-provider-$pid'), ModelBrand.openrouter);
+    await tap(key('picker-provider-$pid'));
+    expect(mark('picker-model-$pid-$claude'), ModelBrand.claude);
+    expect(mark('picker-model-$pid-$gpt'), ModelBrand.openai);
+    await tap(key('picker-model-$pid-$gpt'));
+    expect(c.newChatModel(pid), gpt);
+    expect(mark('desktop-model-selector'), ModelBrand.openai);
+    expect(c.conversations, isEmpty);
+    expect(runtime.sentPrompts, isEmpty);
+    await enter(key('desktop-composer-field'), '检查连接');
+    await tap(key('desktop-send-button'));
+    for (var i = 0; i < 60 && runtime.sentPrompts.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 12)),
+      );
+      await settle(2);
+    }
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(runtime.sentPrompts.single.$2, contains('检查连接'));
+    expect(runtime.modelChanges.single.$2, gpt);
+    expect(c.selectedConversation!.presetId, pid);
+    expect(c.selectedConversation!.modelId, gpt);
+    expect(c.projects, isEmpty);
+    await close();
+  });
+
   workbenchTest('提供商编辑器在最小窗口可保存并分开保管密钥，新增时不会发送聊天', (tester) async {
     await boot(tester, size: const Size(960, 640));
     await tap(key('open-providers'));
@@ -353,6 +726,7 @@ void main() {
     expect(key('desktop-settings-page'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
     await tap(key('provider-add'));
+    await tap(key('add-api-provider'));
     await enter(key('provider-name'), '本地服务');
     await enter(key('provider-url'), 'https://example.org/v1/chat/completions');
     await enter(key('provider-key'), 'test-value-0000');
@@ -377,7 +751,7 @@ void main() {
     await close();
   });
 
-  workbenchTest('首次使用可从定时任务打开目录并直接使用模板，不创建空会话', (tester) async {
+  workbenchTest('首次使用定时任务可以不选择目录，或显式打开项目，不创建空会话', (tester) async {
     await boot(tester, blank: true, size: const Size(960, 640));
     expect(c.projects, isEmpty);
     await tap(key('sidebar-schedules'));
@@ -385,6 +759,14 @@ void main() {
     expect(key('schedule-title'), findsOneWidget);
     await tap(key('schedule-save'));
     expect(c.schedules.single.title, '每日项目进展');
+    expect(c.schedules.single.cwd, isEmpty);
+    expect(c.projects, isEmpty);
+    await tap(find.text('每日项目进展').first);
+    await tap(find.byTooltip('编辑任务'));
+    final choose = find.byTooltip('选择其他项目目录');
+    await tester.ensureVisible(choose);
+    await tap(choose);
+    await tap(key('schedule-save'));
     expect(c.schedules.single.cwd, cwd.path);
     expect(c.conversations, isEmpty);
     expect(runtime.sentPrompts, isEmpty);
@@ -721,6 +1103,24 @@ void main() {
     await tap(find.text('暂存一个想法'));
     expect(c.draftFor(id), '暂存一个想法');
     expect(c.stashedDrafts(id).single.text, '下一项工作');
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('首次启动不会发消息，首次连接失败显示具体原因并保留草稿', (tester) async {
+    await boot(tester, blank: true);
+    await tester.pump(const Duration(seconds: 3));
+    expect(c.conversations, isEmpty);
+    expect(runtime.openCalls, isEmpty);
+    expect(find.textContaining('消息未发出'), findsNothing);
+    runtime.throwOnOpen = true;
+    await enter(key('desktop-composer-field'), '稍后发送');
+    await tap(key('desktop-send-button'));
+    expect(c.conversations, hasLength(1));
+    expect(c.draftFor(c.selectedConversationId!), '稍后发送');
+    expect(key('error-provider-button'), findsOneWidget);
+    expect(find.textContaining('模拟 open 异常'), findsWidgets);
+    expect(find.textContaining('消息未发出'), findsNothing);
     expect(runtime.sentPrompts, isEmpty);
     await close();
   });

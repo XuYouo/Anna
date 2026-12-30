@@ -1,6 +1,6 @@
 # OmniFlow Runtime Component
 
-This GitHub Release ZIP is a self-contained, versioned OmniFlow plugin. OpenOmniBot downloads it
+This GitHub Release ZIP is a self-contained, versioned OmniFlow plugin. Anna downloads it
 from the plugin market and runs it directly with the app's Alpine Python environment.
 
 ## Contents
@@ -14,14 +14,14 @@ from the plugin market and runs it directly with the app's Alpine Python environ
 
 ## Installation
 
-Install or update this complete ZIP through the OpenOmniBot plugin market. The Host verifies the
+Install or update this complete ZIP through the Anna plugin market. The Host verifies the
 Release SHA-256 and extracts it atomically. NumPy comes from Alpine; the remaining pure-Python
 dependency is already in the component, so mobile installation does not create a venv or run uv.
 See `INSTALL_DIR.json` for the resolved directory contract.
 
 ## Quick Start
 
-1. Install and enable **OmniFlow** from the OpenOmniBot plugin market.
+1. Install and enable **OmniFlow** from the Anna plugin market.
 2. Grant XiaoWan's accessibility and overlay permissions when prompted. OmniFlow uses the same
    native GUI-control path; it does not install a second accessibility service.
 3. Ask XiaoWan to complete a GUI task. The first online run uses the configured VLM and writes a
@@ -34,7 +34,7 @@ See `INSTALL_DIR.json` for the resolved directory contract.
 The completion card reflects the real registration state: **Register as Function** means a
 successful RunLog is available but has not been registered yet; **View Functions** means automatic
 registration succeeded. Installing the plugin never enables XiaoWan's official built-in VLM model
-automatically. Online execution uses the model/provider selected in OpenOmniBot.
+automatically. Online execution uses the model/provider selected in Anna.
 
 ### Coffee Example
 
@@ -47,15 +47,15 @@ real order without explicit user confirmation.
 
 Plugin-market updates replace the versioned OmniFlow Runtime as one unit. Prompts, planner logic,
 RunLog conversion, Functions, checkers, replay policy, OmniTransfer source, checkpoint, and Python
-dependencies stay pinned to the component manifest. OpenOmniBot remains the stable Android host for
+dependencies stay pinned to the component manifest. Anna remains the stable Android host for
 permissions, screenshots, gestures, lifecycle, and the bridge.
 
 ### Standard MCP Hosts
 
-Enable OpenOmniBot's built-in MCP service and register its Streamable HTTP `/mcp` URL and token in
+Enable Anna's built-in MCP service and register its Streamable HTTP `/mcp` URL and token in
 any standard MCP host. The public OmniFlow surface contains only `run_gui`, `run_function`,
 `list_functions`, and `register_function`. Observation, action, model, RunLog persistence, and
-destructive Function management remain internal to OpenOmniBot. The phone does not install a
+destructive Function management remain internal to Anna. The phone does not install a
 second Python MCP server or MCP SDK.
 
 GitHub Release distributes the versioned plugin asset. The Skill explains how to use it. The MCP

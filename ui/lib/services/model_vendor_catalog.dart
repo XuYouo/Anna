@@ -1,22 +1,22 @@
-/// 模型厂商识别目录。
-///
-/// 参考 DEEIX-Chat 的 model-identity 方案：每个厂商定义「别名（精确/前缀匹配）+
-/// 正则模式（模型 ID 文本匹配）」，识别优先级为：
-/// 模型 ID 正则匹配 → ownedBy 字段 → providerId 字段。
-/// 目录顺序即分组展示顺序；openrouter / copilot 等聚合方排在最后，
-/// 避免抢占具体厂商的匹配。
+import 'package:ui/services/builtin_official_provider_catalog.dart';
+import 'package:ui/services/model_brand.dart';
+
+/// Stable vendor groups. Product logos can differ from their parent company.
 class ModelVendorInfo {
   const ModelVendorInfo({
-    required this.key,
+    required this.brand,
+    this._key,
     required this.label,
     this.labelZh,
-    this.iconIsMonochrome = false,
     required this.aliases,
     required this.patterns,
   });
 
-  /// 厂商唯一标识，同时作为分组 key 与图标文件名。
-  final String key;
+  final ModelBrand brand;
+  final String? _key;
+
+  /// Keep existing group keys stable when the artwork has a different slug.
+  String get key => _key ?? brand.name;
 
   /// 分组标题展示名（英文/品牌名）。
   final String label;
@@ -24,16 +24,11 @@ class ModelVendorInfo {
   /// 中文展示名；为空时使用 [label]。
   final String? labelZh;
 
-  /// 图标是否为单色（单色图标渲染时按主题文字色着色）。
-  final bool iconIsMonochrome;
-
   /// 精确/前缀匹配的别名（用于 ownedBy、providerId 等声明字段）。
   final List<String> aliases;
 
   /// 模型 ID 文本匹配的正则。
   final List<RegExp> patterns;
-
-  String get iconAsset => 'assets/provider_icons/$key.svg';
 
   /// 按语言返回展示名。
   String labelForLanguage(String languageCode) {
@@ -54,9 +49,8 @@ class ModelVendorCatalog {
 
   static final List<ModelVendorInfo> vendors = [
     ModelVendorInfo(
-      key: 'openai',
+      brand: ModelBrand.openai,
       label: 'OpenAI',
-      iconIsMonochrome: true,
       aliases: const ['openai', 'chatgpt'],
       patterns: [
         _re(r'\bchatgpt\b'),
@@ -70,14 +64,13 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'anthropic',
+      brand: ModelBrand.anthropic,
       label: 'Anthropic',
-      iconIsMonochrome: true,
       aliases: const ['anthropic', 'claude'],
       patterns: [_re(r'\bclaude\b')],
     ),
     ModelVendorInfo(
-      key: 'google',
+      brand: ModelBrand.google,
       label: 'Google',
       aliases: const ['google', 'gemini', 'gemma', 'nano-banana'],
       patterns: [
@@ -90,18 +83,19 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'meta',
+      brand: ModelBrand.meta,
       label: 'Meta',
       aliases: const ['meta', 'llama', 'meta-llama'],
       patterns: [_re(r'\bllama\b'), _re(r'\bmeta[/-]')],
     ),
     ModelVendorInfo(
-      key: 'microsoft',
+      brand: ModelBrand.microsoft,
       label: 'Microsoft',
       aliases: const ['microsoft', 'phi', 'azure'],
       patterns: [_re(r'\bphi(?:-[a-z0-9.]+)?\b'), _re(r'\bmicrosoft[/-]')],
     ),
     ModelVendorInfo(
+      brand: ModelBrand.aws,
       key: 'amazon',
       label: 'Amazon',
       aliases: const ['amazon', 'aws', 'bedrock', 'nova', 'titan'],
@@ -114,28 +108,37 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'nvidia',
+      brand: ModelBrand.nvidia,
       label: 'NVIDIA',
       aliases: const ['nvidia', 'nemotron'],
       patterns: [_re(r'\bnemotron\b'), _re(r'\bnvidia[/-]')],
     ),
     ModelVendorInfo(
-      key: 'deepseek',
+      brand: ModelBrand.deepseek,
       label: 'DeepSeek',
       aliases: const ['deepseek'],
       patterns: [_re(r'\bdeepseek\b')],
     ),
     ModelVendorInfo(
-      key: 'moonshot',
+      brand: ModelBrand.moonshot,
       label: 'Moonshot',
-      aliases: const ['moonshot', 'moonshotai', 'kimi'],
+      aliases: const ['moonshot', 'moonshotai', 'kimi', '月之暗面'],
       patterns: [_re(r'\bmoonshot\b'), _re(r'\bkimi\b')],
     ),
     ModelVendorInfo(
-      key: 'zhipu',
+      brand: ModelBrand.zhipu,
       label: 'Zhipu',
       labelZh: '智谱',
-      aliases: const ['zhipu', 'zhipuai', 'glm', 'chatglm', 'bigmodel'],
+      aliases: const [
+        'zhipu',
+        'zhipuai',
+        'glm',
+        'chatglm',
+        'bigmodel',
+        'zai',
+        'z.ai',
+        '智谱',
+      ],
       patterns: [
         _re(r'\bglm(?:-[a-z0-9.]+)?\b'),
         _re(r'\bchatglm\b'),
@@ -145,13 +148,13 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'minimax',
+      brand: ModelBrand.minimax,
       label: 'MiniMax',
-      aliases: const ['minimax'],
+      aliases: const ['minimax', 'minimaxi'],
       patterns: [_re(r'\bminimax\b'), _re(r'\babab\b'), _re(r'\bhailuo\b')],
     ),
     ModelVendorInfo(
-      key: 'bytedance',
+      brand: ModelBrand.bytedance,
       label: 'ByteDance',
       labelZh: '字节跳动',
       aliases: const ['bytedance', 'volcengine', 'doubao', 'seed'],
@@ -165,20 +168,20 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'tencent',
+      brand: ModelBrand.tencent,
       label: 'Tencent',
       labelZh: '腾讯',
       aliases: const ['tencent', 'hunyuan'],
       patterns: [_re(r'\bhunyuan\b'), _re(r'\btencent[/-]')],
     ),
     ModelVendorInfo(
-      key: 'longcat',
+      brand: ModelBrand.longcat,
       label: 'LongCat',
       aliases: const ['longcat'],
       patterns: [_re(r'\blongcat\b')],
     ),
     ModelVendorInfo(
-      key: 'mistral',
+      brand: ModelBrand.mistral,
       label: 'Mistral',
       aliases: const ['mistral', 'mistralai'],
       patterns: [
@@ -192,12 +195,13 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'alibaba',
+      brand: ModelBrand.alibaba,
       label: 'Alibaba',
       labelZh: '阿里巴巴',
       aliases: const [
         'alibaba',
         'dashscope',
+        'bailian',
         'qwen',
         'qwq',
         'qvq',
@@ -213,21 +217,21 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'xai',
+      brand: ModelBrand.xai,
       label: 'xAI',
-      iconIsMonochrome: true,
       aliases: const ['xai', 'grok'],
       patterns: [_re(r'\bgrok\b')],
     ),
     ModelVendorInfo(
+      brand: ModelBrand.xiaomimimo,
       key: 'xiaomi',
       label: 'Xiaomi',
       labelZh: '小米',
-      iconIsMonochrome: true,
       aliases: const ['xiaomi', 'mimo', 'xiaomimimo'],
       patterns: [_re(r'\bmimo\b'), _re(r'\bxiaomi\b')],
     ),
     ModelVendorInfo(
+      brand: ModelBrand.iflytekcloud,
       key: 'iflytek',
       label: 'iFlytek',
       labelZh: '讯飞',
@@ -235,7 +239,7 @@ class ModelVendorCatalog {
       patterns: [_re(r'\bspark\b'), _re(r'\biflytek\b'), _re(r'讯飞|星火')],
     ),
     ModelVendorInfo(
-      key: 'stepfun',
+      brand: ModelBrand.stepfun,
       label: 'StepFun',
       labelZh: '阶跃星辰',
       aliases: const ['stepfun', 'step'],
@@ -246,14 +250,14 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'baichuan',
+      brand: ModelBrand.baichuan,
       label: 'Baichuan',
       labelZh: '百川',
       aliases: const ['baichuan'],
       patterns: [_re(r'baichuan'), _re(r'百川')],
     ),
     ModelVendorInfo(
-      key: 'baidu',
+      brand: ModelBrand.baidu,
       label: 'Baidu',
       labelZh: '百度',
       aliases: const ['baidu', 'ernie', 'wenxin', 'qianfan'],
@@ -265,7 +269,7 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'cohere',
+      brand: ModelBrand.cohere,
       label: 'Cohere',
       aliases: const ['cohere'],
       patterns: [
@@ -275,12 +279,13 @@ class ModelVendorCatalog {
       ],
     ),
     ModelVendorInfo(
-      key: 'perplexity',
+      brand: ModelBrand.perplexity,
       label: 'Perplexity',
       aliases: const ['perplexity', 'pplx'],
       patterns: [_re(r'\bsonar\b'), _re(r'\bpplx\b'), _re(r'\bperplexity\b')],
     ),
     ModelVendorInfo(
+      brand: ModelBrand.zeroone,
       key: 'yi',
       label: '01.AI',
       labelZh: '零一万物',
@@ -288,20 +293,20 @@ class ModelVendorCatalog {
       patterns: [_re(r'\byi-'), _re(r'零一万物')],
     ),
     ModelVendorInfo(
-      key: 'internlm',
+      brand: ModelBrand.internlm,
       label: 'InternLM',
       aliases: const ['internlm', 'intern'],
       patterns: [_re(r'\binternlm'), _re(r'\binternvl\b')],
     ),
     // 聚合方排在最后，避免抢占具体厂商的匹配。
     ModelVendorInfo(
-      key: 'openrouter',
+      brand: ModelBrand.openrouter,
       label: 'OpenRouter',
-      iconIsMonochrome: true,
       aliases: const ['openrouter'],
       patterns: [_re(r'\bopenrouter\b')],
     ),
     ModelVendorInfo(
+      brand: ModelBrand.githubcopilot,
       key: 'copilot',
       label: 'GitHub Copilot',
       aliases: const ['copilot', 'github'],
@@ -354,6 +359,177 @@ class ModelVendorCatalog {
       }
     }
     return null;
+  }
+
+  // Use actual endpoint hosts, never protocol names (many services speak
+  // the same wire format), request paths, API keys or substrings of a host.
+  static const _hosts = {
+    'openai.com': ModelBrand.openai,
+    'chatgpt.com': ModelBrand.openai,
+    'anthropic.com': ModelBrand.anthropic,
+    'generativelanguage.googleapis.com': ModelBrand.gemini,
+    'aiplatform.googleapis.com': ModelBrand.vertexai,
+    'openrouter.ai': ModelBrand.openrouter,
+    'deepseek.com': ModelBrand.deepseek,
+    'moonshot.ai': ModelBrand.kimi,
+    'kimi.com': ModelBrand.kimi,
+    'minimax.io': ModelBrand.minimax,
+    'minimax.chat': ModelBrand.minimax,
+    'dashscope-intl.aliyuncs.com': ModelBrand.bailian,
+    'bigmodel.cn': ModelBrand.zhipu,
+    'z.ai': ModelBrand.zai,
+    'x.ai': ModelBrand.xai,
+    'siliconflow.cn': ModelBrand.siliconcloud,
+    'siliconflow.com': ModelBrand.siliconcloud,
+    'volces.com': ModelBrand.volcengine,
+    'modelscope.cn': ModelBrand.modelscope,
+    'ollama.com': ModelBrand.ollama,
+    'lmstudio.ai': ModelBrand.lmstudio,
+    'groq.com': ModelBrand.groq,
+    'together.ai': ModelBrand.together,
+    'together.xyz': ModelBrand.together,
+    'fireworks.ai': ModelBrand.fireworks,
+    'openai.azure.com': ModelBrand.azure,
+    'mistral.ai': ModelBrand.mistral,
+    'cohere.com': ModelBrand.cohere,
+    'perplexity.ai': ModelBrand.perplexity,
+    'deepinfra.com': ModelBrand.deepinfra,
+    'nvidia.com': ModelBrand.nvidia,
+    'stepfun.com': ModelBrand.stepfun,
+    'cerebras.ai': ModelBrand.cerebras,
+    'aihubmix.com': ModelBrand.aihubmix,
+    '302.ai': ModelBrand.ai302,
+    'cloudflare.com': ModelBrand.cloudflare,
+    'huggingface.co': ModelBrand.huggingface,
+    'novita.ai': ModelBrand.novita,
+    'ppio.com': ModelBrand.ppio,
+    'qiniu.com': ModelBrand.qiniu,
+    'vercel.com': ModelBrand.vercel,
+    'vercel.ai': ModelBrand.vercel,
+    'voyageai.com': ModelBrand.voyage,
+    'jina.ai': ModelBrand.jina,
+  };
+  static final _sourceBrands = {
+    for (final preset in BuiltinOfficialProviderCatalog.providers)
+      preset.host: ?_declaredBrand(preset.key),
+    ..._hosts,
+  };
+
+  static final _wordSeparators = RegExp(r'[-_ ]');
+  static final _providerSeparators = RegExp(r'[\s·(/]');
+  static final _modelSeparators = RegExp(r'[-_.: @]');
+
+  static ModelBrand? _declaredBrand(String raw) {
+    final key = _normalize(raw);
+    if (key.isEmpty) return null;
+    return switch (key) {
+      'custom' ||
+      'openai_compatible' ||
+      'openai-compatible' ||
+      'openai_chat_completions' ||
+      'openai_responses' ||
+      'anthropic_messages' => null,
+      'chatgpt_oauth' || 'chatgpt' => ModelBrand.openai,
+      'moonshot' || 'moonshotai' || '月之暗面' => ModelBrand.kimi,
+      'mimo' => ModelBrand.xiaomimimo,
+      'bailian' || 'dashscope' || '阿里百炼' => ModelBrand.bailian,
+      'siliconflow' || '硅基流动' => ModelBrand.siliconcloud,
+      'gemini_interactions' => ModelBrand.gemini,
+      'claude code' => ModelBrand.claudecode,
+      'glm' || 'z.ai' => ModelBrand.zai,
+      'x.ai' => ModelBrand.xai,
+      '302.ai' => ModelBrand.ai302,
+      'github copilot' => ModelBrand.githubcopilot,
+      _ =>
+        ModelBrand.byName(key.replaceAll(_wordSeparators, '')) ??
+            _findByAlias(key)?.brand,
+    };
+  }
+
+  static ModelBrand? providerBrand({
+    String? sourceType,
+    String? baseUrl,
+    String? name,
+  }) {
+    final declared = _declaredBrand(sourceType ?? '');
+    if (declared != null) return declared;
+    final uri = Uri.tryParse(baseUrl?.trim() ?? '');
+    if (uri != null && uri.hasAuthority) {
+      var host = uri.host.toLowerCase();
+      while (host.contains('.')) {
+        final hit = _sourceBrands[host];
+        if (hit != null) return hit;
+        host = host.substring(host.indexOf('.') + 1);
+      }
+    }
+    final label = _normalize(name);
+    if (label.isEmpty) return null;
+    return _declaredBrand(label) ??
+        _declaredBrand(label.split(_providerSeparators).first) ??
+        _findByText(label)?.brand;
+  }
+
+  /// A router can offer models from several families. Prefer the product
+  /// named by the model id, then the declared owner and finally its host.
+  static ({ModelBrand? brand, ModelVendorInfo? vendor}) modelIdentity(
+    String id, {
+    String? displayName,
+    String? ownedBy,
+    String? providerId,
+    String? providerName,
+    String? baseUrl,
+  }) {
+    final fromId = _findByText(_normalize(id));
+    final alias = displayName != null && displayName != id ? displayName : '';
+    final product = _productBrand(id) ?? fromId?.brand;
+    final fromLabel = product == null ? _findByText(_normalize(alias)) : null;
+    final vendor =
+        fromId ??
+        fromLabel ??
+        resolve(
+          '',
+          ownedBy: ownedBy,
+          providerId: providerId,
+          providerName: providerName,
+        );
+    final brand =
+        product ??
+        _productBrand(alias) ??
+        fromLabel?.brand ??
+        _declaredBrand(ownedBy ?? '') ??
+        providerBrand(
+          sourceType: providerId,
+          name: providerName,
+          baseUrl: baseUrl,
+        ) ??
+        vendor?.brand;
+    return (brand: brand, vendor: vendor);
+  }
+
+  static ModelBrand? _productBrand(String id) {
+    final normalized = _normalize(id);
+    if (normalized.isEmpty) return null;
+    final model = normalized.split('/').last;
+    final family = model.split(_modelSeparators).first;
+    return switch (family) {
+      'codex' => ModelBrand.codex,
+      'claude' => ModelBrand.claude,
+      'gemini' => ModelBrand.gemini,
+      'gemma' => ModelBrand.gemma,
+      'kimi' => ModelBrand.kimi,
+      'glm' || 'chatglm' => ModelBrand.chatglm,
+      'grok' => ModelBrand.grok,
+      'doubao' || 'seed' => ModelBrand.doubao,
+      'hunyuan' => ModelBrand.hunyuan,
+      'ernie' || 'wenxin' => ModelBrand.wenxin,
+      'spark' => ModelBrand.spark,
+      'flux' => ModelBrand.flux,
+      'stable' when model.startsWith('stable-diffusion') =>
+        ModelBrand.stability,
+      _ when family.startsWith('qwen') || family == 'qwq' || family == 'qvq' =>
+        ModelBrand.qwen,
+      _ => ModelBrand.byName(family),
+    };
   }
 
   /// [resolve] 的分组包装：未识别返回 [otherGroupKey]。

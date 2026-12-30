@@ -205,7 +205,7 @@ void main() {
   });
 
   group('设置与搜索对话框', () {
-    testWidgets('设置页修改可执行路径和参数后保存', (tester) async {
+    testWidgets('模型提供商统一管理本地命令，保留参数校验、重置和移除', (tester) async {
       final controller = DesktopWorkbenchController(
         store: DesktopLocalStore(MemoryDesktopKeyValueBackend()),
         runtime: FakeDesktopRuntime(),
@@ -222,7 +222,8 @@ void main() {
                 onPressed: () => openDesktopSettings(
                   context,
                   controller: controller,
-                  initial: DesktopSettingsSection.commands,
+                  initial: DesktopSettingsSection.providers,
+                  initialPresetId: 'claude-code',
                 ),
                 child: const Text('打开设置'),
               ),
@@ -234,13 +235,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude Code'), findsWidgets);
-      await tester.tap(find.text('浏览…'));
+      Finder control(String key) => find.byKey(ValueKey(key));
+      Future<void> tap(String key) async {
+        await tester.ensureVisible(control(key));
+        await tester.tap(control(key));
+        await tester.pumpAndSettle();
+      }
+
+      expect(control('settings-commands'), findsNothing);
+      await tap('edit-agent-launcher');
+      await tester.tap(find.byTooltip('选择可执行文件'));
       await tester.pumpAndSettle();
       expect(
         tester
             .widget<TextField>(
               find.descendant(
-                of: find.byKey(const ValueKey('preset-executable-field')),
+                of: find.byKey(const ValueKey('agent-command')),
                 matching: find.byType(TextField),
               ),
             )
@@ -250,43 +260,58 @@ void main() {
       );
 
       await tester.enterText(
-        find.byKey(const ValueKey('preset-args-field')),
+        find.byKey(const ValueKey('agent-args')),
         '--model "claude sonnet"',
       );
       await tester.pump();
       expect(find.textContaining('解析为 2 个参数'), findsOneWidget);
 
+      // Switching adapters must not pass one account directory to another CLI.
+      await tester.enterText(control('agent-home'), '/tmp/claude-profile');
+      await tester.enterText(control('agent-command'), '/tmp/codex-acp');
+      await tester.pump();
+      expect(find.text('/tmp/claude-profile'), findsNothing);
+      await tester.enterText(control('agent-home'), '/tmp/codex-profile');
+      await tester.tap(find.byTooltip('选择可执行文件'));
+      await tester.pumpAndSettle();
+      expect(find.text('/tmp/codex-profile'), findsNothing);
+
       // Unclosed quote blocks saving.
       await tester.enterText(
-        find.byKey(const ValueKey('preset-args-field')),
+        find.byKey(const ValueKey('agent-args')),
         '"unclosed',
       );
       await tester.pump();
       expect(find.byKey(const ValueKey('preset-args-error')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('settings-save-button')));
+      await tester.tap(find.byKey(const ValueKey('save-agent-launcher')));
       await tester.pumpAndSettle();
       expect(controller.presetOverrides, isEmpty);
 
       await tester.enterText(
-        find.byKey(const ValueKey('preset-args-field')),
+        find.byKey(const ValueKey('agent-args')),
         '--model "claude sonnet"',
       );
       await tester.pump();
 
-      await tester.tap(find.byKey(const ValueKey('add-custom-preset-button')));
-      await tester.pumpAndSettle();
+      await tap('save-agent-launcher');
+      expect(controller.presetOverrides['claude-code']!['args'], [
+        '--model',
+        'claude sonnet',
+      ]);
+      await tap('provider-add');
+      await tap('add-custom-preset-button');
       await tester.enterText(
-        find.byKey(const ValueKey('preset-name-field')),
+        find.byKey(const ValueKey('agent-display-name')),
         '本地测试 Agent',
       );
       await tester.pump();
       await tester.enterText(
-        find.byKey(const ValueKey('preset-executable-field')),
+        find.byKey(const ValueKey('agent-command')),
         '/tmp/my-acp',
       );
       await tester.pump();
 
-      await tester.tap(find.byKey(const ValueKey('settings-save-button')));
+      await tester.tap(find.byKey(const ValueKey('save-agent-launcher')));
       await tester.pumpAndSettle();
       expect(
         controller.presetOverrides['claude-code']!['executable'],
@@ -298,6 +323,31 @@ void main() {
       ]);
       expect(controller.customPresets.single.name, '本地测试 Agent');
       expect(controller.customPresets.single.executable, '/tmp/my-acp');
+      final custom = controller.customPresets.single;
+      expect(controller.store.loadCustomPresets().single.id, custom.id);
+      expect(find.text('本地测试 Agent'), findsWidgets);
+      await tap('edit-agent-launcher');
+      await tester.enterText(control('agent-args'), '--acp "a b"');
+      await tap('save-agent-launcher');
+      expect(controller.customPresets.single.args, ['--acp', 'a b']);
+      expect(controller.customPresets.single.id, custom.id);
+      controller.setDefaultPreset(custom.id);
+      await tester.pumpAndSettle();
+      await tap('remove-agent-launcher');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(controller.customPresets, hasLength(1));
+      await tap('remove-agent-launcher');
+      await tester.tap(find.text('移除'));
+      await tester.pumpAndSettle();
+      expect(controller.customPresets, isEmpty);
+      expect(controller.store.loadCustomPresets(), isEmpty);
+      expect(controller.defaultPresetId, 'claude-code');
+      await tap('edit-agent-launcher');
+      await tap('restore-agent-launcher');
+      await tap('save-agent-launcher');
+      expect(controller.presetOverrides, isEmpty);
+      expect(controller.store.loadPresetOverrides(), isEmpty);
       await tester.tap(find.byKey(const ValueKey('settings-general')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));

@@ -135,19 +135,19 @@ abstract class AppLocalizations {
   /// No description provided for @appName.
   ///
   /// In zh, this message translates to:
-  /// **'小万'**
+  /// **'Anna'**
   String get appName;
 
   /// No description provided for @brandName.
   ///
   /// In zh, this message translates to:
-  /// **'小万'**
+  /// **'Anna'**
   String get brandName;
 
   /// No description provided for @brandNameEnglish.
   ///
   /// In zh, this message translates to:
-  /// **'Omnibot'**
+  /// **'Anna'**
   String get brandNameEnglish;
 
   /// No description provided for @commonLoading.
@@ -339,7 +339,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsLocalServiceSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'在局域网内访问小万 MCP 和 webchat 服务'**
+  /// **'在局域网内访问 Anna MCP 和 webchat 服务'**
   String get settingsLocalServiceSubtitle;
 
   /// No description provided for @settingsAlpineTitle.
@@ -453,7 +453,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAboutTitle.
   ///
   /// In zh, this message translates to:
-  /// **'关于小万'**
+  /// **'关于 Anna'**
   String get settingsAboutTitle;
 
   /// No description provided for @settingsHideRecentsFailed.
@@ -681,44 +681,50 @@ abstract class AppLocalizations {
   /// No description provided for @appearanceAppIconSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'同步更换桌面图标、开屏动画和应用内图标。'**
+  /// **'同步更换桌面、开屏和应用内图标。'**
   String get appearanceAppIconSubtitle;
 
-  /// No description provided for @appearanceAppIconSparkle.
+  /// No description provided for @appearanceAppIconDesktopSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'灵光星芒'**
-  String get appearanceAppIconSparkle;
+  /// **'更换 Dock 和应用内图标。访达中保留默认图标。'**
+  String get appearanceAppIconDesktopSubtitle;
 
-  /// No description provided for @appearanceAppIconDot.
+  /// No description provided for @appearanceAppIconInk.
   ///
   /// In zh, this message translates to:
-  /// **'在线圆点'**
-  String get appearanceAppIconDot;
+  /// **'墨影'**
+  String get appearanceAppIconInk;
 
-  /// No description provided for @appearanceAppIconCursor.
+  /// No description provided for @appearanceAppIconCobalt.
   ///
   /// In zh, this message translates to:
-  /// **'终端光标'**
-  String get appearanceAppIconCursor;
+  /// **'蓝橙'**
+  String get appearanceAppIconCobalt;
 
-  /// No description provided for @appearanceAppIconWave.
+  /// No description provided for @appearanceAppIconCamellia.
   ///
   /// In zh, this message translates to:
-  /// **'倾听声波'**
-  String get appearanceAppIconWave;
+  /// **'山茶'**
+  String get appearanceAppIconCamellia;
 
-  /// No description provided for @appearanceAppIconOpen.
+  /// No description provided for @appearanceAppIconPaper.
   ///
   /// In zh, this message translates to:
-  /// **'纯净断口'**
-  String get appearanceAppIconOpen;
+  /// **'白墨'**
+  String get appearanceAppIconPaper;
 
-  /// No description provided for @appearanceAppIconClassic.
+  /// No description provided for @appearanceAppIconMint.
   ///
   /// In zh, this message translates to:
-  /// **'经典侧耳'**
-  String get appearanceAppIconClassic;
+  /// **'薄荷'**
+  String get appearanceAppIconMint;
+
+  /// No description provided for @appearanceAppIconOrbit.
+  ///
+  /// In zh, this message translates to:
+  /// **'夜紫'**
+  String get appearanceAppIconOrbit;
 
   /// No description provided for @appearanceAppIconDefault.
   ///
@@ -1071,7 +1077,7 @@ abstract class AppLocalizations {
   /// No description provided for @rateLimitErrorMessage.
   ///
   /// In zh, this message translates to:
-  /// **'小万忙不过来了，等会儿再试试吧'**
+  /// **'Anna 忙不过来了，等会儿再试试吧'**
   String get rateLimitErrorMessage;
 
   /// No description provided for @chatHistoryArchivedTitle.
@@ -2679,7 +2685,7 @@ abstract class AppLocalizations {
   /// No description provided for @aboutDescription.
   ///
   /// In zh, this message translates to:
-  /// **'小万，是一款以智能对话为核心的手机AI助\n手，通过语义理解与持续学习能力，协助用户\n完成信息处理、决策辅助和日常管理。'**
+  /// **'Anna 是你的 AI 助手，可以帮你整理信息、分析问题，处理日常任务。'**
   String get aboutDescription;
 
   /// No description provided for @aboutBetaProgramTitle.
@@ -3075,7 +3081,7 @@ abstract class AppLocalizations {
   /// No description provided for @alpineBootTasksDesc.
   ///
   /// In zh, this message translates to:
-  /// **'打开 Omnibot 时会在后台检查已启用的任务，并在对应 ReTerminal 会话内启动命令，适合常驻服务。'**
+  /// **'打开 Anna 时会在后台检查已启用的任务，并在对应 ReTerminal 会话内启动命令，适合常驻服务。'**
   String get alpineBootTasksDesc;
 
   /// No description provided for @alpineAddTask.
@@ -3195,7 +3201,7 @@ abstract class AppLocalizations {
   /// No description provided for @alpineBootAutoStart.
   ///
   /// In zh, this message translates to:
-  /// **'打开小万时自动启动'**
+  /// **'打开 Anna 时自动启动'**
   String get alpineBootAutoStart;
 
   /// No description provided for @alpineDevEnv.
@@ -3291,7 +3297,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeDrawerOmniAiSection.
   ///
   /// In zh, this message translates to:
-  /// **'小万'**
+  /// **'Anna'**
   String get homeDrawerOmniAiSection;
 
   /// No description provided for @homeDrawerChatOnlySection.
@@ -3315,7 +3321,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeDrawerWelcome.
   ///
   /// In zh, this message translates to:
-  /// **'欢迎使用小万'**
+  /// **'欢迎使用 Anna'**
   String get homeDrawerWelcome;
 
   /// No description provided for @homeDrawerDawnGreeting.
@@ -3435,7 +3441,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeDrawerLunchSub3.
   ///
   /// In zh, this message translates to:
-  /// **'让小万帮你推荐吧！'**
+  /// **'让 Anna 帮你推荐吧！'**
   String get homeDrawerLunchSub3;
 
   /// No description provided for @homeDrawerAfternoonGreeting.
@@ -3531,7 +3537,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeDrawerNightSub3.
   ///
   /// In zh, this message translates to:
-  /// **'让小万帮你定个闹钟吧！'**
+  /// **'让 Anna 帮你定个闹钟吧！'**
   String get homeDrawerNightSub3;
 
   /// No description provided for @homeDrawerLateNightGreeting.

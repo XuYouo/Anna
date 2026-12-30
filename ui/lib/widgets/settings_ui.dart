@@ -611,10 +611,14 @@ class OmniSettingsDropdown<T> extends StatefulWidget {
     this.maxWidth = 156,
     this.menuMinWidth = 176,
     this.menuMaxWidth = 264,
+    this.showSelectedLeading = false,
     this.compact = false,
   });
 
   final bool compact;
+
+  /// Include the current option's icon in the collapsed control as well.
+  final bool showSelectedLeading;
   final Key? dropdownKey;
   final String? hint;
   final String? selectedLabel;
@@ -791,6 +795,7 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
     final selectedOption = widget.options
         .where((item) => item.value == widget.value)
         .firstOrNull;
+    final leading = widget.showSelectedLeading ? selectedOption?.leading : null;
     final selectedLabel =
         widget.selectedLabel ??
         selectedOption?.label ??
@@ -800,6 +805,7 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
 
     final decoration = widget.decoration;
     if (decoration != null) {
+      final replacePrefix = leading != null && decoration.prefixIcon != null;
       final fieldEnabled =
           enabled &&
           (widget.options.isNotEmpty ||
@@ -832,6 +838,9 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
             child: InputDecorator(
               decoration: decoration.copyWith(
                 enabled: fieldEnabled,
+                prefixIcon: replacePrefix
+                    ? Center(widthFactor: 1, heightFactor: 1, child: leading)
+                    : null,
                 hintText: '',
               ),
               isEmpty: label.isEmpty,
@@ -840,6 +849,10 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
                 key: _fieldContentKey,
                 builder: (context) => Row(
                   children: [
+                    if (leading != null && !replacePrefix) ...[
+                      leading,
+                      const SizedBox(width: 7),
+                    ],
                     Expanded(
                       child: Text(
                         label,
@@ -903,6 +916,7 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (leading != null) ...[leading, const SizedBox(width: 7)],
                 Flexible(
                   child: Text(
                     selectedLabel,

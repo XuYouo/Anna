@@ -79,7 +79,7 @@ class _ProviderRow extends StatelessWidget {
         : option.label;
     final vendor = ModelVendorCatalog.byKey(option.vendorKey);
     final iconSurface = switch (option.vendorKey) {
-      'moonshot' => const Color(0xFF111827),
+      'moonshot' => palette.surfaceSecondary,
       'deepseek' => const Color(0xFFEEF1FF),
       'xiaomi' => const Color(0xFFFFF1E8),
       _ => palette.surfaceSecondary,
@@ -106,6 +106,9 @@ class _ProviderRow extends StatelessWidget {
             ? Icon(LucideIcons.plugZap, size: 20, color: palette.textSecondary)
             : ProviderVendorIcon(
                 vendor: vendor,
+                brand: ModelVendorCatalog.providerBrand(
+                  sourceType: option.vendorKey,
+                ),
                 size: 22,
                 monochromeColor: iconColor,
               ),

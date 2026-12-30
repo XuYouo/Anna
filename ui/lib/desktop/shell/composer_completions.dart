@@ -12,14 +12,14 @@ const desktopCommands = <String, String>{
   'schedule': '创建或管理定时任务',
   'git': '查看文件改动与工作树',
   'terminal': '打开项目终端',
-  'new': '在同一目录新建会话',
+  'new': '新建会话，沿用已选择的项目',
   'import': '导入已有 Agent 会话',
   'reference': '引用其他会话到草稿',
   'move': '切换会话目录',
   'scratch': '新建独立会话，无需选择目录',
 };
 
-typedef _Choice = ({String token, String detail, String? path});
+typedef _Choice = ({String token, String detail, String? path, String? phrase});
 typedef _Trigger = ({String input, int start, int end});
 
 extension _CompletionActions on DesktopComposerState {
@@ -29,8 +29,7 @@ extension _CompletionActions on DesktopComposerState {
     if (!_focusNode.hasFocus ||
         !selection.isValid ||
         !selection.isCollapsed ||
-        !value.composing.isCollapsed ||
-        widget.cwd.isEmpty) {
+        !value.composing.isCollapsed) {
       return null;
     }
     final end = selection.end;
@@ -38,11 +37,19 @@ extension _CompletionActions on DesktopComposerState {
       return null;
     }
     final prefix = value.text.substring(0, end);
+    // A double slash works within a draft too, including before any session exists.
+    final phrase = RegExp(r'(?:^|\s)(//[^/\n]*)$').firstMatch(prefix);
+    if (phrase != null) {
+      return (input: phrase[1]!, start: end - phrase[1]!.length, end: end);
+    }
     final match = RegExp(r'(?:^|\s)(@[^\s@]*$|\$[\w.:-]*$)|^(/[\w.:-]*$)')
         .firstMatch(prefix);
     if (match == null) return null;
     final input = match[1] ?? match[2]!;
-    if (input.startsWith('@') && widget.onMention == null) return null;
+    if (input.startsWith('@') &&
+        (widget.onMention == null || widget.cwd.isEmpty)) {
+      return null;
+    }
     return (input: input, start: end - input.length, end: end);
   }
 
@@ -54,6 +61,21 @@ extension _CompletionActions on DesktopComposerState {
     _choiceRevision++;
     _setChoices(const []);
     if (next == null) return;
+    if (next.input.startsWith('//')) {
+      final query = next.input.substring(2).toLowerCase().trim();
+      _setChoices([
+        for (final phrase in widget.phrases)
+          if (phrase.resolveTitle(context).toLowerCase().contains(query) ||
+              phrase.resolvePrompt(context).toLowerCase().contains(query))
+            (
+              token: phrase.resolveTitle(context),
+              detail: phrase.resolvePrompt(context),
+              path: null,
+              phrase: phrase.resolvePrompt(context),
+            ),
+      ]);
+      return;
+    }
     final query = next.input.substring(1).toLowerCase();
     final skill = next.input.startsWith(r'$');
     if (skill || next.input.startsWith('/')) {
@@ -92,6 +114,7 @@ extension _CompletionActions on DesktopComposerState {
                 token: '${next.input[0]}${option.key}',
                 detail: option.value,
                 path: null,
+                phrase: null,
               ),
       ]);
       return;
@@ -120,6 +143,7 @@ extension _CompletionActions on DesktopComposerState {
                 token: path.split('/').last,
                 detail: path,
                 path: fs.absoluteOf(path),
+                phrase: null,
               ),
         ]);
       } on Exception {
@@ -151,7 +175,7 @@ extension _CompletionActions on DesktopComposerState {
       return;
     }
     final text = _controller.text;
-    final value = item.path == null ? '${item.token} ' : '';
+    final value = item.phrase ?? (item.path == null ? '${item.token} ' : '');
     final updated = text.replaceRange(match.start, match.end, value);
     _setChoices(const []);
     _controller.value = TextEditingValue(
@@ -264,7 +288,9 @@ extension _CompletionActions on DesktopComposerState {
                         child: Row(
                           children: [
                             Icon(
-                              item.path == null
+                              item.phrase != null
+                                  ? LucideIcons.textQuote
+                                  : item.path == null
                                   ? item.token.startsWith(r'$')
                                         ? LucideIcons.sparkles
                                         : LucideIcons.slash

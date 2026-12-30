@@ -107,8 +107,8 @@ class _AccessibilityPermissionDialogState
           Text(
             _text(
               context,
-              '小万需要读取页面并执行点击、滑动和输入。',
-              'Omnibot needs to observe the screen and perform taps, swipes, and text input.',
+              'Anna 需要读取页面并执行点击、滑动和输入。',
+              'Anna needs to observe the screen and perform taps, swipes, and text input.',
             ),
           ),
           const SizedBox(height: 14),
@@ -120,8 +120,8 @@ class _AccessibilityPermissionDialogState
           Text(
             _text(
               context,
-              '系统设置 → 无障碍 → 已下载的应用（或已安装的服务）→ 小万 → 开启',
-              'System Settings → Accessibility → Downloaded apps (or Installed services) → Omnibot → On',
+              '系统设置 → 无障碍 → 已下载的应用（或已安装的服务）→ Anna → 开启',
+              'System Settings → Accessibility → Downloaded apps (or Installed services) → Anna → On',
             ),
           ),
           if (_checking) ...[

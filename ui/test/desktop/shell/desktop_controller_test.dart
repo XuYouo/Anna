@@ -17,7 +17,6 @@ import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/shell/desktop_workbench_page.dart';
-import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
@@ -46,6 +45,7 @@ void main() {
       store: store,
       runtime: runtime,
       phoneBridge: null,
+      scratchDirectory: '${historyDir.path}/Scratch',
       pickDirectory: () async => '/Users/test/project-alpha',
       pickFiles: () async => [DesktopAttachment.fromPath('/Users/test/a.png')],
     );
@@ -60,14 +60,82 @@ void main() {
     }
   });
 
-  test('打开目录流程创建项目与会话并选中', () async {
+  test('打开目录和反复新建保留空白页，不生成历史、独立目录或 ACP 会话', () async {
     await controller.init(restoreSelectedSession: false);
-    final id = await controller.openDirectoryFlow();
-    expect(id, isNotNull);
-    expect(controller.projects.single.cwd, '/Users/test/project-alpha');
+    final path = await controller.openDirectoryFlow();
+    expect(path, '/Users/test/project-alpha');
     expect(controller.projects.single.name, 'project-alpha');
-    expect(controller.selectedConversationId, id);
-    expect(controller.selectedConversation!.cwd, '/Users/test/project-alpha');
+    for (var i = 0; i < 3; i++) {
+      controller.beginNewChat(cwd: path);
+      expect(controller.newChatCwd, path);
+      controller.setDraft(controller.newChatDraftKey, '  ');
+      expect(await controller.materializeNewChat(), isNull);
+      controller.beginNewChat();
+      expect(controller.newChatCwd, isNull);
+      expect(await controller.materializeNewChat(), isNull);
+    }
+    await controller.drainBackgroundWrites();
+    expect(controller.selectedConversationId, isNull);
+    expect(store.loadConversations(), isEmpty);
+    expect(controller.conversations, isEmpty);
+    expect(Directory(controller.scratchDirectory!).existsSync(), isFalse);
+    expect(runtime.openCalls, isEmpty);
+  });
+
+  test('不同入口保留各自的草稿，选择项目时合并输入，提交只转移一次', () async {
+    await controller.init(restoreSelectedSession: false);
+    final path = (await controller.openDirectoryFlow())!;
+    controller.beginNewChat(cwd: path, initialDraft: '项目草稿');
+    final projectKey = controller.newChatDraftKey;
+    await controller.pickAndAddAttachments(projectKey);
+    controller.beginNewChat(initialDraft: '独立草稿');
+    final scratchKey = controller.newChatDraftKey;
+    await controller.pickAndAddAttachments(scratchKey);
+    expect(controller.wouldMergeNewChatDraft(path), isTrue);
+    controller.beginNewChat(cwd: path, carryInput: true);
+    expect(controller.draftFor(projectKey), '项目草稿\n独立草稿');
+    expect(controller.attachmentsFor(projectKey), hasLength(1));
+    expect(controller.draftFor(scratchKey), isEmpty);
+    expect(controller.attachmentsFor(scratchKey), isEmpty);
+    controller.setNewChatPermission(DesktopPermissionPolicy.edits);
+    final id = (await controller.materializeNewChat())!;
+    expect(await controller.materializeNewChat(), isNull);
+    expect(controller.conversations.single.cwd, path);
+    expect(
+      controller.selectedConversation!.permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+    expect(controller.draftFor(id), '项目草稿\n独立草稿');
+    expect(controller.attachmentsFor(id), hasLength(1));
+    expect(controller.draftFor(projectKey), isEmpty);
+    expect(controller.attachmentsFor(projectKey), isEmpty);
+    controller.beginNewChat();
+    expect(controller.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(controller.newChatCwd, isNull);
+    expect(controller.projects, hasLength(1));
+  });
+
+  test('重启恢复未发送的项目草稿和附件，审批重置，不唤起之前的会话', () async {
+    await controller.init(restoreSelectedSession: false);
+    await controller.createConversation(cwd: '/project');
+    controller.beginNewChat(cwd: '/project', initialDraft: '稍后检查');
+    controller.setNewChatPermission(DesktopPermissionPolicy.allow);
+    await controller.pickAndAddAttachments(controller.newChatDraftKey);
+    await controller.flushDrafts();
+    await controller.drainBackgroundWrites();
+    final restored = DesktopWorkbenchController(store: store, runtime: runtime);
+    addTearDown(() async {
+      restored.dispose();
+      await restored.drainBackgroundWrites();
+    });
+    await restored.init();
+    expect(restored.selectedConversationId, isNull);
+    expect(restored.conversations, hasLength(1));
+    expect(restored.newChatCwd, '/project');
+    expect(restored.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(restored.draftFor(restored.newChatDraftKey), '稍后检查');
+    expect(restored.attachmentsFor(restored.newChatDraftKey), hasLength(1));
+    expect(runtime.openCalls, isEmpty);
   });
 
   test('发送消息自动连接、自动命名、清空草稿并持久化会话 ID', () async {
@@ -1080,17 +1148,11 @@ void main() {
   });
 
   group('typed 默认预设持久化、未设置本机优先与真机探测', () {
-    test('typed applySettingsResult 存储用户选择的默认 Agent 并在重启后恢复', () async {
+    test('使用提供商入口设置默认 Agent 并在重启后恢复', () async {
       await controller.init(restoreSelectedSession: false);
       final chosen = controller.presetById('opencode');
-      final result = DesktopSettingsResult(
-        preferences: controller.currentPreferences().copyWith(
-          defaultPresetId: chosen.id,
-        ),
-        customPresets: const [],
-        presetOverrides: const {},
-      );
-      await controller.applySettingsResult(result);
+      controller.setDefaultPreset(chosen.id);
+      await controller.drainBackgroundWrites();
       expect(controller.defaultPresetId, 'opencode');
       expect(store.loadPreferences().defaultPresetId, 'opencode');
 

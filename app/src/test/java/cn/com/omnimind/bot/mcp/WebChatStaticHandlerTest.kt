@@ -75,7 +75,15 @@ class WebChatStaticHandlerTest {
             assertTrue(get(host).code in listOf(200, 503))
             restart.prepare(scope).join()
             assertEquals(install.current!!.hash, restart.current!!.hash)
-            assertTrue(File(files, "index.html").isFile)
+            val index = File(files, "index.html").readText()
+            assertTrue(index.contains("<title>Anna</title>"))
+            assertTrue(index.contains("href=\"favicon.png\""))
+            assertTrue(File(files, "favicon.png").isFile)
+            for (icon in cn.com.omnimind.bot.activity.AppIconVariant.entries) {
+                val path = "assets/common/app_icon_${icon.storageValue}.png"
+                assertTrue("Missing $path", File(files, "assets/$path").isFile)
+                assertArrayEquals(path, File(merged, "flutter_assets/$path").readBytes(), File(files, "assets/$path").readBytes())
+            }
             var count = 0
             var bytes = 0L
             for (file in files.walkTopDown().filter { it.isFile }) {

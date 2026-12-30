@@ -34,9 +34,9 @@ void main() {
     messenger.setMockMethodCallHandler(appStateChannel, (_) async {
       throw MissingPluginException();
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(appStateChannel, null));
-    final controller = AppIconController();
-    addTearDown(controller.dispose);
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(appStateChannel, null),
+    );
     const tint = Color(0xFFDBB9C7);
     const avatarKey = ValueKey('default-agent-avatar');
     await tester.pumpWidget(
@@ -51,20 +51,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final sparkle = find.image(AssetImage(AppIconVariant.sparkle.assetPath));
-    expect(sparkle, findsNWidgets(2));
+    final ink = find.image(AssetImage(AppIconVariant.ink.assetPath));
+    expect(ink, findsNWidgets(2));
 
-    expect(await controller.setVariant(AppIconVariant.classic), isTrue);
+    expect(await AppIconController.setVariant(AppIconVariant.orbit), isTrue);
     await tester.pumpAndSettle();
 
-    final classic = find.image(AssetImage(AppIconVariant.classic.assetPath));
-    expect(sparkle, findsNothing);
-    expect(classic, findsNWidgets(2));
+    final orbit = find.image(AssetImage(AppIconVariant.orbit.assetPath));
+    expect(ink, findsNothing);
+    expect(orbit, findsNWidgets(2));
     final avatar = tester.widget<Image>(
-      find.descendant(of: find.byKey(avatarKey), matching: classic),
+      find.descendant(of: find.byKey(avatarKey), matching: orbit),
     );
-    expect(avatar.color, tint);
-    expect(avatar.colorBlendMode, BlendMode.modulate);
+    expect(avatar.color, isNull);
+    expect(avatar.colorBlendMode, isNull);
     expect(tester.takeException(), isNull);
   });
 
@@ -97,11 +97,11 @@ void main() {
               'hasUpdate': true,
               'checkedAt': 1,
               'publishedAt': 2,
-              'releaseUrl': 'https://github.com/XuYouo/Anna/releases/tag/v0.0.2',
+              'releaseUrl':
+                  'https://github.com/XuYouo/Anna/releases/tag/v0.0.2',
               'releaseNotes': 'notes',
-              'apkName': 'OpenOmniBot-v0.0.2.apk',
-              'apkDownloadUrl':
-                  'https://github.com/XuYouo/Anna/releases/download/v0.0.2/OpenOmniBot-v0.0.2.apk',
+              'apkName': 'Anna-v0.0.2.apk',
+              'apkDownloadUrl': 'https://github.com/XuYouo/Anna/releases/download/v0.0.2/Anna-v0.0.2.apk',
             };
           }
           if (call.method == 'checkNow') {
@@ -111,11 +111,11 @@ void main() {
               'hasUpdate': true,
               'checkedAt': 1,
               'publishedAt': 2,
-              'releaseUrl': 'https://github.com/XuYouo/Anna/releases/tag/v0.0.2',
+              'releaseUrl':
+                  'https://github.com/XuYouo/Anna/releases/tag/v0.0.2',
               'releaseNotes': 'notes',
-              'apkName': 'OpenOmniBot-v0.0.2.apk',
-              'apkDownloadUrl':
-                  'https://github.com/XuYouo/Anna/releases/download/v0.0.2/OpenOmniBot-v0.0.2.apk',
+              'apkName': 'Anna-v0.0.2.apk',
+              'apkDownloadUrl': 'https://github.com/XuYouo/Anna/releases/download/v0.0.2/Anna-v0.0.2.apk',
             };
           }
           return null;
@@ -133,6 +133,7 @@ void main() {
 
     expect(find.byType(SingleChildScrollView), findsOneWidget);
     expect(find.text('Version 0.0.1'), findsOneWidget);
+    expect(find.text('Anna'), findsOneWidget);
     expect(find.text('Omnibot'), findsNothing);
     expect(find.text('加入 beta 测试'), findsOneWidget);
     expect(find.textContaining('发现新版本'), findsOneWidget);
@@ -206,11 +207,11 @@ void main() {
               'hasUpdate': false,
               'checkedAt': 1,
               'publishedAt': 2,
-              'releaseUrl': 'https://github.com/XuYouo/Anna/releases/tag/v0.0.1',
+              'releaseUrl':
+                  'https://github.com/XuYouo/Anna/releases/tag/v0.0.1',
               'releaseNotes': 'notes',
-              'apkName': 'OpenOmniBot-v0.0.1.apk',
-              'apkDownloadUrl':
-                  'https://github.com/XuYouo/Anna/releases/download/v0.0.1/OpenOmniBot-v0.0.1.apk',
+              'apkName': 'Anna-v0.0.1.apk',
+              'apkDownloadUrl': 'https://github.com/XuYouo/Anna/releases/download/v0.0.1/Anna-v0.0.1.apk',
             };
           }
           return null;

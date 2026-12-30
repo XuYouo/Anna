@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ui/features/home/pages/settings/app_icon_setting.dart';
 import 'package:ui/features/home/pages/settings/background_setting_page.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/services/app_background_service.dart';
@@ -44,10 +45,7 @@ class _SvgTestAssetBundle extends CachingAssetBundle {
 }
 
 Future<void> scrollToCenter(WidgetTester tester, Finder finder) async {
-  await Scrollable.ensureVisible(
-    tester.element(finder),
-    alignment: 0.5,
-  );
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
   await tester.pumpAndSettle();
 }
 
@@ -91,6 +89,35 @@ void main() {
   Finder iconChoice(AppIconVariant variant) =>
       find.byKey(ValueKey('appearance-app-icon-${variant.storageValue}'));
 
+  testWidgets('the same icon picker fits phones and tablets', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final (width, rows) in [(320.0, 3), (390.0, 2), (800.0, 1)]) {
+      tester.view.physicalSize = Size(width, 700);
+      await tester.pumpWidget(
+        buildTestApp(
+          const Scaffold(
+            body: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 18),
+              child: AppIconSetting(),
+            ),
+          ),
+          locale: const Locale('zh'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final tops = <double>{};
+      for (final icon in AppIconVariant.values) {
+        final choice = iconChoice(icon);
+        expect(choice.hitTestable(), findsOneWidget);
+        tops.add(tester.getTopLeft(choice).dy);
+      }
+      expect(tops, hasLength(rows), reason: 'width $width');
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('shows six icons and persists an Android launcher change', (
     tester,
   ) async {
@@ -100,7 +127,7 @@ void main() {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      return 'wave';
+      return 'paper';
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
@@ -111,14 +138,7 @@ void main() {
 
     expect(find.text('App Icon'), findsOneWidget);
     expect(find.text('Default'), findsOneWidget);
-    const labels = [
-      'AI Sparkle',
-      'Live Dot',
-      'Terminal Cursor',
-      'Listening Wave',
-      'Open Ring',
-      'Classic Ear',
-    ];
+    const labels = ['Ink', 'Cobalt', 'Camellia', 'Paper', 'Mint', 'Orbit'];
     for (final (index, variant) in AppIconVariant.values.indexed) {
       final choice = iconChoice(variant);
       expect(
@@ -137,25 +157,28 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(StorageService.getAppIconVariant(), AppIconVariant.sparkle);
+    expect(StorageService.getAppIconVariant(), AppIconVariant.ink);
 
-    final wave = iconChoice(AppIconVariant.wave);
-    await scrollToCenter(tester, wave);
+    final paper = iconChoice(AppIconVariant.paper);
+    await scrollToCenter(tester, paper);
     await tester.pumpAndSettle();
-    await tester.tap(wave);
+    await tester.tap(paper);
     await tester.pumpAndSettle();
 
-    expect(tester.widget<Semantics>(wave).properties.selected, isTrue);
+    expect(tester.widget<Semantics>(paper).properties.selected, isTrue);
     expect(
       tester
-          .widget<Semantics>(iconChoice(AppIconVariant.sparkle))
+          .widget<Semantics>(iconChoice(AppIconVariant.ink))
           .properties
           .selected,
       isFalse,
     );
-    expect(StorageService.getString(StorageService.kAppIconVariantKey), 'wave');
+    expect(
+      StorageService.getString(StorageService.kAppIconVariantKey),
+      'paper',
+    );
     expect(calls.single.method, 'setAppIconVariant');
-    expect(calls.single.arguments, {'variant': 'wave'});
+    expect(calls.single.arguments, {'variant': 'paper'});
     expect(tester.takeException(), isNull);
   });
 
@@ -174,17 +197,17 @@ void main() {
     await tester.pumpWidget(buildTestApp(const BackgroundSettingPage()));
     await tester.pumpAndSettle();
 
-    final dot = iconChoice(AppIconVariant.dot);
-    await scrollToCenter(tester, dot);
+    final cobalt = iconChoice(AppIconVariant.cobalt);
+    await scrollToCenter(tester, cobalt);
     await tester.pumpAndSettle();
-    await tester.tap(dot);
+    await tester.tap(cobalt);
     await tester.pumpAndSettle();
 
     expect(attempts, 1);
     expect(find.text('无法更换应用图标，请重试。'), findsOneWidget);
-    expect(tester.widget<Semantics>(dot).properties.selected, isFalse);
-    expect(StorageService.getAppIconVariant(), AppIconVariant.sparkle);
-    expect(AppIconController.currentNotifier.value, AppIconVariant.sparkle);
+    expect(tester.widget<Semantics>(cobalt).properties.selected, isFalse);
+    expect(StorageService.getAppIconVariant(), AppIconVariant.ink);
+    expect(AppIconController.currentNotifier.value, AppIconVariant.ink);
   });
 
   Future<void> scrollTo(
@@ -285,7 +308,7 @@ void main() {
       expect(quality.hitTestable(), findsOneWidget);
       expect(find.text('Ícone do app'), findsOneWidget);
       expect(find.text('Padrão'), findsOneWidget);
-      expect(find.text('Onda Sonora'), findsOneWidget);
+      expect(find.text('Papel'), findsOneWidget);
       for (final variant in AppIconVariant.values) {
         final choice = iconChoice(variant);
         await scrollToCenter(tester, choice);

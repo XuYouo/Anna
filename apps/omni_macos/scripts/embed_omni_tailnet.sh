@@ -14,7 +14,7 @@ if [ -f "$HOST_DIR/build/.omni_tailnet_skip" ]; then
   SKIP_FLAG=1
 fi
 
-APP_BUNDLE="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$HOST_DIR/build/macos/Build/Products/Release}/${PRODUCT_NAME:-OmniBot}.app}"
+APP_BUNDLE="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$HOST_DIR/build/macos/Build/Products/Release}/${PRODUCT_NAME:-Anna}.app}"
 if [ "${FULL_PRODUCT_NAME:-}" != "" ] && [ "${TARGET_BUILD_DIR:-}" != "" ] && [ -z "${OMNI_APP_BUNDLE:-}" ]; then
   APP_BUNDLE="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME"
 fi
@@ -79,6 +79,13 @@ else
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$DEST"
 fi
 codesign --verify --strict "$DEST"
+
+# The test target creates its plug-in directory before compiling its executable.
+# Only Xcode can seal the test host once that nested bundle is complete.
+if [[ -n "${XCODE_VERSION_ACTUAL:-}" && -d "$APP_BUNDLE/Contents/PlugIns/RunnerTests.xctest" ]]; then
+  echo "[omni-tailnet] Signed sidecar. Xcode will sign the test host."
+  exit 0
+fi
 
 # Xcode's CodeSign ordering relative to custom Run Script phases varies between
 # clean and incremental builds:

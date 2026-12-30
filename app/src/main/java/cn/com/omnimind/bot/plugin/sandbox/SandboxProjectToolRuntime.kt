@@ -71,7 +71,7 @@ internal object SandboxConnectorContract {
             "method" to "window.omni.tools.call",
             "toolName" to "Use the unprefixed toolkit.json tools[].name",
             "arguments" to "Must satisfy that tool's parameters schema",
-            "rule" to "Dashboard reads and writes must use the same declared tools as Xiaowan",
+            "rule" to "Dashboard reads and writes must use the same declared tools as Anna",
             "legacyDatabaseBridge" to
                 "Rejected by project_check for new or republished source",
         ),
@@ -430,7 +430,7 @@ internal object SandboxProjectConnectorRegistry {
             permissions: List<String>,
             schemaTables: Set<String>,
         ) {
-            require(action == "invoke") { "Unsupported Xiaowan connector action: $action" }
+            require(action == "invoke") { "Unsupported Anna connector action: $action" }
             require(
                 SandboxProjectPermission.XIAOWAN in permissions ||
                     SandboxProjectPermission.AI in permissions,
@@ -564,7 +564,7 @@ internal object SandboxProjectConnectorRegistry {
             val request = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
-                .header("User-Agent", "OpenOmniBot-Sandbox/1.0")
+                .header("User-Agent", "Anna-Sandbox/1.0")
                 .get()
                 .build()
             val startedAtNanos = System.nanoTime()

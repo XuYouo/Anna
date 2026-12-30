@@ -16,7 +16,7 @@ void main() {
     publishedAt: 1717200000000,
     releaseUrl: 'https://example.com/release',
     releaseNotes: 'Bug fixes and improvements.',
-    apkName: 'OpenOmniBot-v1.0.1.apk',
+    apkName: 'Anna-v1.0.1.apk',
     apkDownloadUrl: '',
   );
 
@@ -204,7 +204,7 @@ AppUpdateStatus _statusWithNotes(String notes) => AppUpdateStatus(
   publishedAt: 1793232000000,
   releaseUrl: 'https://example.com/release',
   releaseNotes: notes,
-  apkName: 'OpenOmniBot-v0.6.3.8.apk',
+  apkName: 'Anna-v0.6.3.8.apk',
   apkDownloadUrl: 'https://example.com/update.apk',
 );
 

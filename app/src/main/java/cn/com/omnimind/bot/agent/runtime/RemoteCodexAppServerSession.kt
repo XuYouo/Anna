@@ -234,7 +234,7 @@ internal class RemoteCodexAppServerSession(
             "protocolVersion" to 1,
             "clientInfo" to mapOf(
                 "name" to "omnibot_android",
-                "title" to "Omnibot",
+                "title" to "Anna",
                 "version" to clientVersion
             ),
             "clientCapabilities" to mapOf(

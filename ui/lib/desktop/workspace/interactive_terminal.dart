@@ -38,7 +38,7 @@ class DesktopTerminalSession extends ChangeNotifier {
       ...Platform.environment,
       'TERM': 'xterm-256color',
       'COLORTERM': 'truecolor',
-      'TERM_PROGRAM': 'OmniBot',
+      'TERM_PROGRAM': 'Anna',
       'PATH': desktopAgentSearchDirectories().join(':'),
       if ((Platform.environment['LANG'] ?? '').isEmpty) 'LANG': 'en_US.UTF-8',
       ...environment,

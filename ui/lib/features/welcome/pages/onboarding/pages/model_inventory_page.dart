@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/model_identity_label.dart';
 
 import '../onboarding_l10n.dart';
 import '../onboarding_provider_controller.dart';
@@ -133,25 +134,34 @@ class _ModelChips extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: [
-        ...models.take(10).map(
-          (model) => Container(
-            constraints: const BoxConstraints(maxWidth: 260),
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-            decoration: BoxDecoration(
-              color: palette.surfaceSecondary,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              model.displayName.trim().isEmpty ? model.id : model.displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: palette.textSecondary,
-                fontWeight: FontWeight.w600,
+        ...models
+            .take(10)
+            .map(
+              (model) => Container(
+                constraints: const BoxConstraints(maxWidth: 260),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.surfaceSecondary,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: ModelIdentityLabel(
+                  modelId: model.id,
+                  displayName: model.displayName,
+                  ownedBy: model.ownedBy,
+                  providerId:
+                      model.modelsDevProviderId ??
+                      controller.activeProfile?.sourceType,
+                  iconSize: 14,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: palette.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
         if (models.length > 10)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),

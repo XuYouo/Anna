@@ -499,7 +499,7 @@ class AgentRuntimeProtocolPayloadTest {
     @Test
     fun managedAcpCatalogIncludesOnlySupportedAgents() {
         assertEquals(
-            listOf("小万", "Claude Code", "Codex", "OpenCode", "Pi", "Kimi Code", "Antigravity"),
+            listOf("Anna", "Claude Code", "Codex", "OpenCode", "Pi", "Kimi Code", "Antigravity"),
             officialCatalogAgents().map { it.name }
         )
         assertTrue(officialCatalogAgents().all { it.builtIn })

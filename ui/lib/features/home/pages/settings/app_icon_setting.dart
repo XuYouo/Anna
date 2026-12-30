@@ -1,67 +1,83 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/l10n/l10n.dart';
 import 'package:ui/theme/app_icon_controller.dart';
 import 'package:ui/theme/app_icon_variant.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/app_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
-class AppIconSetting extends ConsumerWidget {
-  const AppIconSetting({super.key});
+class AppIconSetting extends StatelessWidget {
+  const AppIconSetting({super.key, this.desktop = false});
+
+  final bool desktop;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selected = ref.watch(appIconVariantProvider);
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Column(
       children: [
         OmniSettingsTile(
-          icon: LucideIcons.layoutGrid,
+          icon: desktop ? null : LucideIcons.layoutGrid,
           title: l10n.appearanceAppIconTitle,
-          subtitle: l10n.appearanceAppIconSubtitle,
+          subtitle: desktop
+              ? l10n.appearanceAppIconDesktopSubtitle
+              : l10n.appearanceAppIconSubtitle,
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 1 : 18,
+            vertical: 14,
+          ),
           translateText: false,
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+          padding: EdgeInsets.only(
+            left: desktop ? 0 : 18,
+            right: desktop ? 0 : 18,
+            bottom: 16,
+          ),
           child: LayoutBuilder(
             builder: (context, constraints) {
               const spacing = 10.0;
               final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
-              final columns =
+              final capacity =
                   ((constraints.maxWidth + spacing) /
                           (78 * textScale + spacing))
-                      .floor()
-                      .clamp(1, 3);
+                      .floor();
+              final columns = capacity >= AppIconVariant.values.length
+                  ? AppIconVariant.values.length
+                  : capacity.clamp(1, 3);
               final width =
                   (constraints.maxWidth - (columns - 1) * spacing) / columns;
-              return Wrap(
-                spacing: spacing,
-                runSpacing: spacing,
-                children: [
-                  for (final variant in AppIconVariant.values)
-                    SizedBox(
-                      width: width,
-                      child: _AppIconChoice(
-                        variant: variant,
-                        selected: variant == selected,
-                        onTap: () async {
-                          final applied = await ref
-                              .read(appIconVariantProvider.notifier)
-                              .setVariant(variant);
-                          if (!applied && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  context.l10n.appearanceAppIconUpdateFailed,
-                                ),
-                              ),
+              return ValueListenableBuilder<AppIconVariant>(
+                valueListenable: AppIconController.currentNotifier,
+                builder: (context, selected, _) => Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: [
+                    for (final variant in AppIconVariant.values)
+                      SizedBox(
+                        width: width,
+                        child: _AppIconChoice(
+                          variant: variant,
+                          selected: variant == selected,
+                          onTap: () async {
+                            final applied = await AppIconController.setVariant(
+                              variant,
                             );
-                          }
-                        },
+                            if (!applied && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    context.l10n.appearanceAppIconUpdateFailed,
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               );
             },
           ),
@@ -87,12 +103,12 @@ class _AppIconChoice extends StatelessWidget {
     final l10n = context.l10n;
     final palette = context.omniPalette;
     final label = switch (variant) {
-      AppIconVariant.sparkle => l10n.appearanceAppIconSparkle,
-      AppIconVariant.dot => l10n.appearanceAppIconDot,
-      AppIconVariant.cursor => l10n.appearanceAppIconCursor,
-      AppIconVariant.wave => l10n.appearanceAppIconWave,
-      AppIconVariant.open => l10n.appearanceAppIconOpen,
-      AppIconVariant.classic => l10n.appearanceAppIconClassic,
+      AppIconVariant.ink => l10n.appearanceAppIconInk,
+      AppIconVariant.cobalt => l10n.appearanceAppIconCobalt,
+      AppIconVariant.camellia => l10n.appearanceAppIconCamellia,
+      AppIconVariant.paper => l10n.appearanceAppIconPaper,
+      AppIconVariant.mint => l10n.appearanceAppIconMint,
+      AppIconVariant.orbit => l10n.appearanceAppIconOrbit,
     };
     return Semantics(
       key: ValueKey('appearance-app-icon-${variant.storageValue}'),
@@ -106,53 +122,51 @@ class _AppIconChoice extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
           child: Column(
             children: [
-              SizedBox.square(
-                dimension: 62,
-                child: Material(
-                  color: const Color(0xFFE9F0F9),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(
-                      color: selected
-                          ? palette.brandPrimary
-                          : palette.borderSubtle,
-                      width: selected ? 2 : 1,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Transform.scale(
-                        scale: 1.4,
-                        child: Image.asset(
-                          variant.assetPath,
-                          fit: BoxFit.contain,
-                          excludeFromSemantics: true,
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  AnimatedContainer(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.all(3),
+                    decoration: ShapeDecoration(
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        side: BorderSide(
+                          color: selected
+                              ? palette.accentPrimary
+                              : Colors.transparent,
+                          width: 2,
                         ),
                       ),
-                      if (selected)
-                        PositionedDirectional(
-                          end: 4,
-                          top: 4,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: palette.accentPrimary,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                Icons.check_rounded,
-                                size: 11,
-                                color: palette.surfacePrimary,
-                              ),
-                            ),
+                    ),
+                    child: AppIconImage(size: 56, variant: variant),
+                  ),
+                  if (selected)
+                    PositionedDirectional(
+                      end: -1,
+                      bottom: -1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: palette.accentPrimary,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: palette.surfacePrimary,
+                            width: 2,
                           ),
                         ),
-                    ],
-                  ),
-                ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: palette.surfacePrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 6),
               Text(
@@ -164,29 +178,12 @@ class _AppIconChoice extends StatelessWidget {
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
-              if (variant.isDefault) ...[
-                const SizedBox(height: 4),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: palette.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    child: Text(
-                      l10n.appearanceAppIconDefault,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
+              const SizedBox(height: 2),
+              if (variant.isDefault)
+                Text(
+                  l10n.appearanceAppIconDefault,
+                  style: TextStyle(color: palette.textSecondary, fontSize: 11),
                 ),
-              ],
             ],
           ),
         ),

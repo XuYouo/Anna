@@ -8,6 +8,8 @@ import 'package:ui/features/home/widgets/home_conversation_tile_content.dart';
 import 'package:ui/features/home/widgets/home_conversation_avatar_colors.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/models/conversation_model.dart';
+import 'package:ui/theme/app_icon_controller.dart';
+import 'package:ui/theme/app_icon_variant.dart';
 import 'package:ui/theme/app_theme.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
@@ -266,9 +268,13 @@ void main() {
     });
   }
 
-  testWidgets('legacy conversations retain the editable Xiaowan identity', (
+  testWidgets('the built-in avatar follows the Anna icon in full color', (
     tester,
   ) async {
+    final icons = AppIconController.currentNotifier;
+    final original = icons.value;
+    addTearDown(() => icons.value = original);
+    icons.value = AppIconVariant.ink;
     await tester.pumpWidget(
       _app(
         child: HomeConversationTileContent(
@@ -285,15 +291,14 @@ void main() {
       tester.widget<AgentBrandIcon>(find.byType(AgentBrandIcon)).agentId,
       'xiaowan-acp',
     );
-    final image = tester.widget<Image>(find.byType(Image));
-    expect(
-      image.color,
-      tester
-          .widget<AgentBrandIcon>(find.byType(AgentBrandIcon))
-          .avatarBackgroundColor,
-    );
-    expect(image.color, isNotNull);
-    expect(image.colorBlendMode, BlendMode.modulate);
+    for (final icon in AppIconVariant.values) {
+      icons.value = icon;
+      await tester.pumpAndSettle();
+      final image = tester.widget<Image>(find.byType(Image));
+      expect((image.image as AssetImage).assetName, icon.assetPath);
+      expect(image.color, isNull);
+      expect(image.colorBlendMode, isNull);
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -345,9 +350,12 @@ void main() {
         (picture.bytesLoader as SvgAssetLoader).assetName,
         mode == ConversationMode.chatOnly
             ? 'assets/home/chat/pure_chat.svg'
-            : 'assets/home/openclaw.svg',
+            : 'assets/provider_icons/openclaw.svg',
       );
-      expect(find.byType(AgentBrandIcon), findsNothing);
+      expect(
+        find.byType(AgentBrandIcon),
+        mode == ConversationMode.chatOnly ? findsNothing : findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
   }

@@ -4,7 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import java.io.File
 
-internal const val TAILNET_HOSTNAME = "omnibot-phone"
+internal const val TAILNET_HOSTNAME = "anna-phone"
 internal const val TAILNET_MODE_DIAL = "dial"
 internal const val TAILNET_STATE_DIR_NAME = "omni_tailnet"
 internal const val TAILNET_EXECUTABLE_NAME = "libomni_tailnet.so"

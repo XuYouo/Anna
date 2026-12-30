@@ -544,7 +544,7 @@ class SandboxPluginPool(
                 SandboxProjectPermission.AI !in permissions
             ) {
                 throw IllegalArgumentException(
-                    "${source.relativeTo(rootDirectory).path}: uses Xiaowan without declaring the xiaowan permission",
+                    "${source.relativeTo(rootDirectory).path}: uses Anna without declaring the xiaowan permission",
                 )
             }
             if ("omni.db" in text && SandboxProjectPermission.DATABASE !in permissions) {
@@ -798,11 +798,11 @@ class SandboxPluginPool(
         )
 
     private fun capabilitiesFor(permissions: List<String>): List<String> = buildList {
-        add("Xiaowan skill")
+        add("Anna skill")
         add("Agent-callable business tools")
         if (SandboxProjectPermission.XIAOWAN in permissions ||
             SandboxProjectPermission.AI in permissions
-        ) add("Built-in Xiaowan connector")
+        ) add("Built-in Anna connector")
         if (SandboxProjectPermission.DATABASE in permissions) add("Isolated SQLite data")
         if (SandboxProjectPermission.NETWORK in permissions) add("Read-only public HTTPS data")
     }

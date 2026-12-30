@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================
-# THIS is the ONLY supported way to install skills for Omnibot.
+# THIS is the ONLY supported way to install skills for Anna.
 # NEVER use `npx skills add` — always use this script instead.
 # ============================================================
 set -eu
@@ -152,7 +152,7 @@ if [ "$found_count" -eq 0 ]; then
   exit 5
 fi
 
-# --- Copy discovered skills to Omnibot ---
+# --- Copy discovered skills to Anna ---
 
 copied_count=0
 
@@ -173,4 +173,4 @@ if [ "$copied_count" -ne "$found_count" ]; then
   exit 6
 fi
 
-echo "Done. Re-run skills_list in Omnibot to verify the new skill entries."
+echo "Done. Re-run skills_list in Anna to verify the new skill entries."

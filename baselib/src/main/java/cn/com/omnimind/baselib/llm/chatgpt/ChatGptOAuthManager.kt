@@ -175,9 +175,9 @@ object ChatGptOAuthManager {
 
     private fun reply(socket: Socket, accepted: Boolean) {
         val status = if (accepted) "200 OK" else "400 Bad Request"
-        val message = if (accepted) "Sign-in response received. Return to OmniBot to finish." else
-            "This sign-in response could not be verified. Return to OmniBot and try again."
-        val html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>OmniBot</title><body><p>$message</p></body></html>"
+        val message = if (accepted) "Sign-in response received. Return to Anna to finish." else
+            "This sign-in response could not be verified. Return to Anna and try again."
+        val html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Anna</title><body><p>$message</p></body></html>"
         val bytes = html.toByteArray(Charsets.UTF_8)
         val headers = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\nCache-Control: no-store\r\n" +

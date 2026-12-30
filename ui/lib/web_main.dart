@@ -14,6 +14,7 @@ import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/app_theme.dart';
+import 'package:ui/widgets/app_icon.dart';
 import 'package:ui/widgets/flclash/liquid_glass.dart';
 
 Future<void> main() async {
@@ -119,7 +120,7 @@ class _WebChatAppState extends State<WebChatApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'OmniBot',
+    title: 'Anna',
     debugShowCheckedModeBanner: false,
     theme: _withFont(AppTheme.lightTheme),
     darkTheme: _withFont(AppTheme.darkTheme),
@@ -144,14 +145,10 @@ class _WebChatAppState extends State<WebChatApp> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Image.asset(
-                        'assets/common/omnibot_launcher.png',
-                        width: 64,
-                        height: 64,
-                      ),
+                      const AppIconImage(size: 64),
                       const SizedBox(height: 18),
                       const Text(
-                        'OmniBot',
+                        'Anna',
                         style: TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.w600,

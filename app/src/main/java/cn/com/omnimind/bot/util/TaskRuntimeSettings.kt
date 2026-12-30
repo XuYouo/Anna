@@ -251,7 +251,7 @@ object TaskRuntimeSettings {
             if (petHintShown) OVERLAY_ALERT_CHANNEL_ID else CHANNEL_ID
         )
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title.ifBlank { "Omnibot task completed" })
+            .setContentTitle(title.ifBlank { "Anna task completed" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
@@ -339,7 +339,7 @@ object TaskRuntimeSettings {
                 // Activity's FLAG_KEEP_SCREEN_ON remains the independent UI
                 // policy, and a user-initiated screen-off is never reversed.
                 PowerManager.PARTIAL_WAKE_LOCK,
-                "Omnibot:TaskRuntime"
+                "Anna:TaskRuntime"
             ).apply {
                 setReferenceCounted(false)
                 acquire()
@@ -392,7 +392,7 @@ object TaskRuntimeSettings {
                     "Task completion overlay alerts",
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Sound and vibration alerts when the floating Omnibot bubble shows task completion"
+                    description = "Sound and vibration alerts when the floating Anna bubble shows task completion"
                     enableLights(false)
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 250, 120, 250)
@@ -420,7 +420,7 @@ object TaskRuntimeSettings {
                 "Task completion reminders",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Reminders after OmniAi, Agent, and chat tasks finish"
+                description = "Reminders after Anna, Agent, and chat tasks finish"
                 enableLights(true)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 250, 120, 250)

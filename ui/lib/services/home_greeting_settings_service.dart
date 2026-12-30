@@ -298,6 +298,24 @@ class HomeGreetingSettingsService {
     );
   }
 
+  static Future<bool> moveQuickPrompt(String id, int offset) {
+    final settings = notifier.value;
+    final items = settings.quickPrompts.toList();
+    final from = items.indexWhere((p) => p.id == id);
+    final to = from + offset;
+    if (from < 0 || to < 0 || to >= items.length) return Future.value(false);
+    items.insert(to, items.removeAt(from));
+    return _save(
+      settings.copyWith(
+        quickPrompts: items,
+        pinnedQuickPromptIds: [
+          for (final item in items)
+            if (settings.pinnedQuickPromptIds.contains(item.id)) item.id,
+        ],
+      ),
+    );
+  }
+
   static Future<bool> resetQuickPrompts() {
     return _save(
       notifier.value.copyWith(

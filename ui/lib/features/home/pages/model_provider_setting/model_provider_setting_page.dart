@@ -503,27 +503,7 @@ class _ModelProviderSettingPageState extends State<ModelProviderSettingPage>
               for (final preset in kProviderPresets)
                 ActionChip(
                   key: Key('provider-empty-preset-${preset.value}'),
-                  avatar: ProviderVendorIcon(
-                    vendor: preset.vendorKey != null
-                        ? resolveVendorForProfile(
-                            ModelProviderProfileSummary(
-                              id: '',
-                              name: preset.label,
-                              baseUrl: preset.baseUrl,
-                              apiKey: '',
-                              customHeaders: const {},
-                              sourceType: preset.sourceType,
-                              readOnly: false,
-                              ready: false,
-                              statusText: '',
-                              configured: false,
-                              protocolType: preset.protocolType,
-                              wireApi: preset.wireApi,
-                            ),
-                          )
-                        : null,
-                    size: 14,
-                  ),
+                  avatar: ProviderVendorIcon.preset(preset, size: 14),
                   label: Text(preset.displayLabel(english: _isEnglish)),
                   onPressed: () =>
                       unawaited(_openAddProvider(presetValue: preset.value)),
@@ -542,7 +522,6 @@ class _ModelProviderSettingPageState extends State<ModelProviderSettingPage>
     final palette = context.omniPalette;
     final totalModels = _totalModelCountFor(profile.id);
     final visibleModels = _visibleChatModelCountFor(profile.id);
-    final vendor = resolveVendorForProfile(profile);
     final missingItem = describeMissingConfigItem(
       sourceType: profile.sourceType,
       baseUrl: profile.baseUrl,
@@ -576,13 +555,15 @@ class _ModelProviderSettingPageState extends State<ModelProviderSettingPage>
                 decoration: BoxDecoration(
                   color: palette.surfaceSecondary,
                   borderRadius: BorderRadius.circular(11),
-                  border: Border.all(
-                    color: palette.borderSubtle,
-                    width: 0.65,
-                  ),
+                  border: Border.all(color: palette.borderSubtle, width: 0.65),
                 ),
                 child: Center(
-                  child: ProviderVendorIcon(vendor: vendor, size: 20),
+                  child: ProviderVendorIcon.provider(
+                    name: profile.name,
+                    baseUrl: profile.baseUrl,
+                    sourceType: profile.sourceType,
+                    size: 20,
+                  ),
                 ),
               ),
               const SizedBox(width: 13),

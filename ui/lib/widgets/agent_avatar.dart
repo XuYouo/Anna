@@ -133,7 +133,7 @@ class AgentAvatarCircle extends StatelessWidget {
   /// 去掉后图片自然补满这 1.5px,整体 `size×size` 尺寸不变。
   final bool showBorder;
 
-  /// Solid backing for the built-in monochrome mark; custom photos are kept.
+  /// Background behind the image. Never tint the artwork or custom photos.
   final Color? backgroundColor;
 
   @override
@@ -160,6 +160,9 @@ class AgentAvatarCircle extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Container(
+            decoration: backgroundColor == null
+                ? null
+                : BoxDecoration(color: backgroundColor, shape: BoxShape.circle),
             foregroundDecoration: showBorder
                 ? BoxDecoration(
                     shape: BoxShape.circle,
@@ -176,7 +179,6 @@ class AgentAvatarCircle extends StatelessWidget {
                 presetIndex: resolvedPresetIndex,
                 customImagePath: resolvedCustomImagePath,
                 size: size,
-                backgroundColor: backgroundColor,
               ),
             ),
           ),
@@ -210,26 +212,22 @@ class _AvatarImage extends StatelessWidget {
     required this.presetIndex,
     required this.customImagePath,
     required this.size,
-    this.backgroundColor,
   });
 
   final int presetIndex;
   final String customImagePath;
   final double size;
-  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
     final presetAsset = AgentAvatarService.assetForIndex(presetIndex);
 
-    Image assetImage(String asset, {Color? color}) => Image.asset(
+    Image assetImage(String asset) => Image.asset(
       asset,
       width: size,
       height: size,
       fit: BoxFit.cover,
-      color: color,
-      colorBlendMode: BlendMode.modulate,
       gaplessPlayback: presetAsset == AgentAvatarService.defaultAvatarAsset,
       errorBuilder: (_, _, _) => ColoredBox(
         color: palette.surfaceElevated,
@@ -247,11 +245,7 @@ class _AvatarImage extends StatelessWidget {
       }
       return ValueListenableBuilder(
         valueListenable: AppIconController.currentNotifier,
-        // Fill the avatar clip with the 268px mark inside the 432px canvas.
-        builder: (context, variant, _) => Transform.scale(
-          scale: 432 / 268,
-          child: assetImage(variant.assetPath, color: backgroundColor),
-        ),
+        builder: (context, variant, _) => assetImage(variant.assetPath),
       );
     }
 

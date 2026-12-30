@@ -171,14 +171,14 @@
       "name": "Vibe Builder",
       "version": "0.2.1",
       "interfaceVersion": 1,
-      "description": "Build standalone phone-first Apps linked to Xiaowan, isolated data, and reusable backend connectors.",
+      "description": "Build standalone phone-first Apps linked to Anna, isolated data, and reusable backend connectors.",
       "publisher": "OmniMind",
       "kind": "runtime_bundle",
       "downloadSizeBytes": 0,
       "capabilities": [
         "Standalone HTML Apps",
         "SVG launcher icons",
-        "Installable Xiaowan Skills",
+        "Installable Anna Skills",
         "Agent-callable business tools",
         "Reusable backend connectors",
         "Isolated optional SQLite storage"
@@ -195,8 +195,8 @@
       },
       "presentation": {
         "description": {
-          "zh": "启用后，Agent 可以生成带独立 HTML 界面和 SVG 桌面图标的小 App，并快速连接小万、可调用工具与隔离数据；发布后作为独立插件管理。",
-          "en": "Enable the Agent to generate a standalone HTML App with an SVG home-screen icon, then link Xiaowan, callable tools, and isolated data behind it as an independent plugin."
+          "zh": "启用后，Agent 可以生成带独立 HTML 界面和 SVG 桌面图标的小 App，并快速连接 Anna、可调用工具与隔离数据；发布后作为独立插件管理。",
+          "en": "Enable the Agent to generate a standalone HTML App with an SVG home-screen icon, then link Anna, callable tools, and isolated data behind it as an independent plugin."
         },
         "dashboard": {
           "route": "/home/plugin_market/com.omnimind.vibe-project-builder",
@@ -214,7 +214,7 @@
       "name": "OmniLink 协作工具箱",
       "version": "0.2.0",
       "interfaceVersion": 1,
-      "description": "Give Xiaowan a bounded toolbox for collaborating with Xiaowan on another trusted device over the local OmniLink gateway.",
+      "description": "Give Anna a bounded toolbox for collaborating with Anna on another trusted device over the local OmniLink gateway.",
       "publisher": "OmniMind",
       "kind": "runtime_bundle",
       "downloadSizeBytes": 0,
@@ -238,8 +238,8 @@
       },
       "presentation": {
         "description": {
-          "zh": "让小万在聊天中直接组合 OmniLink 原语：查询另一台手机的电量和在线状态，订阅隐私安全的事件摘要，给另一台设备上的小万发信号，并自动把事件回流当前会话。",
-          "en": "Let Xiaowan compose OmniLink primitives from chat: query another phone's battery and reachability, subscribe to privacy-safe event summaries, signal another Xiaowan, and surface events in the current conversation."
+          "zh": "让 Anna 在聊天中直接组合 OmniLink 原语：查询另一台手机的电量和在线状态，订阅隐私安全的事件摘要，给另一台设备上的 Anna 发信号，并自动把事件回流当前会话。",
+          "en": "Let Anna compose OmniLink primitives from chat: query another phone's battery and reachability, subscribe to privacy-safe event summaries, signal another Anna, and surface events in the current conversation."
         },
         "readiness": "omnilink_local_gateway",
         "usage": [
@@ -250,8 +250,8 @@
               "en": "Inspect devices first"
             },
             "description": {
-              "zh": "说“列出协作设备”，小万会读取设备 readiness，再按你的意图组合查询。",
-              "en": "Say “list collaboration devices”; Xiaowan reads readiness and composes the requested query."
+              "zh": "说“列出协作设备”，Anna 会读取设备 readiness，再按你的意图组合查询。",
+              "en": "Say “list collaboration devices”; Anna reads readiness and composes the requested query."
             }
           },
           {
@@ -261,8 +261,8 @@
               "en": "Query the other phone"
             },
             "description": {
-              "zh": "说“查另一台手机的电量和是否在线”，小万会读取实时 readiness。",
-              "en": "Say “check the other phone's battery and reachability”; Xiaowan reads live readiness."
+              "zh": "说“查另一台手机的电量和是否在线”，Anna 会读取实时 readiness。",
+              "en": "Say “check the other phone's battery and reachability”; Anna reads live readiness."
             }
           },
           {
@@ -279,23 +279,23 @@
           {
             "icon": "notifications",
             "title": {
-              "zh": "小万自己组合事件订阅",
+              "zh": "Anna 自己组合事件订阅",
               "en": "Compose event subscriptions"
             },
             "description": {
-              "zh": "说“开始接收另一台手机的通知”，小万会选择安全事件类型并建立持续回流。",
-              "en": "Say “start receiving notifications from the other phone”; Xiaowan selects safe event types and starts the stream."
+              "zh": "说“开始接收另一台手机的通知”，Anna 会选择安全事件类型并建立持续回流。",
+              "en": "Say “start receiving notifications from the other phone”; Anna selects safe event types and starts the stream."
             }
           },
           {
             "icon": "send",
             "title": {
-              "zh": "让两个小万互相发信号",
+              "zh": "让两个 Anna 互相发信号",
               "en": "Message between Agents"
             },
             "description": {
-              "zh": "说“给另一台设备上的小万发消息：……”；消息带幂等 ID，可安全重试。",
-              "en": "Say “send a message to the other Xiaowan: …”; messages carry an idempotency ID and can be retried safely."
+              "zh": "说“给另一台设备上的 Anna 发消息：……”；消息带幂等 ID，可安全重试。",
+              "en": "Say “send a message to the other Anna: …”; messages carry an idempotency ID and can be retried safely."
             }
           },
           {
@@ -322,7 +322,7 @@
               "en": "Return to chat and say “List collaboration devices.”"
             },
             {
-              "zh": "再说“给设备 <device_id> 上的小万发消息：请回复 READY”。",
+              "zh": "再说“给设备 <device_id> 上的 Anna 发消息：请回复 READY”。",
               "en": "Then say “Send to device <device_id>: reply READY.”"
             },
             {
@@ -353,11 +353,11 @@
             "en": "Read device readiness"
           },
           "Send idempotent Agent messages": {
-            "zh": "向另一个小万发送可重试消息",
+            "zh": "向另一个 Anna 发送可重试消息",
             "en": "Send retry-safe Agent messages"
           },
           "Subscribe to Agent message events": {
-            "zh": "订阅另一台设备的小万消息",
+            "zh": "订阅另一台设备的 Anna 消息",
             "en": "Subscribe to peer Agent events"
           },
           "Reconnect-safe event cursors": {

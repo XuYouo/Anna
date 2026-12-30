@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:ui/desktop/workspace/workspace_git.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/models/chat_message_model.dart';
 
@@ -51,7 +52,7 @@ class FileDesktopKeyValueBackend implements DesktopKeyValueBackend {
     final dir =
         overrideDirectory ??
         env['OMNI_DESKTOP_STORE_DIR'] ??
-        '${env['HOME'] ?? Directory.current.path}/.omnibot/desktop_kv';
+        '${env['HOME'] ?? Directory.current.path}/.anna/desktop_kv';
     return FileDesktopKeyValueBackend(dir);
   }
 
@@ -235,8 +236,8 @@ class ConversationHistoryFileStore implements ConversationHistoryStore {
     } catch (_) {
       final home = Platform.environment['HOME'] ?? Directory.current.path;
       return Platform.isMacOS
-          ? '$home/Library/Application Support/Omnibot/desktop_conversation_history'
-          : '$home/.local/share/omnibot/desktop_conversation_history';
+          ? '$home/$desktopSupportPath/desktop_conversation_history'
+          : '$home/.local/share/anna/desktop_conversation_history';
     }
   }
 
@@ -439,6 +440,9 @@ class DesktopPreferences {
   final bool workspacePanelOpen;
   final double workspacePanelWidth;
   final String? selectedConversationId;
+
+  /// Null restores a thread. The empty string restores a projectless composer.
+  final String? newChatProject;
   final String defaultPresetId;
   final bool sendWithEnter;
   final bool preferSteer;
@@ -450,6 +454,7 @@ class DesktopPreferences {
     this.workspacePanelOpen = false,
     this.workspacePanelWidth = 420,
     this.selectedConversationId,
+    this.newChatProject,
     this.defaultPresetId = '',
     this.sendWithEnter = true,
     this.preferSteer = false,
@@ -462,6 +467,7 @@ class DesktopPreferences {
     bool? workspacePanelOpen,
     double? workspacePanelWidth,
     String? selectedConversationId,
+    String? newChatProject,
     bool clearSelectedConversation = false,
     String? defaultPresetId,
     bool? sendWithEnter,
@@ -473,9 +479,14 @@ class DesktopPreferences {
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
       workspacePanelOpen: workspacePanelOpen ?? this.workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth ?? this.workspacePanelWidth,
-      selectedConversationId: clearSelectedConversation
+      selectedConversationId:
+          clearSelectedConversation || newChatProject != null
           ? null
           : (selectedConversationId ?? this.selectedConversationId),
+      newChatProject:
+          selectedConversationId != null || clearSelectedConversation
+          ? null
+          : (newChatProject ?? this.newChatProject),
       defaultPresetId: defaultPresetId ?? this.defaultPresetId,
       sendWithEnter: sendWithEnter ?? this.sendWithEnter,
       preferSteer: preferSteer ?? this.preferSteer,
@@ -489,6 +500,7 @@ class DesktopPreferences {
     'workspacePanelOpen': workspacePanelOpen,
     'workspacePanelWidth': workspacePanelWidth,
     'selectedConversationId': selectedConversationId,
+    if (newChatProject != null) 'newChatProject': newChatProject,
     'defaultPresetId': defaultPresetId,
     'sendWithEnter': sendWithEnter,
     'preferSteer': preferSteer,
@@ -507,6 +519,7 @@ class DesktopPreferences {
               false)
           ? json['selectedConversationId'].toString()
           : null,
+      newChatProject: json['newChatProject'] as String?,
       defaultPresetId: (json['defaultPresetId'] ?? '').toString(),
       sendWithEnter: json['sendWithEnter'] as bool? ?? true,
       preferSteer: json['preferSteer'] == true,

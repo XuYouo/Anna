@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
+import 'package:ui/services/model_brand.dart';
+import 'package:ui/widgets/model_brand_icon.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 import 'package:ui/widgets/settings_detail_sheet.dart';
@@ -69,7 +72,14 @@ class _DialogHost extends StatelessWidget {
                 final result = await showDispatchDialog(
                   context,
                   cwd: cwd,
-                  agents: agents,
+                  agents: [
+                    for (final name in agents)
+                      AgentCliPreset(
+                        id: name.toLowerCase(),
+                        name: name,
+                        executable: name,
+                      ),
+                  ],
                   initialPrompt: initialPrompt,
                   worktreeService: service,
                 );
@@ -224,6 +234,12 @@ void main() {
     expect(find.text('共享当前目录'), findsOneWidget);
     expect(find.textContaining('不会带入新工作树'), findsOneWidget);
 
+    expect(
+      tester
+          .widgetList<ModelBrandIcon>(find.byType(ModelBrandIcon))
+          .map((w) => w.brand),
+      [ModelBrand.claudecode, ModelBrand.codex],
+    );
     // Planned locations and branches are shown before confirming.
     expect(find.textContaining('位置：'), findsNWidgets(2));
     expect(find.textContaining('分支：omni-dispatch/'), findsNWidgets(2));

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/bridge/tailnet_sidecar.dart';
 
@@ -7,6 +8,7 @@ final String fakeSidecar =
     '${Directory.current.path}/test/desktop/bridge/fake_tailnet_sidecar.sh';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tempDir;
 
   setUp(() async {
@@ -18,6 +20,40 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('default macOS state path is passed to the helper as one absolute argument', () async {
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final support =
+        '${tempDir.path}/Library/Application Support/com.xuyouo.anna.macos';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'getApplicationSupportDirectory');
+      return support;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final helper = File('${tempDir.path}/capture arguments');
+    await helper.writeAsString(r"""#!/bin/sh
+printf '%s\n' "$@" > "$0.args"
+echo '{"state":"ready","ip":"100.100.10.10","port":17321}'
+cat >/dev/null
+""");
+    await Process.run('chmod', ['+x', helper.path]);
+    final sidecar = TailnetSidecar(binaryPath: helper.path);
+    addTearDown(sidecar.stop);
+    final event = sidecar.events.first;
+    await sidecar.start(targetPort: 45678, hostname: 'anna-mac');
+    expect(
+      (await event.timeout(const Duration(seconds: 5))).phase,
+      TailnetSidecarPhase.ready,
+    );
+    final args = await File('${helper.path}.args').readAsLines();
+    final index = args.indexOf('--state-dir');
+    expect(index, greaterThanOrEqualTo(0));
+    expect(args[index + 1], '$support/omni-tailnet');
+    expect(args[index + 2], '--hostname');
+  });
+
   test('parses login and ready NDJSON states in order', () async {
     final sidecar = TailnetSidecar(
       binaryPath: fakeSidecar,
@@ -25,7 +61,7 @@ void main() {
     );
     final events = <TailnetSidecarEvent>[];
     final sub = sidecar.events.listen(events.add);
-    await sidecar.start(targetPort: 45678, hostname: 'omnibot-mac');
+    await sidecar.start(targetPort: 45678, hostname: 'anna-mac');
 
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (events.length < 2) {
@@ -69,7 +105,7 @@ void main() {
     );
     final events = <TailnetSidecarEvent>[];
     final sub = sidecar.events.listen(events.add);
-    await sidecar.start(targetPort: 45678, hostname: 'omnibot-mac');
+    await sidecar.start(targetPort: 45678, hostname: 'anna-mac');
 
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (events.isEmpty) {
@@ -97,7 +133,7 @@ void main() {
     );
     final events = <TailnetSidecarEvent>[];
     final sub = sidecar.events.listen(events.add);
-    await sidecar.start(targetPort: 45678, hostname: 'omnibot-mac');
+    await sidecar.start(targetPort: 45678, hostname: 'anna-mac');
 
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     TailnetSidecarEvent? exited;
@@ -132,7 +168,7 @@ void main() {
     );
     final events = <TailnetSidecarEvent>[];
     final sub = sidecar.events.listen(events.add);
-    final started = sidecar.start(targetPort: 45678, hostname: 'omnibot-mac');
+    final started = sidecar.start(targetPort: 45678, hostname: 'anna-mac');
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(sidecar.running, isFalse, reason: 'spawn has not landed yet');
 
@@ -170,11 +206,11 @@ void main() {
     final events = <TailnetSidecarEvent>[];
     final sub = sidecar.events.listen(events.add);
 
-    await sidecar.start(targetPort: 45678, hostname: 'omnibot-mac');
+    await sidecar.start(targetPort: 45678, hostname: 'anna-mac');
     await _waitForEvents(events, 2);
     await sidecar.stop();
 
-    await sidecar.start(targetPort: 45679, hostname: 'omnibot-mac');
+    await sidecar.start(targetPort: 45679, hostname: 'anna-mac');
     await _waitForEvents(events, 4);
     await sub.cancel();
 

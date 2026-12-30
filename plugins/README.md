@@ -35,7 +35,7 @@ their installed runtime data.
 
 ## MCP-first runtime bundles
 
-An MCP-capable runtime declares its public tool names in `component.json`. OpenOmniBot's built-in
+An MCP-capable runtime declares its public tool names in `component.json`. Anna's built-in
 standard MCP endpoint exposes those tools and forwards them to the installed runtime through the
 existing internal bridge. Neither side contains Agent-specific configuration or a private network
 protocol. Skills contain guidance, GitHub Releases contain immutable versioned assets, and harness
@@ -60,18 +60,18 @@ capability until installed and enabled.
 The Skill lets the Agent build or import a complete workspace directory using
 the normal file and terminal tools. `plugin.pool.check` verifies that directory;
 `plugin.pool.publish` atomically links it as an independent
-`local.project.<slug>` plugin. Re-publishing updates its Xiaowan Skill, tools,
+`local.project.<slug>` plugin. Re-publishing updates its Anna Skill, tools,
 connectors, and optional frontend while preserving connector-owned data.
 
 Each generated plugin is Skill-first: `skill/SKILL.md` is installed into
-Xiaowan's normal Skill index, while `toolkit.json` publishes business operations
+Anna's normal Skill index, while `toolkit.json` publishes business operations
 into the existing Agent toolbox through the generic plugin `ToolHandler`.
-Named connectors bind those tools to Xiaowan, optional SQLite storage, and
+Named connectors bind those tools to Anna, optional SQLite storage, and
 future HTTP, MCP, device, or automation runtimes. SQLite is not required and is
 never the plugin abstraction itself.
 
 The host appends the generated, namespaced tool catalog to the installed Skill,
-so Xiaowan knows the exact callable tool names without hard-coding them in the
+so Anna knows the exact callable tool names without hard-coding them in the
 project source. Plugin enable, disable, update, and uninstall synchronize the
 Skill lifecycle with the toolbox lifecycle.
 

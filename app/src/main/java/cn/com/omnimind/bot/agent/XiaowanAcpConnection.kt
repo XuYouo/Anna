@@ -208,13 +208,13 @@ internal class XiaowanAcpConnection(
             line.trim()
         )
         check(message is JsonRpcNotification) {
-            "Xiaowan raw ACP message must be a notification."
+            "Anna raw ACP message must be a notification."
         }
         clientTransport.send(message)
     }
 
     override fun exitDescription(exitCode: Int?): String =
-        "Built-in Xiaowan ACP connection closed (code=$exitCode)"
+        "Built-in Anna ACP connection closed (code=$exitCode)"
 
     override suspend fun close() {
         if (::agentSupport.isInitialized) agentSupport.closeAllSessions()
@@ -335,7 +335,7 @@ private class XiaowanAgentSupport(
             implementation = Implementation(
                 name = "xiaowan",
                 version = BuildConfig.VERSION_NAME,
-                title = "小万",
+                title = "Anna",
             ),
             _meta = buildJsonObject {
                 put("steering", buildJsonObject { put("supported", true) })
@@ -371,7 +371,7 @@ private class XiaowanAgentSupport(
             // Conversation history. Provider reconnects must also restore those
             // drafts through the same ACP session/resume boundary.
             require(isXiaowanSession(sessionId.value)) {
-                "Xiaowan ACP session does not exist: ${sessionId.value}"
+                "Anna ACP session does not exist: ${sessionId.value}"
             }
         }
         val models = loadXiaowanModels()
@@ -511,10 +511,10 @@ private class XiaowanAgentSupport(
     private fun validateXiaowanSessionParameters(parameters: SessionCreationParameters) {
         val requestedCwd = normalizeXiaowanCwd(parameters.cwd).orEmpty()
         require(requestedCwd.isEmpty() || requestedCwd == "/workspace") {
-            "Xiaowan ACP only supports cwd=/workspace; requested cwd=$requestedCwd"
+            "Anna ACP only supports cwd=/workspace; requested cwd=$requestedCwd"
         }
         require(parameters.additionalDirectories.orEmpty().isEmpty()) {
-            "Xiaowan ACP does not support additionalDirectories yet"
+            "Anna ACP does not support additionalDirectories yet"
         }
     }
 
@@ -760,14 +760,14 @@ private class XiaowanAgentSession(
         content: List<ContentBlock>,
         _meta: JsonElement?,
     ): Flow<Event> = channelFlow {
-        check(!closed.get()) { "Xiaowan ACP session is closed: ${sessionId.value}" }
+        check(!closed.get()) { "Anna ACP session is closed: ${sessionId.value}" }
         var promptJob: Job? = null
         var promptInbox: AgentPromptInbox? = null
         try {
             promptMutex.withLock {
         // Admission may have waited behind another prompt/configuration. Close
         // can win while waiting; never create a worker in the closed session.
-        check(!closed.get()) { "Xiaowan ACP session is closed: ${sessionId.value}" }
+        check(!closed.get()) { "Anna ACP session is closed: ${sessionId.value}" }
         // Keep the flow producer alive while the prompt worker is cancelled.
         // The ACP session/cancel callback must be able to receive the official
         // PromptResponse(CANCELLED) instead of cancelling this channelFlow
@@ -775,7 +775,7 @@ private class XiaowanAgentSession(
         runXiaowanPromptWorker(
             onStarted = { worker ->
                 closeMutex.withLock {
-                    check(!closed.get()) { "Xiaowan ACP session is closed: ${sessionId.value}" }
+                    check(!closed.get()) { "Anna ACP session is closed: ${sessionId.value}" }
                     promptJob = worker
                     activePromptJob = worker
                 }
@@ -799,7 +799,7 @@ private class XiaowanAgentSession(
         )
         val text = promptParts.text
         require(text.isNotEmpty() || promptParts.attachments.isNotEmpty()) {
-            "Xiaowan ACP prompt is empty"
+            "Anna ACP prompt is empty"
         }
         val conversationId = conversationIdProvider(sessionId.value)
         val streamBridge = XiaowanAcpEventBridge(
@@ -1068,9 +1068,9 @@ private class XiaowanAgentSession(
         value: com.agentclientprotocol.model.SessionConfigOptionValue,
         _meta: JsonElement?,
     ): com.agentclientprotocol.model.SetSessionConfigOptionResponse {
-        check(!closed.get()) { "Xiaowan ACP session is closed: ${sessionId.value}" }
+        check(!closed.get()) { "Anna ACP session is closed: ${sessionId.value}" }
         return closeMutex.withLock {
-            check(!closed.get()) { "Xiaowan ACP session is closed: ${sessionId.value}" }
+            check(!closed.get()) { "Anna ACP session is closed: ${sessionId.value}" }
             // The prompt reservation owns admission through cancellation cleanup;
             // Job.isActive becomes false before that cleanup has completed.
             check(promptMutex.tryLock()) { "Session configuration can only change while idle" }
@@ -1227,7 +1227,7 @@ internal fun buildXiaowanPromptParts(content: List<ContentBlock>): XiaowanPrompt
                 // typed turn failure and can choose a provider with audio
                 // input instead.
                 throw UnsupportedOperationException(
-                    "Xiaowan ACP does not support audio prompt content"
+                    "Anna ACP does not support audio prompt content"
                 )
             }
             is ContentBlock.ResourceLink -> {

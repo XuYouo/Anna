@@ -28,13 +28,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoryShortDeleted => 'Short-term memories deleted';
 
   @override
-  String get appName => 'Omnibot';
+  String get appName => 'Anna';
 
   @override
-  String get brandName => 'Omnibot';
+  String get brandName => 'Anna';
 
   @override
-  String get brandNameEnglish => 'Omnibot';
+  String get brandNameEnglish => 'Anna';
 
   @override
   String get commonLoading => 'Loading';
@@ -138,7 +138,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsLocalServiceSubtitle =>
-      'Access Omnibot MCP and webchat over your local network';
+      'Access Anna MCP and webchat over your local network';
 
   @override
   String get settingsAlpineTitle => 'Terminal Environment';
@@ -204,7 +204,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsHabitualHandRight => 'Right';
 
   @override
-  String get settingsAboutTitle => 'About Omnibot';
+  String get settingsAboutTitle => 'About Anna';
 
   @override
   String get settingsHideRecentsFailed => 'Failed to update hide-from-recents';
@@ -328,25 +328,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appearanceAppIconSubtitle =>
-      'Change the launcher icon, splash animation, and in-app icon together.';
+      'Change the launcher, splash screen and in-app icons together.';
 
   @override
-  String get appearanceAppIconSparkle => 'AI Sparkle';
+  String get appearanceAppIconDesktopSubtitle =>
+      'Changes the Dock and in-app icons. Finder keeps the default icon.';
 
   @override
-  String get appearanceAppIconDot => 'Live Dot';
+  String get appearanceAppIconInk => 'Ink';
 
   @override
-  String get appearanceAppIconCursor => 'Terminal Cursor';
+  String get appearanceAppIconCobalt => 'Cobalt';
 
   @override
-  String get appearanceAppIconWave => 'Listening Wave';
+  String get appearanceAppIconCamellia => 'Camellia';
 
   @override
-  String get appearanceAppIconOpen => 'Open Ring';
+  String get appearanceAppIconPaper => 'Paper';
 
   @override
-  String get appearanceAppIconClassic => 'Classic Ear';
+  String get appearanceAppIconMint => 'Mint';
+
+  @override
+  String get appearanceAppIconOrbit => 'Orbit';
 
   @override
   String get appearanceAppIconDefault => 'Default';
@@ -547,7 +551,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rateLimitErrorMessage =>
-      'Omnibot is busy right now. Please try again in a moment.';
+      'Anna is busy right now. Please try again in a moment.';
 
   @override
   String get chatHistoryArchivedTitle => 'Archived Conversations';
@@ -1487,7 +1491,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aboutDescription =>
-      'Omnibot is an AI assistant app centered on\nintelligent conversation, using semantic understanding\nand continuous learning to help with information\nprocessing, decision support, and daily management.';
+      'Anna is an AI assistant app centered on\nintelligent conversation, using semantic understanding\nand continuous learning to help with information\nprocessing, decision support, and daily management.';
 
   @override
   String get aboutBetaProgramTitle => 'Join beta testing';
@@ -1707,7 +1711,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get alpineBootTasksDesc =>
-      'When Omnibot opens, enabled tasks are checked in the background and commands are started in the corresponding ReTerminal session. Suitable for persistent services.';
+      'When Anna opens, enabled tasks are checked in the background and commands are started in the corresponding ReTerminal session. Suitable for persistent services.';
 
   @override
   String get alpineAddTask => 'Add Task';
@@ -1768,7 +1772,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get alpineWorkDir => 'Working Directory';
 
   @override
-  String get alpineBootAutoStart => 'Auto-start when Omnibot opens';
+  String get alpineBootAutoStart => 'Auto-start when Anna opens';
 
   @override
   String get alpineDevEnv => 'Dev Environment';
@@ -1819,7 +1823,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeDrawerAgentSection => 'Agent';
 
   @override
-  String get homeDrawerOmniAiSection => 'OmniAi';
+  String get homeDrawerOmniAiSection => 'Anna';
 
   @override
   String get homeDrawerChatOnlySection => 'Pure chat';
@@ -1831,7 +1835,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeDrawerGreeting => 'Hello!';
 
   @override
-  String get homeDrawerWelcome => 'Welcome to Omnibot';
+  String get homeDrawerWelcome => 'Welcome to Anna';
 
   @override
   String get homeDrawerDawnGreeting => 'Late night';
@@ -1891,7 +1895,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeDrawerLunchGreeting3 => 'Not sure what to eat?';
 
   @override
-  String get homeDrawerLunchSub3 => 'Let Omnibot recommend for you';
+  String get homeDrawerLunchSub3 => 'Let Anna recommend for you';
 
   @override
   String get homeDrawerAfternoonGreeting => 'Time for a tea break';
@@ -1939,7 +1943,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeDrawerNightGreeting3 => 'Time to rest';
 
   @override
-  String get homeDrawerNightSub3 => 'Let Omnibot set an alarm for you';
+  String get homeDrawerNightSub3 => 'Let Anna set an alarm for you';
 
   @override
   String get homeDrawerLateNightGreeting =>

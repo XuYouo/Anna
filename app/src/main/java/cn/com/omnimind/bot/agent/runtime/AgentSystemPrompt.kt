@@ -102,7 +102,7 @@ object AgentSystemPrompt {
                 - 创建、修改、读取、搜索、列目录或查看元信息时，直接使用当前工具列表中已经注入的对应 schema。
                 - 对模型来说，workspace 的主路径语义始终是 $distributionName 内的 shell 路径，例如 `${workspace.rootPath}`。
                 - 默认整个 `${workspace.rootPath}` 都是共享工作区，不要假设每个对话都有独立目录；如果需要隔离，请显式创建子目录。
-                - `${workspace.shellRootPath}` 是通过 proot bind 挂载到 Omnibot 应用内部目录 `${workspace.androidRootPath}` 的共享目录；$distributionName 与 App 看到的是同一份文件。
+                - `${workspace.shellRootPath}` 是通过 proot bind 挂载到 Anna 应用内部目录 `${workspace.androidRootPath}` 的共享目录；$distributionName 与 App 看到的是同一份文件。
                 - 结果文件会以 `omnibot://` 资源返回，必要时同时附带 Android 绝对路径。
                 - 如果 $distributionName 命令输出很长，应依赖工具返回的 artifacts，而不是在回复里粘贴大段原文。
                 - 当工具结果含有 `artifacts` 时，优先在最终回复里直接引用 artifact 的 `renderMarkdown`，不要只依赖工具卡片。
@@ -182,7 +182,7 @@ object AgentSystemPrompt {
                 - When creating, modifying, reading, searching, listing, or inspecting workspace files, call the matching schema already present in the current tool list.
                 - For the model, the primary workspace path semantics always use the $distributionName shell path, for example `${workspace.rootPath}`.
                 - By default, the whole `${workspace.rootPath}` is a shared workspace. Do not assume each conversation has its own isolated directory; create subdirectories explicitly when isolation is needed.
-                - `${workspace.shellRootPath}` is a shared directory bind-mounted through proot into the Omnibot app directory `${workspace.androidRootPath}`. $distributionName and the app see the same files.
+                - `${workspace.shellRootPath}` is a shared directory bind-mounted through proot into the Anna app directory `${workspace.androidRootPath}`. $distributionName and the app see the same files.
                 - Result files are returned as `omnibot://` resources, and Android absolute paths may also be attached when needed.
                 - If $distributionName command output is long, rely on returned artifacts instead of pasting large raw blocks into the reply.
                 - When tool results include `artifacts`, prefer citing each artifact's `renderMarkdown` directly in the final reply instead of depending only on tool cards.

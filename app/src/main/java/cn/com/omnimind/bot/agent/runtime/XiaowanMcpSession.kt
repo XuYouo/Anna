@@ -377,7 +377,7 @@ private class XiaowanStdioMcpConnection(
                     put("tools", buildJsonObject {})
                 })
                 put("clientInfo", buildJsonObject {
-                    put("name", "omnibot-android")
+                    put("name", "anna-android")
                     put("version", "1.0")
                 })
             },

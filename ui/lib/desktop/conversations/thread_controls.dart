@@ -8,7 +8,21 @@ import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
+
+Future<bool> confirmDesktopToolPolicy(
+  BuildContext context,
+  DesktopPermissionPolicy policy,
+) {
+  if (policy != DesktopPermissionPolicy.allow) return Future.value(true);
+  return confirmWorkbenchAction(
+    context,
+    title: '允许自动批准工具？',
+    message: '该会话的 Agent 可以执行命令、修改文件并调用外部工具。只在信任当前项目和 Agent 时开启。',
+    action: '允许',
+  );
+}
 
 class DesktopContextButton extends StatelessWidget {
   const DesktopContextButton({
@@ -233,16 +247,12 @@ class _ContextSheet extends StatelessWidget {
                             )
                           : null,
                       onTap: () async {
-                        if (policy == DesktopPermissionPolicy.allow &&
-                            policy != record.permissionPolicy) {
-                          if (!await confirmWorkbenchAction(
-                            context,
-                            title: '允许自动批准工具？',
-                            message: '该会话的 Agent 可以执行命令、修改文件并调用外部工具。只在信任当前项目和 Agent 时开启。',
-                            action: '允许',
-                          )) {
-                            return;
-                          }
+                        if (policy == record.permissionPolicy ||
+                            !await confirmDesktopToolPolicy(context, policy) ||
+                            !context.mounted ||
+                            c.recordById(id)?.presetId != record.presetId ||
+                            c.recordById(id)?.cwd != record.cwd) {
+                          return;
                         }
                         c.setPermissionPolicy(id, policy);
                       },
@@ -524,12 +534,9 @@ class RelatedThreadBar extends StatelessWidget {
                         dimension: 12,
                         child: CircularProgressIndicator(strokeWidth: 1.5),
                       )
-                    : Icon(
-                        child.thread.kind == DesktopThreadKind.delegated
-                            ? LucideIcons.bot
-                            : LucideIcons.messagesSquare,
-                        size: 14,
-                      ),
+                    : child.thread.kind == DesktopThreadKind.delegated
+                    ? AgentBrandIcon(agentId: child.presetId, size: 14)
+                    : const Icon(LucideIcons.messagesSquare, size: 14),
                 label: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 158),
                   child: Text(

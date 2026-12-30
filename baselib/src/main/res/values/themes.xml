@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.OmnibotApp.Permission" parent="android:Theme.Translucent.NoTitleBar">
+    <style name="Theme.Anna.Permission" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:background">@android:color/transparent</item>

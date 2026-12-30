@@ -85,7 +85,7 @@ internal class AndroidSandboxProjectSkillManager(context: Context) : SandboxProj
     }
 
     private fun generatedToolSection(tools: List<OmniPluginToolDefinition>): String = buildString {
-        append("\n\n## Xiaowan Tools\n\n")
+        append("\n\n## Anna Tools\n\n")
         append("Call these tools directly when the user's request matches this skill. ")
         append("Do not open the dashboard and simulate taps for these actions.\n\n")
         tools.forEach { tool ->

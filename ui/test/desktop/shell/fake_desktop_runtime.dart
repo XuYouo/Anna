@@ -59,6 +59,18 @@ class FakeDesktopSession implements DesktopSession {
   @override
   String? lastStopReason = 'end_turn';
   @override
+  String? agentVersion;
+  @override
+  bool supportsLogin = false;
+  @override
+  bool supportsLogout = false;
+  @override
+  DesktopAuthStatus authStatus = const DesktopAuthStatus();
+  @override
+  String? promptSuggestion;
+  @override
+  void dismissPromptSuggestion() => promptSuggestion = null;
+  @override
   String? activePromptId;
   @override
   String? lastPromptMessageId;
@@ -144,6 +156,22 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     return session;
   }
 
+  void configurationChanged() => notifyListeners();
+
+  @override
+  Future<void> setConfig(
+    String conversationId,
+    String optionId,
+    Object value,
+  ) async {
+    final session = requireFake(conversationId);
+    session.configOptions = [
+      for (final o in session.configOptions)
+        if (o['id'] == optionId) {...o, 'currentValue': value} else o,
+    ];
+    notifyListeners();
+  }
+
   FakeDesktopSession requireFake(String conversationId) =>
       _sessions[conversationId]!;
 
@@ -170,6 +198,9 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     List<Map<String, dynamic>> mcpServers = const [],
     DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
+    // No child process is started in this runtime. Release the temporary
+    // provider catalog and its loopback grant as soon as we take ownership.
+    if (resources != null) await resources.close();
     openCalls.add(
       OpenSessionCall(
         conversationId: conversationId,
@@ -193,7 +224,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
       hostConversationId: -_counter,
       sessionId: id,
       isReady: openFailureForCwd != cwd,
-    );
+    )..permissionPolicy = permissionPolicy;
     if (openFailureForCwd == cwd) {
       session.error = '启动失败：无法在模拟环境启动 $executable';
     }

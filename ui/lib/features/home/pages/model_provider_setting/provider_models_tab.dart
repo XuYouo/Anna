@@ -10,6 +10,7 @@ import 'package:ui/services/model_vendor_catalog.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/utils/ui.dart';
+import 'package:ui/widgets/model_identity_label.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/omni_menu.dart';
@@ -994,39 +995,19 @@ class _ProviderModelsTabState extends State<ProviderModelsTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              item.id,
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: visibleInChat
-                                    ? palette.textPrimary
-                                    : palette.textSecondary,
-                                height: 1.25,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (showSubtitleId) ...[
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                displayTitle,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: palette.textTertiary,
-                                  height: 1.2,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ],
+                      ModelIdentityLabel(
+                        modelId: item.id,
+                        ownedBy: item.model.ownedBy,
+                        providerId: item.model.modelsDevProviderId,
+                        subtitle: showSubtitleId ? displayTitle : null,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: visibleInChat
+                              ? palette.textPrimary
+                              : palette.textSecondary,
+                          height: 1.25,
+                        ),
                       ),
                       if (chips.isNotEmpty) ...[
                         const SizedBox(height: 5),
@@ -1643,26 +1624,17 @@ class _ModelDetailSheetState extends State<_ModelDetailSheet> {
       title: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  model.displayName.trim().isNotEmpty
-                      ? model.displayName.trim()
-                      : model.id,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  model.id,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: palette.textSecondary,
-                  ),
-                ),
-              ],
+            child: ModelIdentityLabel(
+              modelId: model.id,
+              displayName: model.displayName,
+              ownedBy: model.ownedBy,
+              providerId: model.modelsDevProviderId,
+              iconSize: 21,
+              subtitle:
+                  model.displayName.trim().isNotEmpty &&
+                      model.displayName.trim() != model.id
+                  ? model.id
+                  : null,
             ),
           ),
           IconButton(
