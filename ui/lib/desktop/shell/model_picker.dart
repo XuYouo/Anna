@@ -323,7 +323,7 @@ class _ModelMenuState extends State<_ModelMenu> {
   late String _group = widget.presetId;
   int? _highlight;
   bool _choosingMode = false;
-  static const _rowExtent = 46.0;
+  static const _rowExtent = 42.0;
   static const _favorites = '*';
   bool get _locked =>
       widget.readOnly ||
@@ -651,7 +651,6 @@ class _ModelMenuState extends State<_ModelMenu> {
         : available
         ? palette.textPrimary
         : palette.textTertiary;
-    final showId = model.id != model.name;
     return MouseRegion(
       onEnter: (_) {
         if (!focus) setState(() => _highlight = index);
@@ -680,9 +679,7 @@ class _ModelMenuState extends State<_ModelMenu> {
                         fallbackAgentId: p.id,
                         subtitle:
                             _group == _favorites || _search.text.isNotEmpty
-                            ? '${p.name} · ${model.id}'
-                            : showId
-                            ? model.id
+                            ? p.name
                             : null,
                         style: TextStyle(
                           fontSize: 13.5,

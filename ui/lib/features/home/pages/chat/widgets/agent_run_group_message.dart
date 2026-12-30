@@ -219,6 +219,9 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
       widget.group.processMessagesOldestFirst,
     );
 
+    final headerTextScale = (widget.appearanceConfig.chatTextSize / 15.0)
+        .clamp(0.85, 1.45)
+        .toDouble();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -235,6 +238,7 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
             finishedAt: widget.group.finishedAt,
             activeToolLabel: _activeToolLabel(context),
             expanded: _effectiveExpanded,
+            textScale: headerTextScale,
             onToggleExpanded: widget.group.isRunning || !hasFoldableHistory
                 ? null
                 : _showDetails,
@@ -266,10 +270,10 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
             // Requests keep their original response/outcome in chat. The
             // read-only history sheet must never become an approval owner.
             _buildVisibleMessageBubble(segment.message)
-          else if (isAgentPlanMessage(segment.message))
-            // ACP plans are mutable state snapshots. Do not put them behind
-            // the completed-run fold; the same card id is refreshed for each
-            // plan_update and remains visible as the current plan.
+          else if (isPersistentAgentPlanMessage(segment.message))
+            // Turn-level ACP plans are mutable state snapshots. Keep them
+            // outside the completed-run fold so later plan_update events
+            // refresh the same card in place.
             _buildPersistentPlanSection(segment.message)
           else if (segment.message.id != primaryVisibleMessageId)
             _buildAnimatedHistoricalTextSection(segment.message)
@@ -386,7 +390,7 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
           padding: padding,
           child: ClipRect(
             child: Align(
-              alignment: Alignment.topCenter,
+              alignment: Alignment.topLeft,
               heightFactor: sizeFactor,
               child: Transform.translate(
                 offset: Offset(0, _lift.value),
@@ -446,6 +450,9 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
       if (!widget.useAcpPresentation || !isAgentToolSummaryMessage(message)) {
         return false;
       }
+      // Keep plan/steps tool calls visible as standalone checklists while the
+      // turn is running rather than collapsing them inside a generic tool group.
+      if (isAgentPlanMessage(message)) return false;
       if (!desktop) return true;
       // Compaction marks a context boundary even after the call finishes.
       // Keep the batches on either side independently expandable.
@@ -485,6 +492,9 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
                     groupKey: groupKey,
                     messages: toolMessages,
                     expanded: choices['group:$groupKey'] ?? false,
+                    textScale: (widget.appearanceConfig.chatTextSize / 15.0)
+                        .clamp(0.85, 1.45)
+                        .toDouble(),
                     onToggle: () => toggle('group:$groupKey'),
                   )
                 : _AgentToolCallGroup(
@@ -514,9 +524,10 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
     String? firstThinkingMessageId,
   }) {
     final hideAvatar =
-        firstThinkingMessageId != null &&
-        message.id == firstThinkingMessageId &&
-        (widget.useAcpPresentation || !widget.group.isRunning);
+        widget.useAcpPresentation ||
+        (firstThinkingMessageId != null &&
+            message.id == firstThinkingMessageId &&
+            !widget.group.isRunning);
     return MessageBubble(
       allowSpeechProvider: true,
       key: ValueKey('agent-run-${widget.group.taskId}-${message.id}'),

@@ -193,6 +193,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool sidebarCollapsed = false;
   bool workspacePanelOpen = false;
   double workspacePanelWidth = 420;
+  double chatFontSize = DesktopPreferences.defaultChatFontSize;
+  double chatContentWidth = DesktopPreferences.defaultChatContentWidth;
   bool sendWithEnter = true;
   bool composerMarkdown = true;
   bool generateApiTitles = true;
@@ -354,6 +356,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
     sidebarCollapsed = prefs.sidebarCollapsed;
     workspacePanelOpen = prefs.workspacePanelOpen;
     workspacePanelWidth = prefs.workspacePanelWidth.clamp(370.0, 520.0);
+    chatFontSize = prefs.chatFontSize
+        .clamp(
+          DesktopPreferences.minChatFontSize,
+          DesktopPreferences.maxChatFontSize,
+        )
+        .toDouble();
+    chatContentWidth = prefs.chatContentWidth
+        .clamp(
+          DesktopPreferences.minChatContentWidth,
+          DesktopPreferences.maxChatContentWidth,
+        )
+        .toDouble();
     sendWithEnter = prefs.sendWithEnter;
     composerMarkdown = prefs.composerMarkdown;
     generateApiTitles = prefs.generateApiTitles;
@@ -480,6 +494,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
       sidebarCollapsed: sidebarCollapsed,
       workspacePanelOpen: workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth,
+      chatFontSize: chatFontSize,
+      chatContentWidth: chatContentWidth,
       selectedConversationId: selectedConversationId,
       newChatProject: selectedConversationId == null ? _newChatCwd ?? '' : null,
       defaultPresetId: defaultPresetId,
@@ -917,6 +933,32 @@ class DesktopWorkbenchController extends ChangeNotifier {
     sendWithEnter = value;
     _persistPreferences();
     notifyListeners();
+  }
+
+  void setChatFontSize(double value) {
+    final next = value
+        .clamp(
+          DesktopPreferences.minChatFontSize,
+          DesktopPreferences.maxChatFontSize,
+        )
+        .toDouble();
+    if ((next - chatFontSize).abs() < 0.01) return;
+    chatFontSize = next;
+    _persistPreferences();
+    _changed();
+  }
+
+  void setChatContentWidth(double value) {
+    final next = value
+        .clamp(
+          DesktopPreferences.minChatContentWidth,
+          DesktopPreferences.maxChatContentWidth,
+        )
+        .toDouble();
+    if ((next - chatContentWidth).abs() < 0.5) return;
+    chatContentWidth = next;
+    _persistPreferences();
+    _changed();
   }
 
   void setComposerMarkdown(bool value) {

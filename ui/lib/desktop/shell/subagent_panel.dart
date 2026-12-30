@@ -112,117 +112,19 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
       }
       return;
     }
-    final tabs = _agentTabs.putIfAbsent(root, () => []);
-    if (!tabs.contains(target)) tabs.add(target);
-    if (native == null && !isIndex) {
-      _revealSide(target.owner);
-    } else {
-      _updateAgentPanel(() => _subagentPanels[root] = target);
-      controller.hideRelated();
-      _showPaneIndex(2);
-    }
+    final rootRecord = controller.recordById(root);
+    if (rootRecord == null) return;
+    _selectRightPaneTab(rootRecord, rootRecord.cwd, _RightPaneTab.agent(target));
   }
-
-  List<_AgentRef> _tabsFor(String root) => [
-    for (final tab in _agentTabs[root] ?? const <_AgentRef>[])
-      if (controller.recordById(tab.owner)?.archived == false &&
-          (tab.nativeKey == null ||
-              controller.nativeThread(tab.owner, tab.nativeKey!) != null))
-        tab,
-  ];
 
   void _closeAgentTab(String root, _AgentRef target) {
-    final active = controller.sideConversation?.id;
-    final selected =
-        target.nativeKey == null && target.owner == active ||
-        _subagentPanels[root] == target;
-    _updateAgentPanel(() => _agentTabs[root]?.remove(target));
-    if (!selected) return;
-    final other = _tabsFor(root).lastOrNull;
-    if (other != null) {
-      _openAgent(other, main: false);
-    } else {
-      _subagentPanels.remove(root);
-      controller.hideRelated(revealWorkspace: false);
-      _showPaneIndex(1);
-    }
-  }
-
-  Widget _withAgentTabs(
-    DesktopConversationRecord root,
-    _AgentRef selected,
-    Widget content,
-  ) {
-    final tabs = _tabsFor(root.id);
-    if (tabs.length <= 1) return content;
-    final p = context.omniPalette;
-    return ColoredBox(
-      color: p.pageBackground,
-      child: Column(
-        children: [
-          SizedBox(
-            height: 34,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              children: [
-                for (final tab in tabs)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Material(
-                      color: tab == selected
-                          ? p.surfaceSecondary
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(7),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              minimumSize: Size.zero,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              foregroundColor: tab == selected
-                                  ? p.textPrimary
-                                  : p.textSecondary,
-                            ),
-                            onPressed: () => _openAgent(tab, main: false),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 130),
-                              child: Text(
-                                tab.nativeKey != null
-                                    ? controller
-                                          .nativeThread(
-                                            tab.owner,
-                                            tab.nativeKey!,
-                                          )!
-                                          .title
-                                    : tab.owner == root.id
-                                    ? '子智能体'
-                                    : controller.recordById(tab.owner)!.title,
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ),
-                          DesktopToolbarIconButton(
-                            icon: LucideIcons.x,
-                            size: 22,
-                            iconSize: 12,
-                            tooltip: '关闭标签页',
-                            onPressed: () => _closeAgentTab(root.id, tab),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(child: content),
-        ],
+    final rootRecord = controller.recordById(root);
+    if (rootRecord == null) return;
+    unawaited(
+      _closeRightPaneTab(
+        rootRecord,
+        rootRecord.cwd,
+        _RightPaneTab.agent(target),
       ),
     );
   }
@@ -273,54 +175,53 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
     );
   }
 
-  Widget _agentList(DesktopConversationRecord root) {
+  Widget _agentList(
+    DesktopConversationRecord root, {
+    bool showHeader = true,
+  }) {
     final rows = _AgentRowData.collect(controller, root.id);
     final p = context.omniPalette;
     return ColoredBox(
       color: p.pageBackground,
       child: Column(
         children: [
-          DesktopWindowDragArea(
-            child: SizedBox(
-              height: kDesktopTopBarHeight,
-              child: Row(
-                children: [
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text(
-                      '子智能体 · ${rows.length}',
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+          if (showHeader)
+            DesktopWindowDragArea(
+              child: SizedBox(
+                height: kDesktopTopBarHeight,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        '子智能体 · ${rows.length}',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  if (controller.isThreadOccupied(root.id) ||
-                      rows.any((a) => a.native == null && a.running))
+                    if (controller.isThreadOccupied(root.id) ||
+                        rows.any((a) => a.native == null && a.running))
+                      DesktopToolbarIconButton(
+                        icon: LucideIcons.square,
+                        tooltip: '停止父任务和委派任务',
+                        onPressed: () => unawaited(controller.cancel(root.id)),
+                      ),
                     DesktopToolbarIconButton(
-                      icon: LucideIcons.square,
-                      tooltip: '停止父任务和委派任务',
-                      onPressed: () => unawaited(controller.cancel(root.id)),
+                      icon: LucideIcons.x,
+                      tooltip: '关闭子智能体列表',
+                      onPressed: () => _closeAgentTab(root.id, (
+                        owner: root.id,
+                        nativeKey: null,
+                      )),
                     ),
-                  DesktopToolbarIconButton(
-                    icon: LucideIcons.folderOpen,
-                    tooltip: '切回工作区',
-                    onPressed: () => _presentWorkspace(_workspaceTab.value),
-                  ),
-                  DesktopToolbarIconButton(
-                    icon: LucideIcons.x,
-                    tooltip: '关闭子智能体列表',
-                    onPressed: () => _closeAgentTab(root.id, (
-                      owner: root.id,
-                      nativeKey: null,
-                    )),
-                  ),
-                  const SizedBox(width: 8),
-                ],
+                    const SizedBox(width: 8),
+                  ],
+                ),
               ),
             ),
-          ),
           Expanded(
             child: rows.isEmpty
                 ? Center(
@@ -331,7 +232,10 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
                   )
                 : ListView.builder(
                     key: ValueKey('agent-list-${root.id}'),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
                     itemCount: rows.length,
                     itemBuilder: (_, i) =>
                         _AgentItem(rows[i], _openAgent, expanded: true),
@@ -376,10 +280,12 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
         .firstOrNull;
     final approval = controller.approvalFor(owner, request: request);
     final p = context.omniPalette;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return OmniContentWidth(
+      maxWidth: controller.chatContentWidth,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         if ((source != null && only == null) || requests.length > 1)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 19),
@@ -442,6 +348,7 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
             ),
           ),
       ],
+      ),
     );
   }
 
@@ -450,6 +357,7 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
     DesktopNativeThread? view, {
     required bool main,
     bool leftHidden = false,
+    bool showHeader = true,
   }) {
     final owner = controller.recordById(target.owner)!;
     final root = controller.selectedConversationId!;
@@ -508,126 +416,124 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DesktopWindowDragArea(
-            child: SizedBox(
-              height: kDesktopTopBarHeight,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width:
-                        main &&
-                            leftHidden &&
-                            DesktopWindowChrome
-                                .instance
-                                .hasIntegratedTrafficLights
-                        ? kDesktopTrafficLightInset + 6
-                        : 8,
-                  ),
-                  if (main || parent != null || owner.id != root)
-                    DesktopToolbarIconButton(
-                      key: ValueKey('native-back-$main'),
-                      icon: LucideIcons.arrowLeft,
-                      tooltip: '回到上级会话',
-                      onPressed: back,
+          if (showHeader)
+            DesktopWindowDragArea(
+              child: SizedBox(
+                height: kDesktopTopBarHeight,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width:
+                          main &&
+                              leftHidden &&
+                              DesktopWindowChrome
+                                  .instance
+                                  .hasIntegratedTrafficLights
+                          ? kDesktopTrafficLightInset + 6
+                          : 8,
                     ),
-                  if (view == null)
-                    const Icon(LucideIcons.monitor, size: 16)
-                  else
-                    AgentBrandIcon(agentId: view.providerId, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Tooltip(
-                      message: row.title,
-                      child: Text(
-                        row.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
+                    if (main || parent != null || owner.id != root)
+                      DesktopToolbarIconButton(
+                        key: ValueKey('native-back-$main'),
+                        icon: LucideIcons.arrowLeft,
+                        tooltip: '回到上级会话',
+                        onPressed: back,
+                      ),
+                    if (view == null)
+                      const Icon(LucideIcons.monitor, size: 16)
+                    else
+                      AgentBrandIcon(agentId: view.providerId, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Tooltip(
+                        message: row.title,
+                        child: Text(
+                          row.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (row.canStop)
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.square,
-                      tooltip: '停止子智能体',
-                      onPressed: row.stop,
-                    ),
-                  if (main)
-                    PopupMenuButton<String>(
-                      key: const ValueKey('native-agent-menu'),
-                      tooltip: '子智能体操作',
-                      icon: const Icon(LucideIcons.ellipsis, size: 17),
-                      itemBuilder: (_) => [
-                        if (view != null || upstream != null)
-                          const PopupMenuItem(
-                            value: 'side',
-                            child: Text('移到右侧面板'),
+                    if (row.canStop)
+                      DesktopToolbarIconButton(
+                        icon: LucideIcons.square,
+                        tooltip: '停止子智能体',
+                        onPressed: row.stop,
+                      ),
+                    if (main)
+                      PopupMenuButton<String>(
+                        key: const ValueKey('native-agent-menu'),
+                        tooltip: '子智能体操作',
+                        icon: const Icon(LucideIcons.ellipsis, size: 17),
+                        itemBuilder: (_) => [
+                          if (view != null || upstream != null)
+                            const PopupMenuItem(
+                              value: 'side',
+                              child: Text('移到右侧面板'),
+                            ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            enabled: !row.canStop && !row.running && !row.pending,
+                            child: const Text('删除子智能体'),
                           ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          enabled: !row.canStop && !row.running && !row.pending,
-                          child: const Text('删除子智能体'),
-                        ),
-                      ],
-                      onSelected: (value) async {
-                        if (value == 'side') {
-                          _showChatPane();
-                          if (view == null && upstream != null) {
-                            controller.selectConversation(upstream.id);
+                        ],
+                        onSelected: (value) async {
+                          if (value == 'side') {
+                            _showChatPane();
+                            if (view == null && upstream != null) {
+                              controller.selectConversation(upstream.id);
+                            }
+                            _openAgent(target, main: false);
+                          } else if (view == null) {
+                            await _confirmDeleteConversation(owner.id);
+                          } else if (await confirmWorkbenchAction(
+                                context,
+                                title: '删除本地子智能体记录？',
+                                message: '将移除「${row.title}」及其下级的本地时间线。父会话仍会保留。',
+                                action: '删除',
+                                destructive: true,
+                              ) &&
+                              mounted) {
+                            if (controller.removeNativeThread(
+                              owner.id,
+                              view.key,
+                            )) {
+                              _rightPaneTabs[root]?.remove(
+                                _RightPaneTab.agent(target),
+                              );
+                              back();
+                            } else {
+                              _showSnack('请先处理待确认请求或等待子任务结束');
+                            }
                           }
-                          _openAgent(target, main: false);
-                        } else if (view == null) {
-                          await _confirmDeleteConversation(owner.id);
-                        } else if (await confirmWorkbenchAction(
-                              context,
-                              title: '删除本地子智能体记录？',
-                              message: '将移除「${row.title}」及其下级的本地时间线。父会话仍会保留。',
-                              action: '删除',
-                              destructive: true,
-                            ) &&
-                            mounted) {
-                          if (controller.removeNativeThread(
-                            owner.id,
-                            view.key,
-                          )) {
-                            _agentTabs[root]?.remove(target);
-                            back();
-                          } else {
-                            _showSnack('请先处理待确认请求或等待子任务结束');
-                          }
-                        }
-                      },
-                    )
-                  else ...[
-                    DesktopToolbarIconButton(
-                      key: const ValueKey('native-open-main'),
-                      icon: LucideIcons.maximize2,
-                      tooltip: '在主区域打开',
-                      onPressed: () => _openAgent(target, main: true),
-                    ),
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.folderOpen,
-                      tooltip: '切回工作区',
-                      onPressed: () => _presentWorkspace(_workspaceTab.value),
-                    ),
-                    DesktopToolbarIconButton(
-                      key: const ValueKey('native-close-side'),
-                      icon: LucideIcons.x,
-                      tooltip: '收起子智能体',
-                      onPressed: () => _closeAgentTab(root, target),
-                    ),
+                        },
+                      )
+                    else ...[
+                      DesktopToolbarIconButton(
+                        key: const ValueKey('native-open-main'),
+                        icon: LucideIcons.maximize2,
+                        tooltip: '在主区域打开',
+                        onPressed: () => _openAgent(target, main: true),
+                      ),
+                      DesktopToolbarIconButton(
+                        key: const ValueKey('native-close-side'),
+                        icon: LucideIcons.x,
+                        tooltip: '收起子智能体',
+                        onPressed: () => _closeAgentTab(root, target),
+                      ),
+                    ],
+                    const SizedBox(width: 7),
                   ],
-                  const SizedBox(width: 7),
-                ],
+                ),
               ),
             ),
-          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
+            padding: EdgeInsets.fromLTRB(18, showHeader ? 0 : 8, 18, 6),
             child: Text(
               '${row.details} · ${row.status}',
               style: TextStyle(fontSize: 12, color: p.textSecondary),
@@ -781,6 +687,9 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
         onBeforeTaskExecute: () async {},
         showEmptyGreeting: false,
         useAcpPresentation: true,
+        appearanceConfig: AppBackgroundService.current.copyWith(
+          chatTextSize: row.controller.chatFontSize,
+        ),
         activeAcpAgentId: row.agent,
         activeAgentTurnIds: {
           if (row.running)
@@ -789,7 +698,7 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
                 : child.transcript.activeRunId),
         },
         messageDecorator: (message, body) => OmniContentWidth(
-          maxWidth: DesktopComposer.maxContentWidth,
+          maxWidth: row.controller.chatContentWidth,
           child: message?.content?['sessionMessage'] == true && child != null
               ? _directedMessage(message!, child)
               : body,
@@ -852,7 +761,7 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
               child: SelectableText(
                 message.text!,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: widget.row.controller.chatFontSize,
                   height: 1.5,
                   color: p.textPrimary,
                 ),

@@ -681,4 +681,109 @@ void main() {
     expect(find.text('解析 --steps 参数'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('agent 完成后自动折叠历史 trace 时同步隐藏多个 Run update_steps 卡片', (
+    tester,
+  ) async {
+    final runtime = ChatConversationRuntimeState(
+      conversationId: 78,
+      mode: kChatRuntimeModeAgent,
+    );
+    addTearDown(runtime.dispose);
+    const reducer = AgentEventReducer();
+    for (var i = 1; i <= 3; i++) {
+      reducer.reduce(
+        runtime: runtime,
+        event: {
+          'method': 'session/update',
+          'turnId': 'turn-update-steps',
+          'params': {
+            'sessionId': 'sess-update-steps',
+            'update': {
+              'sessionUpdate': 'tool_call',
+              'toolCallId': 'update-steps-$i',
+              'title': 'Run update_steps',
+              'kind': 'other',
+              'status': 'completed',
+              'rawInput': {
+                'steps': [
+                  {'title': '步骤一', 'status': 'done'},
+                  {
+                    'title': '步骤二',
+                    'status': i == 3 ? 'done' : 'in_progress',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      );
+    }
+
+    reducer.reduce(
+      runtime: runtime,
+      event: {
+        'method': 'session/update',
+        'turnId': 'turn-update-steps',
+        'params': {
+          'sessionId': 'sess-update-steps',
+          'update': {
+            'sessionUpdate': 'agent_message_chunk',
+            'content': {'type': 'text', 'text': '这是最终正式回答。'},
+          },
+        },
+      },
+    );
+    final messages = <ChatMessageModel>[
+      ...runtime.messages,
+      ChatMessageModel.userMessage('帮我修复', id: 'u-update-steps'),
+    ];
+
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Widget buildList({required Set<String> activeTurns}) {
+      return MaterialApp(
+        theme: AppTheme.darkTheme.copyWith(platform: TargetPlatform.macOS),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('zh'),
+        home: Scaffold(
+          body: SizedBox(
+            height: 600,
+            width: 640,
+            child: ChatMessageList(
+              messages: messages,
+              scrollController: scroll,
+              activeAgentTurnIds: activeTurns,
+              onBeforeTaskExecute: () async {},
+              useAcpPresentation: true,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // While running: update_steps cards display live as plan checklists.
+    await tester.pumpWidget(buildList(activeTurns: const {'turn-update-steps'}));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('执行计划'), findsNWidgets(3));
+    expect(find.text('Run update_steps'), findsNothing);
+
+    // Once completed: trace auto-collapses and hides all Run update_steps cards,
+    // leaving only the summary header and final answer.
+    await tester.pumpWidget(buildList(activeTurns: const <String>{}));
+    await tester.pumpAndSettle();
+    expect(find.text('执行计划'), findsNothing);
+    expect(find.text('Run update_steps'), findsNothing);
+    expect(find.textContaining('这是最终正式回答', findRichText: true), findsOneWidget);
+
+    // Tapping the folded header still opens the trace sheet containing them.
+    await tester.tap(
+      find.byKey(const ValueKey('agent-run-summary-turn-update-steps')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('执行计划'), findsNWidgets(3));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

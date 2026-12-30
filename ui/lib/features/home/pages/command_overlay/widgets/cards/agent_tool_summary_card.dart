@@ -351,6 +351,8 @@ class _AgentPlanCardState extends State<_AgentPlanCard> {
             lowerTitle == 'agent.plan' ||
             lowerTitle == 'agent.tool' ||
             lowerTitle == 'update_plan' ||
+            lowerTitle == 'update_steps' ||
+            lowerTitle == 'run update_steps' ||
             lowerTitle == 'todowrite' ||
             lowerTitle == 'todo_write' ||
             rawTitle == '任务计划' ||
@@ -366,18 +368,13 @@ class _AgentPlanCardState extends State<_AgentPlanCard> {
       alpha: isDark ? 0.06 : 0.04,
     );
 
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: math.min(680, MediaQuery.sizeOf(context).width * 0.92),
-        ),
-        child: Container(
-          key: ValueKey(
-            'agent-plan-card-${cardData['planId'] ?? cardData['cardId'] ?? cardData['toolCallId'] ?? 'plan'}',
-          ),
-          margin: const EdgeInsets.only(top: 6, bottom: 6),
-          decoration: BoxDecoration(
+    return Container(
+      key: ValueKey(
+        'agent-plan-card-${cardData['planId'] ?? cardData['cardId'] ?? cardData['toolCallId'] ?? 'plan'}',
+      ),
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 6, bottom: 6),
+      decoration: BoxDecoration(
             color: isDark
                 ? palette.surfaceSecondary.withValues(alpha: 0.56)
                 : palette.surfaceSecondary.withValues(alpha: 0.72),
@@ -541,8 +538,6 @@ class _AgentPlanCardState extends State<_AgentPlanCard> {
                 ),
             ],
           ),
-        ),
-      ),
     );
   }
 }

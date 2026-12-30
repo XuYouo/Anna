@@ -307,13 +307,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     }
   }
 
-  void _revealSide(String id) {
-    _subagentPanels.remove(controller.selectedConversationId);
-    controller.showRelated(id);
-    _showPaneIndex(2);
-    _focusThread(id);
-  }
-
   void _selectMain(String id) {
     _showChatPane();
     controller.selectConversation(id);
@@ -327,18 +320,30 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       _showSnack('请先选择项目，或发送消息创建独立目录');
       return;
     }
-    _workspaceTab.value = tab;
-    _subagentPanels.remove(controller.selectedConversationId);
-    controller.hideRelated();
-    _showPaneIndex(2);
+    final record = controller.selectedConversation;
+    final cwd = record?.cwd ?? controller.newChatCwd;
+    if (cwd == null) return;
+    if (tab == 2) {
+      if (launchDesktopPty != null) {
+        final existing = _terminals.current(cwd) ?? _terminals.tabs(cwd).lastOrNull;
+        if (existing != null) {
+          _selectRightPaneTab(record, cwd, _RightPaneTab.terminal(existing.id));
+        } else {
+          _openNewTerminalTab(record, cwd);
+        }
+      } else {
+        _selectRightPaneTab(record, cwd, _RightPaneTab.commandTerminal);
+      }
+      return;
+    }
+    _selectRightPaneTab(
+      record,
+      cwd,
+      tab == 1 ? _RightPaneTab.git : _RightPaneTab.files,
+    );
   }
 
   void _toggleFiles() {
-    if (controller.sideConversation != null ||
-        _subagentPanels.containsKey(controller.selectedConversationId)) {
-      _presentWorkspace(_workspaceTab.value);
-      return;
-    }
     _toggleRightPaneUser();
   }
 
@@ -454,134 +459,623 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     }
   }
 
-  Widget _workspaceContent(DesktopConversationRecord? record) {
+  String _rightPaneScope(DesktopConversationRecord? record) =>
+      record?.id ?? _homeDraftKey;
+
+  List<_RightPaneTab> _liveRightPaneTabs(
+    DesktopConversationRecord? record,
+    String cwd,
+  ) {
+    final scope = _rightPaneScope(record);
+    final stored = _rightPaneTabs.putIfAbsent(scope, () => [
+      _RightPaneTab.files,
+      _RightPaneTab.git,
+    ]);
+    final live = <_RightPaneTab>[];
+    for (final tab in stored) {
+      final valid = switch (tab.kind) {
+        _RightPaneTabKind.files ||
+        _RightPaneTabKind.git ||
+        _RightPaneTabKind.commandTerminal => true,
+        _RightPaneTabKind.terminal =>
+          _terminals.byId(cwd, tab.terminalId!) != null,
+        _RightPaneTabKind.agent =>
+          record != null &&
+              controller.recordById(tab.agent!.owner)?.archived == false &&
+              (tab.agent!.nativeKey == null ||
+                  controller.nativeThread(
+                        tab.agent!.owner,
+                        tab.agent!.nativeKey!,
+                      ) !=
+                      null),
+      };
+      if (valid && !live.contains(tab)) live.add(tab);
+    }
+    for (final session in _terminals.tabs(cwd)) {
+      final tab = _RightPaneTab.terminal(session.id);
+      if (!live.contains(tab)) live.add(tab);
+    }
     if (record != null) {
-      final panel = _subagentPanels[record.id];
       final side = controller.sideConversation;
-      if (panel != null && side == null) {
-        final native = panel.nativeKey == null
-            ? null
-            : controller.nativeThread(panel.owner, panel.nativeKey!);
-        final view = native == null
-            ? _agentList(record)
-            : _readOnlyAgentView(panel, native, main: false);
-        return _withAgentTabs(record, panel, view);
-      }
       if (side != null) {
-        final target = (owner: side.id, nativeKey: null);
-        return _withAgentTabs(
-          record,
-          target,
-          side.thread.linked
-              ? _readOnlyAgentView(target, null, main: false)
-              : _ordinaryWorkspace(record),
-        );
+        final tab = _RightPaneTab.agent((owner: side.id, nativeKey: null));
+        if (!live.contains(tab)) live.add(tab);
+      }
+      final panel = _subagentPanels[record.id];
+      if (panel != null &&
+          controller.recordById(panel.owner)?.archived == false &&
+          (panel.nativeKey == null ||
+              controller.nativeThread(panel.owner, panel.nativeKey!) != null)) {
+        final tab = _RightPaneTab.agent(panel);
+        if (!live.contains(tab)) live.add(tab);
       }
     }
-    return _ordinaryWorkspace(record);
+    if (live.isEmpty) {
+      live.addAll(const [_RightPaneTab.files, _RightPaneTab.git]);
+    }
+    stored
+      ..clear()
+      ..addAll(live);
+    return live;
   }
 
-  Widget _ordinaryWorkspace(DesktopConversationRecord? record) {
+  _RightPaneTab _resolveActiveRightTab(
+    DesktopConversationRecord? record,
+    String cwd,
+    List<_RightPaneTab> tabs,
+  ) {
+    final scope = _rightPaneScope(record);
+    final sideId = record == null ? null : controller.sideConversation?.id;
+    final previousSideId = _lastKnownSideIds[scope];
+    if (sideId != previousSideId) {
+      _lastKnownSideIds[scope] = sideId;
+      if (sideId != null) {
+        final sideTab = _RightPaneTab.agent((owner: sideId, nativeKey: null));
+        if (tabs.contains(sideTab)) {
+          _activeRightTabs[scope] = sideTab;
+          return sideTab;
+        }
+      }
+    }
+    final active = _activeRightTabs[scope];
+    if (active != null && tabs.contains(active)) {
+      return active;
+    }
+    if (record != null) {
+      final panel = _subagentPanels[record.id];
+      if (panel != null) {
+        final panelTab = _RightPaneTab.agent(panel);
+        if (tabs.contains(panelTab)) {
+          _activeRightTabs[scope] = panelTab;
+          return panelTab;
+        }
+      }
+      if (sideId != null) {
+        final sideTab = _RightPaneTab.agent((owner: sideId, nativeKey: null));
+        if (tabs.contains(sideTab)) {
+          _activeRightTabs[scope] = sideTab;
+          return sideTab;
+        }
+      }
+    }
+    final fallback = tabs.first;
+    _activeRightTabs[scope] = fallback;
+    return fallback;
+  }
+
+  void _selectRightPaneTab(
+    DesktopConversationRecord? record,
+    String cwd,
+    _RightPaneTab tab,
+  ) {
+    final scope = _rightPaneScope(record);
+    final tabs = _liveRightPaneTabs(record, cwd);
+    if (!tabs.contains(tab)) {
+      _rightPaneTabs[scope]!.add(tab);
+    }
+    _activeRightTabs[scope] = tab;
+    switch (tab.kind) {
+      case _RightPaneTabKind.files:
+        _workspaceTab.value = 0;
+        if (!controller.workspacePanelOpen) {
+          controller.setWorkspacePanelOpen(true);
+        }
+      case _RightPaneTabKind.git:
+        _workspaceTab.value = 1;
+        if (!controller.workspacePanelOpen) {
+          controller.setWorkspacePanelOpen(true);
+        }
+      case _RightPaneTabKind.commandTerminal:
+        _workspaceTab.value = 2;
+        if (!controller.workspacePanelOpen) {
+          controller.setWorkspacePanelOpen(true);
+        }
+      case _RightPaneTabKind.terminal:
+        _terminals.selectById(cwd, tab.terminalId!);
+        if (!controller.workspacePanelOpen) {
+          controller.setWorkspacePanelOpen(true);
+        }
+      case _RightPaneTabKind.agent:
+        final target = tab.agent!;
+        if (record != null) {
+          final isIndex = target.owner == record.id && target.nativeKey == null;
+          if (target.nativeKey == null && !isIndex) {
+            _subagentPanels.remove(record.id);
+            _lastKnownSideIds[scope] = target.owner;
+            controller.showRelated(target.owner);
+            _focusThread(target.owner);
+          } else {
+            _subagentPanels[record.id] = target;
+            if (!controller.workspacePanelOpen) {
+              controller.setWorkspacePanelOpen(true);
+            }
+          }
+        }
+    }
+    _showPaneIndex(2);
+    _updateAgentPanel(() {});
+  }
+
+  void _openNewTerminalTab(DesktopConversationRecord? record, String cwd) {
+    if (launchDesktopPty != null) {
+      try {
+        final session = _terminals.start(cwd);
+        _selectRightPaneTab(record, cwd, _RightPaneTab.terminal(session.id));
+      } catch (error) {
+        _showSnack('无法启动终端：${workbenchError(error)}');
+      }
+      return;
+    }
+    _selectRightPaneTab(record, cwd, _RightPaneTab.commandTerminal);
+  }
+
+  Future<void> _closeRightPaneTab(
+    DesktopConversationRecord? record,
+    String cwd,
+    _RightPaneTab tab,
+  ) async {
+    final scope = _rightPaneScope(record);
+    if (tab.kind == _RightPaneTabKind.terminal) {
+      final session = _terminals.byId(cwd, tab.terminalId!);
+      if (session != null && session.running) {
+        final confirmed = await confirmWorkbenchAction(
+          context,
+          title: '结束终端？',
+          message: '将关闭当前 shell 和其中运行的前台进程。',
+          action: '结束',
+          destructive: true,
+        );
+        if (!confirmed || !mounted) return;
+      }
+      if (session != null) _terminals.close(session);
+    }
+
+    final tabs = _liveRightPaneTabs(record, cwd);
+    final index = tabs.indexOf(tab);
+    final wasActive = _resolveActiveRightTab(record, cwd, tabs) == tab;
+    final remaining = tabs.where((t) => t != tab).toList();
+    _rightPaneTabs[scope]?.remove(tab);
+
+    if (tab.kind == _RightPaneTabKind.agent && record != null) {
+      final target = tab.agent!;
+      if (_subagentPanels[record.id] == target) {
+        _subagentPanels.remove(record.id);
+      }
+      if (target.nativeKey == null &&
+          controller.sideConversation?.id == target.owner) {
+        _lastKnownSideIds[scope] = null;
+        controller.hideRelated(revealWorkspace: remaining.isNotEmpty);
+      }
+    }
+
+    if (remaining.isEmpty) {
+      _activeRightTabs.remove(scope);
+      _rightPaneTabs.remove(scope);
+      _closeWorkspacePane();
+      return;
+    }
+    if (wasActive) {
+      final next = remaining[(index - 1).clamp(0, remaining.length - 1)];
+      _selectRightPaneTab(record, cwd, next);
+    } else {
+      _updateAgentPanel(() {});
+    }
+  }
+
+  DesktopRightPaneTabSpec _tabSpecFor(
+    DesktopConversationRecord? record,
+    _RightPaneTab tab, {
+    required bool active,
+    required int terminalCount,
+    required int terminalOrdinal,
+  }) {
+    switch (tab.kind) {
+      case _RightPaneTabKind.files:
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: const ValueKey('right-pane-tab-files'),
+          label: '文件',
+          icon: const Icon(LucideIcons.folderOpen),
+        );
+      case _RightPaneTabKind.git:
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: const ValueKey('right-pane-tab-git'),
+          label: 'Git',
+          icon: const Icon(LucideIcons.gitBranch),
+        );
+      case _RightPaneTabKind.commandTerminal:
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: const ValueKey('right-pane-tab-terminal'),
+          label: '终端',
+          icon: const Icon(LucideIcons.terminal),
+        );
+      case _RightPaneTabKind.terminal:
+        final label = terminalCount <= 1 ? '终端' : '终端 $terminalOrdinal';
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: ValueKey('right-pane-tab-terminal-${tab.terminalId}'),
+          label: label,
+          icon: const Icon(LucideIcons.terminal),
+        );
+      case _RightPaneTabKind.agent:
+        final target = tab.agent!;
+        final isIndex = record != null &&
+            target.owner == record.id &&
+            target.nativeKey == null;
+        if (target.nativeKey != null) {
+          final native = controller.nativeThread(
+            target.owner,
+            target.nativeKey!,
+          )!;
+          return DesktopRightPaneTabSpec(
+            id: tab.id,
+            tabKey: ValueKey('right-pane-tab-native-${native.key}'),
+            closeButtonKey: active ? const ValueKey('native-close-side') : null,
+            label: native.title,
+            tooltip: native.title,
+            icon: AgentBrandIcon(agentId: native.providerId, size: 14),
+          );
+        }
+        if (isIndex) {
+          return DesktopRightPaneTabSpec(
+            id: tab.id,
+            tabKey: const ValueKey('right-pane-tab-subagents'),
+            label: '子智能体',
+            icon: const Icon(LucideIcons.network),
+          );
+        }
+        final conv = controller.recordById(target.owner)!;
+        final isReadOnlyLinked = conv.thread.linked;
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: ValueKey('right-pane-tab-side-${conv.id}'),
+          closeButtonKey: active && isReadOnlyLinked
+              ? const ValueKey('native-close-side')
+              : null,
+          label: conv.title,
+          tooltip: '${conv.title}\n${conv.cwd}',
+          icon: isReadOnlyLinked
+              ? const Icon(LucideIcons.monitor)
+              : conv.thread.kind == DesktopThreadKind.delegated
+              ? AgentBrandIcon(agentId: conv.presetId, size: 14)
+              : const Icon(LucideIcons.messagesSquare),
+        );
+    }
+  }
+
+  List<Widget> _trailingActionsForRightTab(
+    DesktopConversationRecord? record,
+    _RightPaneTab active,
+  ) {
+    if (active.kind != _RightPaneTabKind.agent || record == null) {
+      return const <Widget>[];
+    }
+    final target = active.agent!;
+    final isIndex = target.owner == record.id && target.nativeKey == null;
+    if (isIndex) {
+      final rows = _AgentRowData.collect(controller, record.id);
+      if (controller.isThreadOccupied(record.id) ||
+          rows.any((a) => a.native == null && a.running)) {
+        return [
+          DesktopToolbarIconButton(
+            icon: LucideIcons.square,
+            size: 28,
+            iconSize: 14,
+            tooltip: '停止父任务和委派任务',
+            onPressed: () => unawaited(controller.cancel(record.id)),
+          ),
+        ];
+      }
+      return const <Widget>[];
+    }
+    final owner = controller.recordById(target.owner);
+    if (owner == null) return const <Widget>[];
+    final native = target.nativeKey == null
+        ? null
+        : controller.nativeThread(target.owner, target.nativeKey!);
+    if (native != null || owner.thread.linked) {
+      final row = _AgentRowData(
+        controller,
+        owner,
+        native,
+        0,
+        native?.child.parentTurns ?? owner.thread.parentTurns,
+      );
+      final siblings = controller.nativeThreads(owner.id);
+      final parent = native == null
+          ? null
+          : siblings.where((t) => t.isParentOf(native)).firstOrNull;
+      return [
+        if (parent != null || owner.id != record.id)
+          DesktopToolbarIconButton(
+            key: const ValueKey('native-back-false'),
+            icon: LucideIcons.arrowLeft,
+            size: 28,
+            iconSize: 14,
+            tooltip: '回到上级会话',
+            onPressed: () {
+              if (parent != null) {
+                _openAgent((owner: owner.id, nativeKey: parent.key), main: false);
+              } else {
+                _openAgent((owner: owner.id, nativeKey: null), main: false);
+              }
+            },
+          ),
+        if (row.canStop)
+          DesktopToolbarIconButton(
+            icon: LucideIcons.square,
+            size: 28,
+            iconSize: 14,
+            tooltip: '停止子智能体',
+            onPressed: row.stop,
+          ),
+        DesktopToolbarIconButton(
+          key: const ValueKey('native-open-main'),
+          icon: LucideIcons.maximize2,
+          size: 28,
+          iconSize: 14,
+          tooltip: '在主区域打开',
+          onPressed: () => _openAgent(target, main: true),
+        ),
+      ];
+    }
+    return [
+      DesktopToolbarIconButton(
+        key: const ValueKey('bring-side-result'),
+        icon: LucideIcons.cornerDownLeft,
+        size: 28,
+        iconSize: 14,
+        tooltip: '把最新回复带回主对话草稿',
+        onPressed:
+            controller.resultFor(owner.id) == null ||
+                controller.isThreadOccupied(owner.id)
+            ? null
+            : () {
+                if (controller.bringResultToParent(owner.id)) {
+                  _rightPaneTabs[record.id]?.remove(active);
+                  _activeRightTabs.remove(record.id);
+                  _lastKnownSideIds[record.id] = null;
+                  _showPaneIndex(1);
+                  _focusThread(record.id);
+                }
+              },
+      ),
+      DesktopToolbarIconButton(
+        icon: LucideIcons.maximize2,
+        size: 28,
+        iconSize: 14,
+        tooltip: '在主区域打开',
+        onPressed: () => _selectMain(owner.id),
+      ),
+    ];
+  }
+
+  Widget _workspaceContent(
+    DesktopConversationRecord? record, {
+    bool narrow = false,
+  }) {
     final cwd = record?.cwd ?? controller.newChatCwd;
     if (cwd == null) return const SizedBox.shrink();
     final inputId = record?.id ?? _homeDraftKey;
-    final side = controller.sideConversation;
-    if (side == null || record == null) {
-      return WorkspacePanel(
-        key: ValueKey('workspace-panel-$cwd'),
-        cwd: cwd,
-        embedded: true,
-        terminals: _terminals,
-        activeTab: _workspaceTab,
-        guard: _guardWorkspaceMutation,
-        onOpenWorktree: (tree) => _openWorktree(record, tree),
-        onAskAgent: (text) => _appendReviewComment(inputId, text),
-        onAttach: (path) {
-          if ((controller.selectedConversationId ?? _homeDraftKey) != inputId) {
-            return;
-          }
-          controller.addAttachmentPath(inputId, path);
-          _showSnack('已添加文件引用：${desktopFileName(path)}');
+    final tabs = _liveRightPaneTabs(record, cwd);
+    final active = _resolveActiveRightTab(record, cwd, tabs);
+
+    if (active.kind == _RightPaneTabKind.files && _workspaceTab.value != 0) {
+      _workspaceTab.value = 0;
+    } else if (active.kind == _RightPaneTabKind.git &&
+        _workspaceTab.value != 1) {
+      _workspaceTab.value = 1;
+    } else if (active.kind == _RightPaneTabKind.commandTerminal &&
+        _workspaceTab.value != 2) {
+      _workspaceTab.value = 2;
+    }
+
+    final terminalTabs = [
+      for (final tab in tabs)
+        if (tab.kind == _RightPaneTabKind.terminal) tab,
+    ];
+    final specs = <DesktopRightPaneTabSpec>[
+      for (final tab in tabs)
+        _tabSpecFor(
+          record,
+          tab,
+          active: tab == active,
+          terminalCount: terminalTabs.length,
+          terminalOrdinal: terminalTabs.indexOf(tab) + 1,
+        ),
+    ];
+    final addOptions = <DesktopRightPaneAddOption>[
+      DesktopRightPaneAddOption(
+        id: 'terminal',
+        label: '新建终端',
+        icon: LucideIcons.terminal,
+        onSelected: () => _openNewTerminalTab(record, cwd),
+      ),
+      if (record != null)
+        DesktopRightPaneAddOption(
+          id: 'side-chat',
+          label: '新建侧聊',
+          icon: LucideIcons.messagesSquare,
+          onSelected: () => _newRelated(record.id),
+        ),
+      DesktopRightPaneAddOption(
+        id: 'files',
+        label: '文件',
+        icon: LucideIcons.folderOpen,
+        onSelected: () => _selectRightPaneTab(record, cwd, _RightPaneTab.files),
+      ),
+      DesktopRightPaneAddOption(
+        id: 'git',
+        label: 'Git',
+        icon: LucideIcons.gitBranch,
+        onSelected: () => _selectRightPaneTab(record, cwd, _RightPaneTab.git),
+      ),
+    ];
+
+    Widget? narrowLeading;
+    if (narrow) {
+      narrowLeading = ListenableBuilder(
+        listenable: DesktopWindowChrome.instance,
+        builder: (context, _) {
+          final leftPad = DesktopWindowChrome.instance.hasIntegratedTrafficLights
+              ? kDesktopTrafficLightInset - 8.0
+              : 0.0;
+          return Padding(
+            padding: EdgeInsets.only(left: leftPad),
+            child: DesktopToolbarIconButton(
+              icon: LucideIcons.arrowLeft,
+              tooltip: '返回对话',
+              size: 28,
+              iconSize: 15,
+              onPressed: () => _showPaneIndex(1),
+            ),
+          );
         },
-        onClose: _closeWorkspacePane,
       );
     }
+
+    final hasWorkspaceTab = tabs.any(
+      (t) =>
+          t.kind == _RightPaneTabKind.files ||
+          t.kind == _RightPaneTabKind.git ||
+          t.kind == _RightPaneTabKind.commandTerminal,
+    );
+    final workspaceTabActive =
+        active.kind == _RightPaneTabKind.files ||
+        active.kind == _RightPaneTabKind.git ||
+        active.kind == _RightPaneTabKind.commandTerminal;
+    if (workspaceTabActive) {
+      _mountedWorkspaceCwd = cwd;
+    } else if (!hasWorkspaceTab || _mountedWorkspaceCwd != cwd) {
+      _mountedWorkspaceCwd = null;
+    }
+    final keepWorkspaceMounted =
+        hasWorkspaceTab && _mountedWorkspaceCwd == cwd;
+
+    Widget? activeNonWorkspaceBody;
+    switch (active.kind) {
+      case _RightPaneTabKind.files:
+      case _RightPaneTabKind.git:
+      case _RightPaneTabKind.commandTerminal:
+        break;
+      case _RightPaneTabKind.terminal:
+        final session = _terminals.byId(cwd, active.terminalId!)!;
+        activeNonWorkspaceBody = DesktopTerminalView(
+          key: ObjectKey(session),
+          session: session,
+        );
+      case _RightPaneTabKind.agent:
+        final target = active.agent!;
+        final isIndex = record != null &&
+            target.owner == record.id &&
+            target.nativeKey == null;
+        if (isIndex) {
+          activeNonWorkspaceBody = _agentList(record, showHeader: false);
+        } else {
+          final owner = controller.recordById(target.owner)!;
+          final native = target.nativeKey == null
+              ? null
+              : controller.nativeThread(target.owner, target.nativeKey!);
+          if (native != null || owner.thread.linked) {
+            activeNonWorkspaceBody = _readOnlyAgentView(
+              target,
+              native,
+              main: false,
+              showHeader: false,
+            );
+          } else {
+            activeNonWorkspaceBody = _buildChatColumnBody(
+              record: owner,
+              session: controller.runtime.lookup(owner.id),
+              side: true,
+            );
+          }
+        }
+    }
+
+    final body = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (keepWorkspaceMounted)
+          Offstage(
+            offstage: !workspaceTabActive,
+            child: ExcludeFocus(
+              excluding: !workspaceTabActive,
+              child: TickerMode(
+                enabled: workspaceTabActive,
+                child: WorkspacePanel(
+                  key: ValueKey('workspace-panel-$cwd'),
+                  cwd: cwd,
+                  embedded: true,
+                  showChrome: false,
+                  terminals: _terminals,
+                  activeTab: _workspaceTab,
+                  guard: _guardWorkspaceMutation,
+                  onOpenWorktree: (tree) => _openWorktree(record, tree),
+                  onAskAgent: (text) => _appendReviewComment(inputId, text),
+                  onAttach: (path) {
+                    if ((controller.selectedConversationId ?? _homeDraftKey) !=
+                        inputId) {
+                      return;
+                    }
+                    controller.addAttachmentPath(inputId, path);
+                    _showSnack('已添加文件引用：${desktopFileName(path)}');
+                  },
+                  onClose: _closeWorkspacePane,
+                ),
+              ),
+            ),
+          ),
+        ?activeNonWorkspaceBody,
+      ],
+    );
+
     return ColoredBox(
       color: context.omniPalette.pageBackground,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DesktopWindowDragArea(
-            child: SizedBox(
-              height: kDesktopTopBarHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  children: [
-                    if (side.thread.kind == DesktopThreadKind.delegated)
-                      AgentBrandIcon(agentId: side.presetId, size: 15)
-                    else
-                      const Icon(LucideIcons.messagesSquare, size: 15),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Tooltip(
-                        message: '${side.title}\n${side.cwd}',
-                        child: Text(
-                          side.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                    DesktopToolbarIconButton(
-                      key: const ValueKey('bring-side-result'),
-                      icon: LucideIcons.cornerDownLeft,
-                      tooltip: '把最新回复带回主对话草稿',
-                      onPressed:
-                          controller.resultFor(side.id) == null ||
-                              controller.isThreadOccupied(side.id)
-                          ? null
-                          : () {
-                              if (controller.bringResultToParent(side.id)) {
-                                _showPaneIndex(1);
-                                _focusThread(record.id);
-                              }
-                            },
-                    ),
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.maximize2,
-                      tooltip: '在主区域打开',
-                      onPressed: () => _selectMain(side.id),
-                    ),
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.folderOpen,
-                      tooltip: '切回工作区',
-                      onPressed: () => _presentWorkspace(_workspaceTab.value),
-                    ),
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: '收起侧聊',
-                      onPressed: () => _closeAgentTab(record.id, (
-                        owner: side.id,
-                        nativeKey: null,
-                      )),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          DesktopRightPaneTabBar(
+            tabs: specs,
+            activeTabId: active.id,
+            leading: narrowLeading,
+            addOptions: addOptions,
+            trailingActions: _trailingActionsForRightTab(record, active),
+            onSelectTab: (id) {
+              final target = tabs.where((t) => t.id == id).firstOrNull;
+              if (target != null) _selectRightPaneTab(record, cwd, target);
+            },
+            onCloseTab: (id) {
+              final target = tabs.where((t) => t.id == id).firstOrNull;
+              if (target != null) {
+                unawaited(_closeRightPaneTab(record, cwd, target));
+              }
+            },
+            onClosePane: narrow ? null : _closeWorkspacePane,
           ),
-          Expanded(
-            child: _buildChatColumnBody(
-              record: side,
-              session: controller.runtime.lookup(side.id),
-              side: true,
-            ),
-          ),
+          Expanded(child: body),
         ],
       ),
     );

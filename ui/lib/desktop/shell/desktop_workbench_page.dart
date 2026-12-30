@@ -26,6 +26,7 @@ import 'package:ui/desktop/shell/desktop_chat_link.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/shell/desktop_message_item.dart';
+import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
@@ -42,6 +43,7 @@ import 'package:ui/features/home/pages/command_overlay/widgets/cards/desktop_com
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_tool_call_parser.dart';
+import 'package:ui/services/app_background_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
@@ -76,6 +78,43 @@ class DesktopWorkbenchPage extends StatefulWidget {
   State<DesktopWorkbenchPage> createState() => DesktopWorkbenchPageState();
 }
 
+enum _RightPaneTabKind { files, git, commandTerminal, terminal, agent }
+
+class _RightPaneTab {
+  const _RightPaneTab._(this.kind, {this.terminalId, this.agent});
+
+  static const files = _RightPaneTab._(_RightPaneTabKind.files);
+  static const git = _RightPaneTab._(_RightPaneTabKind.git);
+  static const commandTerminal = _RightPaneTab._(
+    _RightPaneTabKind.commandTerminal,
+  );
+
+  factory _RightPaneTab.terminal(int sessionId) =>
+      _RightPaneTab._(_RightPaneTabKind.terminal, terminalId: sessionId);
+
+  factory _RightPaneTab.agent(_AgentRef ref) =>
+      _RightPaneTab._(_RightPaneTabKind.agent, agent: ref);
+
+  final _RightPaneTabKind kind;
+  final int? terminalId;
+  final _AgentRef? agent;
+
+  String get id => switch (kind) {
+    _RightPaneTabKind.files => 'workspace:files',
+    _RightPaneTabKind.git => 'workspace:git',
+    _RightPaneTabKind.commandTerminal => 'workspace:terminal',
+    _RightPaneTabKind.terminal => 'terminal:$terminalId',
+    _RightPaneTabKind.agent =>
+      'agent:${agent!.owner}:${agent!.nativeKey ?? ''}',
+  };
+
+  @override
+  bool operator ==(Object other) => other is _RightPaneTab && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
 class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     with ChatTabletLayout<DesktopWorkbenchPage> {
   final ScrollController _messageScrollController = ScrollController();
@@ -86,7 +125,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   final _terminals = DesktopTerminalPool();
   final _workspaceTab = ValueNotifier<int>(0);
   final _subagentPanels = <String, _AgentRef>{};
-  final _agentTabs = <String, List<_AgentRef>>{};
+  final _rightPaneTabs = <String, List<_RightPaneTab>>{};
+  final _activeRightTabs = <String, _RightPaneTab>{};
+  final _lastKnownSideIds = <String, String?>{};
+  String? _mountedWorkspaceCwd;
   _AgentRef? _mainNative;
   String? _nativeRoot;
   final _requestSelection = <String, DesktopPermissionRequest>{};
@@ -111,6 +153,18 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   String get _homeDraft => controller.draftFor(_homeDraftKey);
   bool get _hasWorkspace =>
       controller.selectedConversation != null || controller.newChatCwd != null;
+  bool get _isSideChatActive {
+    if (!controller.workspacePanelOpen || !_hasWorkspace) return false;
+    final record = controller.selectedConversation;
+    if (record == null) return false;
+    final active = _activeRightTabs[record.id];
+    if (active == null) return controller.sideConversation != null;
+    if (active.kind != _RightPaneTabKind.agent) return false;
+    final target = active.agent!;
+    if (target.nativeKey != null || target.owner == record.id) return false;
+    final owner = controller.recordById(target.owner);
+    return owner != null && !owner.thread.linked;
+  }
   bool _homeActionInFlight = false;
   int _narrowPaneIndex = 1;
   bool _schedulesOpen = false;
@@ -242,6 +296,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       return _proposeSchedule(id, prompt, title: title, timing: timing);
     };
     controller.addListener(_handleControllerChanged);
+    _terminals.addListener(_handleTerminalsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncPanesFromController(initial: true);
     });
@@ -284,6 +339,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       _handleControllerChanged,
     );
     controller.removeListener(_handleControllerChanged);
+    _terminals.removeListener(_handleTerminalsChanged);
     _messageScrollController.dispose();
     _sideFocus.dispose();
     _sideScroll.dispose();
@@ -299,6 +355,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     // Keep the workbench keyboard target alive across tablet pane toggles.
     // The desktop composer has no software keyboard to dismiss.
     if (!_composerFocusNode.hasFocus) _workbenchFocusNode.requestScopeFocus();
+  }
+
+  void _handleTerminalsChanged() {
+    if (mounted) setState(() {});
   }
 
   void _handleControllerChanged() {
@@ -454,7 +514,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         case (LogicalKeyboardKey.keyS, false)
             when node.hasPrimaryFocus &&
                 !_schedulesOpen &&
-                controller.sideConversation == null &&
+                !_isSideChatActive &&
                 _composerKey.currentState != null:
           unawaited(
             _useStash(controller.selectedConversationId ?? _homeDraftKey),
@@ -890,39 +950,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (removed && mounted) _terminals.closeProject(cwd);
   }
 
-  Future<void> _showRenameConversationDialog(String id) async {
-    final record = controller.recordById(id);
-    if (record == null) return;
-    final textController = TextEditingController(text: record.title);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('重命名会话', style: TextStyle(fontSize: 15)),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          key: const ValueKey('header-rename-field'),
-          decoration: const InputDecoration(labelText: '会话名称'),
-          onSubmitted: (v) => Navigator.of(dialogContext).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(textController.text),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (result != null && result.trim().isNotEmpty) {
-      controller.renameConversation(id, result.trim());
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
@@ -1076,11 +1103,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       actions: [
         if (record != null) ...[
           ChatAppBarAction(
-            label: '重命名会话',
-            icon: LucideIcons.pencil,
-            onSelected: (_) => _showRenameConversationDialog(record.id),
-          ),
-          ChatAppBarAction(
             label: '并行派发',
             icon: LucideIcons.layers2,
             onSelected: (_) => _dispatchFromComposer(),
@@ -1107,23 +1129,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               icon: LucideIcons.trash2,
               onSelected: (_) => _confirmDeleteConversation(record.id),
             ),
-        ] else ...[
-          ChatAppBarAction(
-            label: '打开目录',
-            icon: LucideIcons.folderOpen,
-            onSelected: (_) => _openDirectoryFlow(),
-          ),
-          ChatAppBarAction(
-            label: '新建会话',
-            icon: LucideIcons.squarePen,
-            onSelected: (_) => _createConversationFlow(),
-          ),
         ],
-        ChatAppBarAction(
-          label: '手机桥接配对',
-          icon: LucideIcons.smartphone,
-          onSelected: (_) => _openPhoneBridgePage(),
-        ),
         if (controller.phoneBridge.running ||
             controller.phoneBridge.status.phase == PhoneBridgePhase.starting)
           ChatAppBarAction(
@@ -1131,11 +1137,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             icon: LucideIcons.power,
             onSelected: (_) => _closePhoneBridge(),
           ),
-        ChatAppBarAction(
-          label: '工作台设置',
-          icon: LucideIcons.settings,
-          onSelected: (_) => _openSettings(),
-        ),
       ],
     );
   }
@@ -1178,39 +1179,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           leftHidden: true,
         ),
         if (_hasWorkspace)
-          Column(
-            children: [
-              ListenableBuilder(
-                listenable: DesktopWindowChrome.instance,
-                builder: (context, _) {
-                  final leftPad =
-                      DesktopWindowChrome.instance.hasIntegratedTrafficLights
-                      ? kDesktopTrafficLightInset
-                      : 8.0;
-                  return DesktopWindowDragArea(
-                    child: SizedBox(
-                      height: kDesktopTopBarHeight,
-                      child: Padding(
-                        padding: EdgeInsets.only(left: leftPad, right: 8),
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: DesktopToolbarIconButton(
-                            icon: LucideIcons.arrowLeft,
-                            tooltip: '返回对话',
-                            size: 30,
-                            iconSize: 16,
-                            onPressed: () =>
-                                setState(() => _narrowPaneIndex = 1),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              Expanded(child: _workspaceContent(record)),
-            ],
-          )
+          _workspaceContent(record, narrow: true)
         else
           const SizedBox.shrink(),
       ],
@@ -1225,6 +1194,11 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final palette = context.omniPalette;
     final inputId = record?.id ?? _homeDraftKey;
     final cwd = record?.cwd ?? controller.newChatCwd;
+    final contentWidth = controller.chatContentWidth;
+    final appearanceConfig = AppBackgroundService.current.copyWith(
+      chatTextSize: controller.chatFontSize,
+    );
+    final composerFontSize = (controller.chatFontSize - 1).clamp(11.0, 21.0);
     final messages = record == null
         ? const <ChatMessageModel>[]
         : controller.messagesFor(record.id);
@@ -1378,7 +1352,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                           ? const <Map<String, dynamic>>[]
                           : desktopChildReports(message);
                       final decorated = OmniContentWidth(
-                        maxWidth: DesktopComposer.maxContentWidth,
+                        maxWidth: contentWidth,
                         child: reports.isNotEmpty
                             ? _returnNotice(record, reports)
                             : DesktopMessageActions(
@@ -1426,7 +1400,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                         children: [
                           decorated,
                           OmniContentWidth(
-                            maxWidth: DesktopComposer.maxContentWidth,
+                            maxWidth: contentWidth,
                             child: _AgentGroup(
                               key: ValueKey('agent-turn-$id'),
                               rows: children,
@@ -1448,6 +1422,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       }
                     },
               useAcpPresentation: true,
+              appearanceConfig: appearanceConfig,
               activeAgentTurnIds: activeTurns,
               activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
               showEmptyGreeting: homeGreeting.greetingEnabled,
@@ -1470,15 +1445,17 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           ),
           if (record != null) _agentRequestBar(record, agents),
           if (showSummaryProgress)
-            const OmniContentWidth(
-              maxWidth: DesktopComposer.maxContentWidth,
-              child: Padding(
+            OmniContentWidth(
+              maxWidth: contentWidth,
+              child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: DesktopCompactionStatus(status: 'running'),
               ),
             ),
           DesktopComposer(
             key: side ? _sideKey : _composerKey,
+            maxWidth: contentWidth,
+            fontSize: composerFontSize,
             commands: session?.commands ?? const [],
             modelMentions: (query) =>
                 controller.modelMentions(query, conversationId: record?.id),

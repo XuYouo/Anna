@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/providers/provider_page.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
@@ -17,6 +18,7 @@ import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/navigation/page_route.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
+import 'package:ui/widgets/omni_slider.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
 part 'quick_phrases.dart';
@@ -25,7 +27,12 @@ enum DesktopSettingsSection {
   general(
     '通用',
     LucideIcons.slidersHorizontal,
-    '主题 外观 浅色 深色 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 发送 默认 输入 回车 Markdown 实时渲染 富文本 会话标题 自动命名 Git 改动 文件历史',
+    '发送 默认 输入 回车 Markdown 实时渲染 富文本 会话标题 自动命名 Git 改动 文件历史 后台 定时',
+  ),
+  appearance(
+    '外观',
+    LucideIcons.palette,
+    '外观 主题 浅色 深色 跟随系统 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 字体 大小 字号 聊天 宽度 内容 排版 输入框',
   ),
   phrases('快捷短语', LucideIcons.textQuote, '首页 问候语 指令 提示词 固定 prompt'),
   shortcuts('键盘快捷键', LucideIcons.keyboard, '按键 快捷操作 keyboard'),
@@ -89,6 +96,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   DesktopWorkbenchController get c => widget.controller;
   static const _workspace = [
     DesktopSettingsSection.general,
+    DesktopSettingsSection.appearance,
     DesktopSettingsSection.phrases,
     DesktopSettingsSection.shortcuts,
   ];
@@ -284,6 +292,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   Widget _body() => switch (section) {
     DesktopSettingsSection.general => _GeneralSettings(controller: c),
+    DesktopSettingsSection.appearance => _AppearanceSettings(controller: c),
     DesktopSettingsSection.phrases => _QuickPhrases(key: _phrases),
     DesktopSettingsSection.shortcuts => _Shortcuts(
       sendWithEnter: c.sendWithEnter,
@@ -362,52 +371,10 @@ class _GeneralSettings extends StatelessWidget {
       listenable: c,
       builder: (context, _) => DesktopDetailPane(
         title: '通用',
-        subtitle: '自定义工作台外观和新会话的默认行为。',
+        subtitle: '自定义新会话、输入交互与后台运行的默认行为。',
         child: ListView(
           key: const PageStorageKey('settings-general'),
           children: [
-            DesktopDetailSection(
-              title: '外观',
-              children: [
-                LayoutBuilder(
-                  builder: (context, box) {
-                    final slider = OmniSegmentedSlider<ThemeMode>(
-                      key: const ValueKey('theme-mode-slider'),
-                      keyPrefix: 'theme-mode-option',
-                      value: c.themeMode,
-                      options: const [
-                        OmniSegmentedOption<ThemeMode>(
-                          value: ThemeMode.system,
-                          label: '跟随系统',
-                          id: 'system',
-                        ),
-                        OmniSegmentedOption<ThemeMode>(
-                          value: ThemeMode.light,
-                          label: '浅色',
-                          id: 'light',
-                        ),
-                        OmniSegmentedOption<ThemeMode>(
-                          value: ThemeMode.dark,
-                          label: '深色',
-                          id: 'dark',
-                        ),
-                      ],
-                      onChanged: c.setThemeMode,
-                    );
-                    if (box.maxWidth < 420) {
-                      return Padding(padding: padding, child: slider);
-                    }
-                    return OmniSettingsTile(
-                      title: '主题',
-                      translateText: false,
-                      padding: padding,
-                      trailing: SizedBox(width: 252, child: slider),
-                    );
-                  },
-                ),
-                const AppIconSetting(desktop: true),
-              ],
-            ),
             DesktopDetailSection(
               title: '会话',
               children: [
@@ -552,6 +519,243 @@ class _GeneralSettings extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AppearanceSettings extends StatelessWidget {
+  const _AppearanceSettings({required this.controller});
+  final DesktopWorkbenchController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    const padding = EdgeInsets.symmetric(horizontal: 1, vertical: 16);
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => DesktopDetailPane(
+        title: '外观',
+        subtitle: '自定义工作台主题、字体大小与聊天内容宽度。',
+        child: ListView(
+          key: const PageStorageKey('settings-appearance'),
+          children: [
+            DesktopDetailSection(
+              title: '主题与图标',
+              children: [
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final slider = OmniSegmentedSlider<ThemeMode>(
+                      key: const ValueKey('theme-mode-slider'),
+                      keyPrefix: 'theme-mode-option',
+                      value: c.themeMode,
+                      options: const [
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.system,
+                          label: '跟随系统',
+                          id: 'system',
+                        ),
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.light,
+                          label: '浅色',
+                          id: 'light',
+                        ),
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.dark,
+                          label: '深色',
+                          id: 'dark',
+                        ),
+                      ],
+                      onChanged: c.setThemeMode,
+                    );
+                    if (box.maxWidth < 420) {
+                      return Padding(padding: padding, child: slider);
+                    }
+                    return OmniSettingsTile(
+                      title: '主题',
+                      translateText: false,
+                      padding: padding,
+                      trailing: SizedBox(width: 252, child: slider),
+                    );
+                  },
+                ),
+                const AppIconSetting(desktop: true),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '阅读与排版',
+              children: [
+                _AppearanceSliderRow(
+                  sliderKey: const ValueKey('appearance-font-size-slider'),
+                  resetKey: const ValueKey('appearance-font-size-reset'),
+                  title: '字体大小',
+                  subtitle: '调整聊天消息、思考过程与输入框的文字大小。',
+                  value: c.chatFontSize,
+                  defaultValue: DesktopPreferences.defaultChatFontSize,
+                  min: DesktopPreferences.minChatFontSize,
+                  max: DesktopPreferences.maxChatFontSize,
+                  divisions: 10,
+                  valueLabel: '${c.chatFontSize.round()} px',
+                  minLabel: '${DesktopPreferences.minChatFontSize.round()} px',
+                  maxLabel: '${DesktopPreferences.maxChatFontSize.round()} px',
+                  onChanged: (value) => c.setChatFontSize(value.roundToDouble()),
+                  onReset: () =>
+                      c.setChatFontSize(DesktopPreferences.defaultChatFontSize),
+                ),
+                _AppearanceSliderRow(
+                  sliderKey: const ValueKey('appearance-chat-width-slider'),
+                  resetKey: const ValueKey('appearance-chat-width-reset'),
+                  title: '聊天内容宽度',
+                  subtitle: '调整聊天区域最大排版宽度，底部输入框宽度会同步跟随。',
+                  value: c.chatContentWidth,
+                  defaultValue: DesktopPreferences.defaultChatContentWidth,
+                  min: DesktopPreferences.minChatContentWidth,
+                  max: DesktopPreferences.maxChatContentWidth,
+                  divisions: 38,
+                  valueLabel: '${c.chatContentWidth.round()} px',
+                  minLabel:
+                      '${DesktopPreferences.minChatContentWidth.round()} px',
+                  maxLabel:
+                      '${DesktopPreferences.maxChatContentWidth.round()} px',
+                  onChanged: (value) => c.setChatContentWidth(
+                    (value / 20).round() * 20.0,
+                  ),
+                  onReset: () => c.setChatContentWidth(
+                    DesktopPreferences.defaultChatContentWidth,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AppearanceSliderRow extends StatelessWidget {
+  const _AppearanceSliderRow({
+    required this.sliderKey,
+    required this.resetKey,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.defaultValue,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.valueLabel,
+    required this.minLabel,
+    required this.maxLabel,
+    required this.onChanged,
+    required this.onReset,
+  });
+
+  final Key sliderKey;
+  final Key resetKey;
+  final String title;
+  final String subtitle;
+  final double value;
+  final double defaultValue;
+  final double min;
+  final double max;
+  final int divisions;
+  final String valueLabel;
+  final String minLabel;
+  final String maxLabel;
+  final ValueChanged<double> onChanged;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final customized = (value - defaultValue).abs() >= 0.5;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              if (customized) ...[
+                TextButton(
+                  key: resetKey,
+                  onPressed: onReset,
+                  style: TextButton.styleFrom(
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: palette.textSecondary,
+                  ),
+                  child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                valueLabel,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: palette.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          OmniSlider(
+            key: sliderKey,
+            value: value.clamp(min, max).toDouble(),
+            min: min,
+            max: max,
+            divisions: divisions,
+            label: valueLabel,
+            semanticLabel: title,
+            onChanged: onChanged,
+          ),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                minLabel,
+                style: TextStyle(fontSize: 11.5, color: palette.textTertiary),
+              ),
+              Text(
+                maxLabel,
+                style: TextStyle(fontSize: 11.5, color: palette.textTertiary),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

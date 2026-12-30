@@ -530,6 +530,7 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
         hintText = LegacyTextLocalizer.localize('正在思考');
     }
 
+    final horizontalInset = widget.showStatusAvatar ? 2.0 : 8.0;
     final header = canCollapse && hasContent
         ? Align(
             alignment: Alignment.centerLeft,
@@ -547,7 +548,10 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
               },
               borderRadius: BorderRadius.circular(8),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                padding: EdgeInsets.symmetric(
+                  horizontal: horizontalInset,
+                  vertical: 3,
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -599,28 +603,40 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
               ),
             ),
           )
-        : BotStatus(
-            status: (widget.stage == 4 || widget.stage == 5)
-                ? BotStatusType.completed
-                : BotStatusType.hint,
-            hintText: hintText,
-            costTime: completedThinking ? _formatTime(_elapsedSeconds) : null,
-            showAvatar: widget.showStatusAvatar,
-            shimmerText: widget.stage != 4 && widget.stage != 5,
-            textStyle: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 12 * widget.textScale,
-              fontFamily: 'PingFang SC',
-              fontWeight: FontWeight.w400,
-              height: 1.50,
-              letterSpacing: 0.33,
+        : Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontalInset,
+                vertical: 3,
+              ),
+              child: BotStatus(
+                status: (widget.stage == 4 || widget.stage == 5)
+                    ? BotStatusType.completed
+                    : BotStatusType.hint,
+                hintText: hintText,
+                costTime: completedThinking
+                    ? _formatTime(_elapsedSeconds)
+                    : null,
+                showAvatar: widget.showStatusAvatar,
+                shimmerText: widget.stage != 4 && widget.stage != 5,
+                textStyle: TextStyle(
+                  color: secondaryTextColor,
+                  fontSize: 12 * widget.textScale,
+                  fontFamily: 'PingFang SC',
+                  fontWeight: FontWeight.w400,
+                  height: 1.50,
+                  letterSpacing: 0.33,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+              ),
             ),
           );
     final contentChild = (hasContent && widget.stage != 5)
         ? Container(
             width: double.infinity,
             constraints: BoxConstraints(maxHeight: widget.maxHeight),
-            margin: const EdgeInsets.only(top: 8.0),
+            margin: EdgeInsets.fromLTRB(horizontalInset, 6.0, 8.0, 0),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(
@@ -731,7 +747,7 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
         : contentChild;
     final footer = widget.stage == 4 && widget.isExecutable
         ? Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.fromLTRB(horizontalInset, 8, 8, 0),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -767,7 +783,7 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
           )
         : widget.stage == 5
         ? Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.fromLTRB(horizontalInset, 8, 8, 0),
             child: Text(
               LegacyTextLocalizer.localize('任务已取消'),
               style: TextStyle(

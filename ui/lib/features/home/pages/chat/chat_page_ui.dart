@@ -1219,7 +1219,7 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
     bool workspacePaneVisible = false,
   }) {
     return OmniContentWidth(
-      maxWidth: 840,
+      maxWidth: backgroundConfig.chatContentWidth,
       child: LayoutBuilder(
         builder: (context, contentConstraints) => _buildChatPaneContent(
           layoutContext: context,

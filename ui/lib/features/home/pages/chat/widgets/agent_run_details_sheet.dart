@@ -26,7 +26,7 @@ List<ChatMessageModel> agentRunDetailMessages(AgentRunTimelineGroup group) {
     for (final segment in group.segmentsOldestFirst)
       for (final message in segment.messages)
         if (!isAgentTurnFailureMessage(message) &&
-            !isAgentPlanMessage(message) &&
+            !isPersistentAgentPlanMessage(message) &&
             !isAgentRequestMessage(message) &&
             message.cardData?['type'] != 'permission_section' &&
             (segment.isProcess || message.id != answerId))
@@ -399,6 +399,9 @@ String _messageTitle(ChatMessageModel message, bool isEnglish) {
     return isEnglish ? 'Thinking' : '深度思考';
   }
   if (isAgentToolSummaryMessage(message)) {
+    if (isAgentPlanMessage(message)) {
+      return isEnglish ? 'Plan' : '执行计划';
+    }
     if (card?['toolType'] == 'terminal') {
       return isEnglish ? 'Run command' : '执行命令';
     }

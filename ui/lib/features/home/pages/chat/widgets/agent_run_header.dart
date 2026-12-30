@@ -29,6 +29,7 @@ class AgentRunHeader extends StatefulWidget {
     this.activeToolLabel,
     this.expanded = false,
     this.onToggleExpanded,
+    this.textScale = 1.0,
   });
 
   final String taskId;
@@ -48,6 +49,7 @@ class AgentRunHeader extends StatefulWidget {
   /// Null while running — an in-flight run is always expanded and cannot be
   /// folded, which is what makes "collapse when it finishes" automatic.
   final VoidCallback? onToggleExpanded;
+  final double textScale;
 
   bool get isRunning => status == AgentRunStatus.running;
 
@@ -126,7 +128,7 @@ class _AgentRunHeaderState extends State<AgentRunHeader> {
         ? palette.textTertiary
         : (widget.expanded ? palette.textSecondary : palette.textTertiary);
     final textStyle = TextStyle(
-      fontSize: 14,
+      fontSize: 14 * widget.textScale,
       fontWeight: FontWeight.w500,
       letterSpacing: 0,
       height: 1.2,

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -169,23 +170,24 @@ void main() {
     await pumpFrames(tester, frames: 20);
     expect(runtime.sentPrompts.last.$2, contains(noteFile.path));
 
-    // Rename via shared ChatAppBar actions menu.
-    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
+    // Rename via sidebar conversation context menu.
+    await tester.tap(
+      find.byKey(ValueKey('sidebar-conv-$selectedId')),
+      buttons: kSecondaryButton,
+    );
     await pumpFrames(tester);
-    await tester.tap(find.text('重命名会话').last);
+    await tester.tap(find.text('重命名'));
     await pumpFrames(tester);
     await tester.enterText(
-      find.byKey(const ValueKey('header-rename-field')),
+      find.byKey(const ValueKey('sidebar-rename-field')),
       '桌面集成会话',
     );
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await pumpFrames(tester);
     expect(find.text('桌面集成会话'), findsWidgets);
 
-    // Phone bridge entry invokes bridge flow with context.
-    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
-    await pumpFrames(tester);
-    await tester.tap(find.text('手机桥接配对').last);
+    // Phone bridge entry invokes bridge flow from the sidebar footer.
+    await tester.tap(find.byKey(const ValueKey('sidebar-phone-bridge')));
     await pumpFrames(tester);
     expect(phoneBridgeTapped, 1);
 

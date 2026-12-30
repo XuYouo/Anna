@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 
 import 'interactive_terminal.dart';
@@ -81,6 +82,7 @@ class WorkspacePanel extends StatefulWidget {
     this.guard,
     this.onAskAgent,
     this.embedded = false,
+    this.showChrome = true,
   });
 
   /// 面板的工作目录(绝对路径)。
@@ -103,6 +105,9 @@ class WorkspacePanel extends StatefulWidget {
   /// 嵌入模式:尺寸完全由外层约束(宿主布局/拖拽控制宽度),
   /// 面板不渲染自身拖拽条;独立模式(false)则按 370~520 自持宽度。
   final bool embedded;
+
+  /// 是否渲染内部标题栏和分段切换器。由外层统一标签栏承载时设为 false。
+  final bool showChrome;
 
   @override
   State<WorkspacePanel> createState() => _WorkspacePanelState();
@@ -187,7 +192,11 @@ class _WorkspacePanelState extends State<WorkspacePanel>
   void _selectTab() {
     final index = widget.activeTab?.value;
     if (index != null && _tabController.index != index) {
-      _tabController.animateTo(index);
+      if (widget.showChrome) {
+        _tabController.animateTo(index);
+      } else {
+        _tabController.index = index;
+      }
     }
   }
 
@@ -270,16 +279,18 @@ class _WorkspacePanelState extends State<WorkspacePanel>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final backgroundColor = widget.showChrome
+        ? Theme.of(context).colorScheme.surface
+        : context.omniPalette.pageBackground;
     final content = _buildContent(context);
     if (widget.embedded) {
       // 嵌入模式:尺寸完全交给外层约束(平板布局负责宽度与拖拽)。
-      return Material(color: scheme.surface, child: content);
+      return Material(color: backgroundColor, child: content);
     }
     return SizedBox(
       width: _width,
       child: Material(
-        color: scheme.surface,
+        color: backgroundColor,
         child: Stack(
           children: [
             content,
@@ -309,6 +320,14 @@ class _WorkspacePanelState extends State<WorkspacePanel>
 
   Widget _buildContent(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final body = _booting
+        ? const Center(child: CircularProgressIndicator())
+        : _bootError != null
+        ? _buildBootError(context)
+        : _buildBody(context, _bootstrap!);
+    if (!widget.showChrome) {
+      return body;
+    }
     return Column(
       children: [
         _buildHeader(context),
@@ -336,13 +355,7 @@ class _WorkspacePanelState extends State<WorkspacePanel>
           ),
         ),
         Divider(height: 1, color: scheme.outlineVariant),
-        Expanded(
-          child: _booting
-              ? const Center(child: CircularProgressIndicator())
-              : _bootError != null
-              ? _buildBootError(context)
-              : _buildBody(context, _bootstrap!),
-        ),
+        Expanded(child: body),
       ],
     );
   }
@@ -419,52 +432,64 @@ class _WorkspacePanelState extends State<WorkspacePanel>
   }
 
   Widget _buildBody(BuildContext context, _WorkspaceBootstrap bootstrap) {
+    final children = [
+      _buildFilesTab(context, bootstrap),
+      bootstrap.git == null
+          ? Center(
+              child: Text(
+                '未找到 git 命令,无法显示仓库状态',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : WorkspaceGitPane(
+              key: ValueKey(widget.cwd),
+              git: bootstrap.git!,
+              onOpenWorktree: widget.onOpenWorktree,
+              onAskAgent: widget.onAskAgent,
+              guard: (path, {required removing}) async {
+                if (!mounted || _bootstrap != bootstrap) {
+                  throw const WorkspaceGitException('项目已切换');
+                }
+                if (!removing &&
+                    (bootstrap.editor.isDirty || bootstrap.editor.saving)) {
+                  throw const WorkspaceGitException('请先保存编辑器中的改动');
+                }
+                await widget.guard?.call(path, removing: removing);
+              },
+              onChanged: () {
+                if (!mounted || _bootstrap != bootstrap) return;
+                if (!bootstrap.editor.isDirty) bootstrap.editor.close();
+                bootstrap.tree.refresh();
+              },
+            ),
+      if (!widget.showChrome &&
+          widget.terminals != null &&
+          launchDesktopPty != null)
+        const SizedBox.shrink()
+      else if (widget.terminals != null && launchDesktopPty != null)
+        DesktopTerminalPane(
+          key: ValueKey('pty-${widget.cwd}'),
+          cwd: widget.cwd,
+          pool: widget.terminals!,
+        )
+      else
+        WorkspaceTerminalPane(
+          key: ValueKey('command-${widget.cwd}'),
+          controller: bootstrap.terminal,
+        ),
+    ];
+    if (!widget.showChrome) {
+      return AnimatedBuilder(
+        animation: _tabController,
+        builder: (context, _) =>
+            IndexedStack(index: _tabController.index, children: children),
+      );
+    }
     return TabBarView(
       controller: _tabController,
-      children: [
-        _buildFilesTab(context, bootstrap),
-        bootstrap.git == null
-            ? Center(
-                child: Text(
-                  '未找到 git 命令,无法显示仓库状态',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              )
-            : WorkspaceGitPane(
-                key: ValueKey(widget.cwd),
-                git: bootstrap.git!,
-                onOpenWorktree: widget.onOpenWorktree,
-                onAskAgent: widget.onAskAgent,
-                guard: (path, {required removing}) async {
-                  if (!mounted || _bootstrap != bootstrap) {
-                    throw const WorkspaceGitException('项目已切换');
-                  }
-                  if (!removing &&
-                      (bootstrap.editor.isDirty || bootstrap.editor.saving)) {
-                    throw const WorkspaceGitException('请先保存编辑器中的改动');
-                  }
-                  await widget.guard?.call(path, removing: removing);
-                },
-                onChanged: () {
-                  if (!mounted || _bootstrap != bootstrap) return;
-                  if (!bootstrap.editor.isDirty) bootstrap.editor.close();
-                  bootstrap.tree.refresh();
-                },
-              ),
-        if (widget.terminals != null && launchDesktopPty != null)
-          DesktopTerminalPane(
-            key: ValueKey('pty-${widget.cwd}'),
-            cwd: widget.cwd,
-            pool: widget.terminals!,
-          )
-        else
-          WorkspaceTerminalPane(
-            key: ValueKey('command-${widget.cwd}'),
-            controller: bootstrap.terminal,
-          ),
-      ],
+      children: children,
     );
   }
 

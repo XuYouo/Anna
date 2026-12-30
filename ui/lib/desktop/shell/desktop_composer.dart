@@ -82,6 +82,8 @@ class DesktopComposer extends StatefulWidget {
   final ValueChanged<String>? onMention;
   final List<DesktopModelMention> Function(String query)? modelMentions;
   final ValueChanged<List<DesktopAttachment>>? onPasteImages;
+  final double maxWidth;
+  final double fontSize;
 
   const DesktopComposer({
     super.key,
@@ -129,6 +131,8 @@ class DesktopComposer extends StatefulWidget {
     this.phrases = const [],
     this.externalFocusNode,
     required this.cwd,
+    this.maxWidth = maxContentWidth,
+    this.fontSize = 14,
   });
 
   @override
@@ -497,9 +501,7 @@ class DesktopComposerState extends State<DesktopComposer>
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: DesktopComposer.maxContentWidth,
-          ),
+          constraints: BoxConstraints(maxWidth: widget.maxWidth),
           child: OverlayPortal(
             controller: _portal,
             overlayChildBuilder: _completionOverlay,
@@ -678,7 +680,7 @@ class DesktopComposerState extends State<DesktopComposer>
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: widget.fontSize,
                   height: 1.45,
                   color: palette.textPrimary,
                 ),
@@ -713,7 +715,7 @@ class DesktopComposerState extends State<DesktopComposer>
                           ? '想做些什么？'
                           : '输入消息，@ 引用文件，/ 选择命令…'),
                   hintStyle: TextStyle(
-                    fontSize: 14,
+                    fontSize: widget.fontSize,
                     height: 1.45,
                     color: palette.textTertiary,
                   ),

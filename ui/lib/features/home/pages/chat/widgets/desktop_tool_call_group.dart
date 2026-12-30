@@ -20,12 +20,14 @@ class DesktopToolCallGroup extends StatefulWidget {
     required this.messages,
     required this.expanded,
     required this.onToggle,
+    this.textScale = 1.0,
   });
 
   final String groupKey;
   final List<ChatMessageModel> messages;
   final bool expanded;
   final VoidCallback onToggle;
+  final double textScale;
 
   @override
   State<DesktopToolCallGroup> createState() => _DesktopToolCallGroupState();
@@ -66,7 +68,9 @@ class _DesktopToolCallGroupState extends State<DesktopToolCallGroup> {
     final highlightColor = palette.textPrimary.withValues(
       alpha: isDark ? 0.12 : 0.08,
     );
-    final height = MediaQuery.textScalerOf(context).scale(13) * 1.4 + 12;
+    final height =
+        MediaQuery.textScalerOf(context).scale(13 * widget.textScale) * 1.4 +
+        12;
     final card = _representative;
     return Material(
       type: MaterialType.transparency,
@@ -105,6 +109,7 @@ class _DesktopToolCallGroupState extends State<DesktopToolCallGroup> {
                       card: card,
                       expanded: widget.expanded,
                       showChevron: _headerHovered || _headerFocused,
+                      textScale: widget.textScale,
                     ),
                   ),
                 ),
@@ -145,7 +150,10 @@ class _DesktopToolCallGroupState extends State<DesktopToolCallGroup> {
                             padding: const EdgeInsets.symmetric(
                               horizontal: _kRowHorizontalPadding,
                             ),
-                            child: _ToolLine(card: data),
+                            child: _ToolLine(
+                              card: data,
+                              textScale: widget.textScale,
+                            ),
                           ),
                         ),
                       ),
@@ -165,11 +173,13 @@ class _ToolLine extends StatelessWidget {
     required this.card,
     this.expanded,
     this.showChevron = false,
+    this.textScale = 1.0,
   });
 
   final Map<String, dynamic> card;
   final bool? expanded;
   final bool showChevron;
+  final double textScale;
 
   String? _command() {
     final raw = card['argsJson'];
@@ -216,7 +226,7 @@ class _ToolLine extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         color: palette.textSecondary,
-        fontSize: 13,
+        fontSize: 13 * textScale,
         height: 1.4,
         leadingDistribution: TextLeadingDistribution.even,
       ),

@@ -28,6 +28,7 @@ DesktopPtyLauncher? launchDesktopPty;
 
 class DesktopTerminalSession extends ChangeNotifier {
   DesktopTerminalSession({
+    this.id = 1,
     required this.cwd,
     required this.command,
     Map<String, String> environment = const {},
@@ -72,6 +73,7 @@ class DesktopTerminalSession extends ChangeNotifier {
       ),
     );
   }
+  final int id;
   final String cwd;
   final List<String> command;
   late final DesktopPty _pty;
@@ -99,6 +101,7 @@ class DesktopTerminalSession extends ChangeNotifier {
 class DesktopTerminalPool extends ChangeNotifier {
   final _sessions = <String, List<DesktopTerminalSession>>{};
   final _selected = <String, int>{};
+  int _nextId = 1;
 
   Iterable<String> get runningDirectories => _sessions.entries
       .where((e) => e.value.any((s) => s.running))
@@ -107,25 +110,40 @@ class DesktopTerminalPool extends ChangeNotifier {
       List.unmodifiable(_sessions[cwd] ?? const <DesktopTerminalSession>[]);
   DesktopTerminalSession? current(String cwd) =>
       _sessions[cwd]?.elementAtOrNull(_selected[cwd] ?? 0);
+  DesktopTerminalSession? byId(String cwd, int id) {
+    for (final session in _sessions[cwd] ?? const <DesktopTerminalSession>[]) {
+      if (session.id == id) return session;
+    }
+    return null;
+  }
 
   void select(String cwd, int index) {
     _selected[cwd] = index;
     notifyListeners();
   }
 
-  void start(String cwd) {
+  void selectById(String cwd, int id) {
+    final list = _sessions[cwd];
+    if (list == null) return;
+    final index = list.indexWhere((s) => s.id == id);
+    if (index >= 0) select(cwd, index);
+  }
+
+  DesktopTerminalSession start(String cwd) {
     final shell = Platform.environment['SHELL'];
     final executable =
         shell != null && shell.startsWith('/') && File(shell).existsSync()
         ? shell
         : '/bin/zsh';
     final session = DesktopTerminalSession(
+      id: _nextId++,
       cwd: cwd,
       command: [executable, '-l'],
     );
     final list = _sessions.putIfAbsent(cwd, () => []);
     list.add(session);
     select(cwd, list.length - 1);
+    return session;
   }
 
   void close(DesktopTerminalSession session) {
@@ -167,10 +185,43 @@ class DesktopTerminalPane extends StatefulWidget {
 
 class _DesktopTerminalPaneState extends State<DesktopTerminalPane> {
   String? _error;
-  void _open() {
+  bool _userClosedAll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureStarted();
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopTerminalPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cwd != widget.cwd || oldWidget.pool != widget.pool) {
+      _userClosedAll = false;
+      _error = null;
+      _ensureStarted();
+    }
+  }
+
+  void _ensureStarted() {
+    if (_userClosedAll ||
+        launchDesktopPty == null ||
+        widget.pool.current(widget.cwd) != null) {
+      return;
+    }
     try {
       widget.pool.start(widget.cwd);
       _error = null;
+    } catch (e) {
+      _error = workbenchError(e);
+    }
+  }
+
+  void _open() {
+    try {
+      _userClosedAll = false;
+      widget.pool.start(widget.cwd);
+      setState(() => _error = null);
     } catch (e) {
       setState(() => _error = workbenchError(e));
     }
@@ -248,13 +299,16 @@ class _DesktopTerminalPaneState extends State<DesktopTerminalPane> {
                       )) {
                     return;
                   }
-                  if (mounted) widget.pool.close(active);
+                  if (mounted) {
+                    _userClosedAll = tabs.length <= 1;
+                    widget.pool.close(active);
+                  }
                 },
               ),
             ],
           ),
           Expanded(
-            child: _TerminalScreen(key: ObjectKey(active), session: active),
+            child: DesktopTerminalView(key: ObjectKey(active), session: active),
           ),
         ],
       );
@@ -262,20 +316,23 @@ class _DesktopTerminalPaneState extends State<DesktopTerminalPane> {
   );
 }
 
-class _TerminalScreen extends StatelessWidget {
-  const _TerminalScreen({super.key, required this.session});
+class DesktopTerminalView extends StatelessWidget {
+  const DesktopTerminalView({super.key, required this.session});
   final DesktopTerminalSession session;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
-    builder: (context, _) => ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: TerminalView(
-        session.terminal,
-        readOnly: !session.running,
-        autofocus: true,
-        padding: const EdgeInsets.all(8),
-        textStyle: const TerminalStyle(fontSize: 12.5, fontFamily: 'Menlo'),
+    builder: (context, _) => Padding(
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: TerminalView(
+          session.terminal,
+          readOnly: !session.running,
+          autofocus: true,
+          padding: const EdgeInsets.all(8),
+          textStyle: const TerminalStyle(fontSize: 12.5, fontFamily: 'Menlo'),
+        ),
       ),
     ),
   );
@@ -300,7 +357,7 @@ Future<bool> showAgentLogin(
         title: '登录 · ${File(command.first).uri.pathSegments.last}',
         subtitle: '按终端提示完成登录，关闭窗口后会结束当前登录进程。',
         height: 480,
-        child: _TerminalScreen(session: session),
+        child: DesktopTerminalView(session: session),
       ),
       width: 800,
     );

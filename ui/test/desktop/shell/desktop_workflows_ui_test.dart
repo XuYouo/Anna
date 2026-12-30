@@ -309,7 +309,7 @@ void main() {
     await close();
   });
 
-  workbenchTest('通用设置能连续切换六款图标，恢复 Dock 选择并保留对话草稿', (tester) async {
+  workbenchTest('外观设置能连续切换六款图标，恢复 Dock 选择并保留对话草稿', (tester) async {
     const channel = MethodChannel('cn.com.omnimind.bot/app_state');
     final messenger = tester.binding.defaultBinaryMessenger;
     final applied = <String>[];
@@ -336,6 +336,7 @@ void main() {
     final field = key('desktop-composer-field');
     await enter(field, '稍后继续');
     await tap(key('sidebar-settings-button'));
+    await tap(key('settings-appearance'));
     expect(find.text('应用图标'), findsOneWidget);
     expect(find.textContaining('Dock'), findsOneWidget);
     expect(find.text('默认'), findsOneWidget);
@@ -588,10 +589,31 @@ void main() {
     await tap(button);
     expect(find.text('Extra High'), findsOneWidget);
     expect(key('speed-fast'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: key('picker-model-$p-model-a'),
+        matching: find.text('Model A'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: key('picker-model-$p-model-a'),
+        matching: find.textContaining('model-a'),
+      ),
+      findsNothing,
+    );
     await tap(key('favorite-$p-model-a'));
     expect(c.modelPreferences(p).favorites, contains('model-a'));
     await tap(key('picker-provider-*'));
     expect(key('picker-model-$p-model-a'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: key('picker-model-$p-model-a'),
+        matching: find.textContaining('model-a'),
+      ),
+      findsNothing,
+    );
     expect(key('picker-model-$p-model-b'), findsNothing);
     await tap(key('effort-persistent'));
     expect(c.recordById(id)!.thread.config['effort'], 'persistent');
@@ -602,6 +624,13 @@ void main() {
     await tap(button);
     await enter(key('picker-search'), 'model-b');
     expect(key('picker-model-$p-model-b'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: key('picker-model-$p-model-b'),
+        matching: find.textContaining('model-b'),
+      ),
+      findsNothing,
+    );
     expect(key('picker-model-$p-model-a'), findsNothing);
     expect(key('speed-fast'), findsNothing);
     await ui.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);

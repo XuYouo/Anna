@@ -75,6 +75,42 @@ bool isAgentPlanMessage(ChatMessageModel message) {
       isAgentStepsPlanCard(card);
 }
 
+/// Whether a plan message is a single turn-level ACP plan snapshot that stays
+/// pinned outside the completed-run fold.
+///
+/// Official ACP `plan` / `plan_update` notifications have no `toolCallId` and
+/// update one card in place. Discrete tool calls such as `update_steps`,
+/// `update_plan`, `TodoWrite`, or `agent.tool --steps` repeat across a turn
+/// with their own `toolCallId`, so they fold with the rest of the run trace
+/// once the turn finishes instead of stacking above the final answer.
+bool isPersistentAgentPlanMessage(ChatMessageModel message) {
+  if (!isAgentPlanMessage(message)) return false;
+  final card = message.cardData;
+  if (card == null) return false;
+  for (final idKey in const [
+    'toolCallId',
+    'rawProviderToolCallId',
+    'modelToolCallId',
+  ]) {
+    final id = (card[idKey] ?? '').toString().trim();
+    if (id.isNotEmpty) return false;
+  }
+  final toolName = (card['toolName'] ?? '').toString().trim().toLowerCase();
+  final toolTitle = (card['toolTitle'] ?? card['title'] ?? '')
+      .toString()
+      .trim()
+      .toLowerCase();
+  if (toolName.contains('update_steps') ||
+      toolTitle.contains('update_steps') ||
+      toolName == 'update_plan' ||
+      toolName == 'todowrite' ||
+      toolName == 'todo_write' ||
+      toolName == 'agent.tool') {
+    return false;
+  }
+  return true;
+}
+
 /// Whether the message is a tool-summary card produced by an ACP agent.
 bool isAcpAgentToolSummaryMessage(ChatMessageModel message) {
   final cardData = message.cardData;

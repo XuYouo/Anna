@@ -143,6 +143,68 @@ void main() {
     expect(group.processMessagesOldestFirst, isEmpty);
   });
 
+  test('folds repeated update_steps tool calls into process trace on completion', () {
+    final step1 = _cardMessage(
+      id: 'task-steps-tool-1',
+      taskId: 'task-steps',
+      kind: 'tool_progress',
+      seq: 2,
+      cardData: <String, dynamic>{
+        'type': 'agent_tool_summary',
+        'toolType': 'plan',
+        'toolName': 'update_steps',
+        'toolTitle': 'Run update_steps',
+        'toolCallId': 'call-steps-1',
+        'status': 'completed',
+        'planEntries': <Map<String, dynamic>>[
+          {'content': 'Check code', 'status': 'in_progress'},
+          {'content': 'Run tests', 'status': 'pending'},
+        ],
+      },
+    );
+    final step2 = _cardMessage(
+      id: 'task-steps-tool-2',
+      taskId: 'task-steps',
+      kind: 'tool_progress',
+      seq: 3,
+      cardData: <String, dynamic>{
+        'type': 'agent_tool_summary',
+        'toolType': 'plan',
+        'toolName': 'update_steps',
+        'toolTitle': 'Run update_steps',
+        'toolCallId': 'call-steps-2',
+        'status': 'completed',
+        'planEntries': <Map<String, dynamic>>[
+          {'content': 'Check code', 'status': 'completed'},
+          {'content': 'Run tests', 'status': 'completed'},
+        ],
+      },
+    );
+    final answer = _assistantMessage(
+      id: 'task-steps-answer',
+      text: '已全部完成',
+      taskId: 'task-steps',
+      kind: 'text_snapshot',
+      seq: 4,
+      isFinal: true,
+    );
+
+    final group = buildAgentRunTimelineEntries([
+      answer,
+      step2,
+      step1,
+      ChatMessageModel.userMessage('开始', id: 'task-steps-user'),
+    ]).first.group!;
+
+    expect(group.visibleMessagesOldestFirst.map((message) => message.id), [
+      'task-steps-answer',
+    ]);
+    expect(group.processMessagesOldestFirst.map((message) => message.id), [
+      'task-steps-tool-1',
+      'task-steps-tool-2',
+    ]);
+  });
+
   test('hides standalone artifact card between prompt and Agent response', () {
     final messages = <ChatMessageModel>[
       ChatMessageModel.cardMessage(

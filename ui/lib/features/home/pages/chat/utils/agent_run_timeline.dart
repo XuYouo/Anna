@@ -799,12 +799,13 @@ bool isAgentTurnFailureMessage(ChatMessageModel message) {
 
 bool _isProcessMessage(ChatMessageModel message) {
   final type = _cardType(message);
-  // A plan is a live ACP snapshot, not disposable tool activity. Keeping it
-  // visible outside the fold lets later plan_update events replace the same
-  // card in place and leaves the final plan readable after the run closes.
+  // A turn-level ACP plan snapshot is mutable state rather than disposable tool
+  // activity. Keeping it outside the fold lets later plan_update events replace
+  // the same card in place, while repeated tool calls like `update_steps` fold
+  // with the rest of the run trace once the turn finishes.
   return type == 'deep_thinking' ||
       (type == 'agent_tool_summary' &&
-          !isAgentPlanMessage(message) &&
+          !isPersistentAgentPlanMessage(message) &&
           !isAgentTurnFailureMessage(message));
 }
 

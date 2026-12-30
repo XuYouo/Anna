@@ -435,10 +435,19 @@ class ConversationHistoryFileStore implements ConversationHistoryStore {
 }
 
 class DesktopPreferences {
+  static const double defaultChatFontSize = 15.0;
+  static const double minChatFontSize = 12.0;
+  static const double maxChatFontSize = 22.0;
+  static const double defaultChatContentWidth = 820.0;
+  static const double minChatContentWidth = 640.0;
+  static const double maxChatContentWidth = 1400.0;
+
   final String themeMode;
   final bool sidebarCollapsed;
   final bool workspacePanelOpen;
   final double workspacePanelWidth;
+  final double chatFontSize;
+  final double chatContentWidth;
   final String? selectedConversationId;
 
   /// Null restores a thread. The empty string restores a projectless composer.
@@ -456,6 +465,8 @@ class DesktopPreferences {
     this.sidebarCollapsed = false,
     this.workspacePanelOpen = false,
     this.workspacePanelWidth = 420,
+    this.chatFontSize = defaultChatFontSize,
+    this.chatContentWidth = defaultChatContentWidth,
     this.selectedConversationId,
     this.newChatProject,
     this.defaultPresetId = '',
@@ -472,6 +483,8 @@ class DesktopPreferences {
     bool? sidebarCollapsed,
     bool? workspacePanelOpen,
     double? workspacePanelWidth,
+    double? chatFontSize,
+    double? chatContentWidth,
     String? selectedConversationId,
     String? newChatProject,
     bool clearSelectedConversation = false,
@@ -488,6 +501,8 @@ class DesktopPreferences {
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
       workspacePanelOpen: workspacePanelOpen ?? this.workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth ?? this.workspacePanelWidth,
+      chatFontSize: chatFontSize ?? this.chatFontSize,
+      chatContentWidth: chatContentWidth ?? this.chatContentWidth,
       selectedConversationId:
           clearSelectedConversation || newChatProject != null
           ? null
@@ -511,6 +526,8 @@ class DesktopPreferences {
     'sidebarCollapsed': sidebarCollapsed,
     'workspacePanelOpen': workspacePanelOpen,
     'workspacePanelWidth': workspacePanelWidth,
+    'chatFontSize': chatFontSize,
+    'chatContentWidth': chatContentWidth,
     'selectedConversationId': selectedConversationId,
     if (newChatProject != null) 'newChatProject': newChatProject,
     'defaultPresetId': defaultPresetId,
@@ -524,11 +541,22 @@ class DesktopPreferences {
 
   factory DesktopPreferences.fromJson(Map<String, dynamic> json) {
     final width = (json['workspacePanelWidth'] as num?)?.toDouble() ?? 420.0;
+    final fontSize =
+        (json['chatFontSize'] as num?)?.toDouble() ?? defaultChatFontSize;
+    final contentWidth =
+        (json['chatContentWidth'] as num?)?.toDouble() ??
+        defaultChatContentWidth;
     return DesktopPreferences(
       themeMode: (json['themeMode'] ?? 'system').toString(),
       sidebarCollapsed: json['sidebarCollapsed'] as bool? ?? false,
       workspacePanelOpen: json['workspacePanelOpen'] as bool? ?? false,
       workspacePanelWidth: width.clamp(370.0, 520.0).toDouble(),
+      chatFontSize: fontSize
+          .clamp(minChatFontSize, maxChatFontSize)
+          .toDouble(),
+      chatContentWidth: contentWidth
+          .clamp(minChatContentWidth, maxChatContentWidth)
+          .toDouble(),
       selectedConversationId:
           (json['selectedConversationId']?.toString().trim().isNotEmpty ??
               false)

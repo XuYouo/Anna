@@ -185,6 +185,7 @@ class AppBackgroundConfig {
   final double focalY;
   final double imageScale;
   final double chatTextSize;
+  final double chatContentWidth;
   final AppBackgroundTextColorMode chatTextColorMode;
   final String chatTextHexColor;
 
@@ -200,6 +201,7 @@ class AppBackgroundConfig {
     required this.focalY,
     this.imageScale = 1,
     this.chatTextSize = 15,
+    this.chatContentWidth = 840,
     this.chatTextColorMode = AppBackgroundTextColorMode.auto,
     this.chatTextHexColor = '',
   });
@@ -216,6 +218,7 @@ class AppBackgroundConfig {
     focalY: 0,
     imageScale: 1,
     chatTextSize: 15,
+    chatContentWidth: 840,
     chatTextColorMode: AppBackgroundTextColorMode.auto,
     chatTextHexColor: '',
   );
@@ -247,6 +250,7 @@ class AppBackgroundConfig {
     double? focalY,
     double? imageScale,
     double? chatTextSize,
+    double? chatContentWidth,
     AppBackgroundTextColorMode? chatTextColorMode,
     String? chatTextHexColor,
   }) {
@@ -262,6 +266,7 @@ class AppBackgroundConfig {
       focalY: focalY ?? this.focalY,
       imageScale: imageScale ?? this.imageScale,
       chatTextSize: chatTextSize ?? this.chatTextSize,
+      chatContentWidth: chatContentWidth ?? this.chatContentWidth,
       chatTextColorMode: chatTextColorMode ?? this.chatTextColorMode,
       chatTextHexColor: chatTextHexColor ?? this.chatTextHexColor,
     );
@@ -280,6 +285,7 @@ class AppBackgroundConfig {
       'focalY': focalY,
       'imageScale': imageScale,
       'chatTextSize': chatTextSize,
+      'chatContentWidth': chatContentWidth,
       'chatTextColorMode': chatTextColorMode.name,
       'chatTextHexColor': chatTextHexColor,
     };
@@ -329,6 +335,11 @@ class AppBackgroundConfig {
       chatTextSize:
           ((json['chatTextSize'] as num?)?.toDouble() ?? defaults.chatTextSize)
               .clamp(12, 22)
+              .toDouble(),
+      chatContentWidth:
+          ((json['chatContentWidth'] as num?)?.toDouble() ??
+                  defaults.chatContentWidth)
+              .clamp(640, 1400)
               .toDouble(),
       chatTextColorMode:
           textColorMode == AppBackgroundTextColorMode.custom &&

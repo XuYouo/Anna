@@ -348,10 +348,21 @@ void main() {
       await tap('save-agent-launcher');
       expect(controller.presetOverrides, isEmpty);
       expect(controller.store.loadPresetOverrides(), isEmpty);
-      await tester.tap(find.byKey(const ValueKey('settings-general')));
+      await tester.tap(find.byKey(const ValueKey('settings-appearance')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('appearance-font-size-slider')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('appearance-chat-width-slider')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-general')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('theme-mode-slider')), findsNothing);
       await tester.ensureVisible(find.text('按 Enter 发送消息'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('按 Enter 发送消息'));

@@ -55,15 +55,8 @@ class DesktopChatHeader extends StatelessWidget {
   final List<ChatAppBarAction> actions;
 
   Future<void> _openActionsMenu(BuildContext anchorContext) async {
-    final items = <ChatAppBarAction>[
-      ...actions,
-      if (onWorkspacePaneTap != null)
-        ChatAppBarAction(
-          label: workspacePaneVisible ? '收起工作区' : '展开工作区',
-          icon: LucideIcons.folder,
-          onSelected: (_) => onWorkspacePaneTap!(),
-        ),
-    ];
+    if (actions.isEmpty) return;
+    final items = actions;
     final tapTarget = glassPopupAnchorFromContext(anchorContext);
     if (tapTarget == null) return;
     final selected = await showOmniMenu<int>(
@@ -249,27 +242,28 @@ class DesktopChatHeader extends StatelessWidget {
                                 iconSize: 15,
                                 onPressed: onNewConversation,
                               ),
-                              const SizedBox(width: 4),
+                              if (actions.isNotEmpty) const SizedBox(width: 4),
                             ],
-                            FlClashPopupSource(
-                              glass: false,
-                              color: Colors.transparent,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              builder: (anchorContext) =>
-                                  DesktopToolbarIconButton(
-                                    key: const ValueKey(
-                                      'chat-app-bar-more-button',
+                            if (actions.isNotEmpty)
+                              FlClashPopupSource(
+                                glass: false,
+                                color: Colors.transparent,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                builder: (anchorContext) =>
+                                    DesktopToolbarIconButton(
+                                      key: const ValueKey(
+                                        'chat-app-bar-more-button',
+                                      ),
+                                      icon: LucideIcons.ellipsis,
+                                      tooltip: '对话选项',
+                                      size: 30,
+                                      iconSize: 16,
+                                      onPressed: () =>
+                                          _openActionsMenu(anchorContext),
                                     ),
-                                    icon: LucideIcons.ellipsis,
-                                    tooltip: '对话选项',
-                                    size: 30,
-                                    iconSize: 16,
-                                    onPressed: () =>
-                                        _openActionsMenu(anchorContext),
-                                  ),
-                            ),
+                              ),
                           ],
                         ),
                       ],

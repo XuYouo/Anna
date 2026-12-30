@@ -28,6 +28,7 @@ import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/widgets/omni_header_body.dart';
+import 'package:ui/widgets/omni_slider.dart';
 
 import 'fake_desktop_runtime.dart';
 import 'workbench_test_support.dart';
@@ -884,6 +885,17 @@ void main() {
     runtime.autoRespond = true;
     await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
     await pumpFrames(tester);
+    for (final duplicate in [
+      '重命名会话',
+      '手机桥接配对',
+      '工作台设置',
+      '收起工作区',
+      '展开工作区',
+    ]) {
+      expect(find.text(duplicate), findsNothing);
+    }
+    expect(find.text('会话与工具…'), findsOneWidget);
+    expect(find.text('连接其他电脑…'), findsOneWidget);
     await tester.tap(find.text('并行派发'));
     await pumpFrames(tester);
     await controller.drainBackgroundTasks();
@@ -891,9 +903,7 @@ void main() {
     expect(dispatchCalls, 1);
     expect(controller.conversations.length, 2);
 
-    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
-    await pumpFrames(tester);
-    await tester.tap(find.text('手机桥接配对').last);
+    await tester.tap(find.byKey(const ValueKey('sidebar-phone-bridge')));
     await pumpFrames(tester);
     expect(bridgeTapped, 1);
 
@@ -957,6 +967,119 @@ void main() {
       find.byKey(const ValueKey('chat-app-bar-sidebar-button')),
     );
     expect(fullscreenBtnRect.left, lessThan(32));
+
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('独立外观设置支持调节字体大小与聊天内容宽度，输入框宽度同步跟随', (tester) async {
+    useSurface(tester, 1600, 900);
+    final runtime = FakeDesktopRuntime();
+    final controller = await makeController(runtime: runtime);
+    final selected = controller.selectedConversation!;
+    runtime.seedSession(selected.id, sessionId: 'sess-appearance');
+    runtime
+        .requireFake(selected.id)
+        .messages
+        .insert(
+          0,
+          ChatMessageModel.userMessage('测试字体与宽度同步', id: 'u-appearance'),
+        );
+
+    await tester.pumpWidget(
+      wrapPage(DesktopWorkbenchPage(controller: controller)),
+    );
+    await pumpFrames(tester);
+
+    double composerWidth() => tester
+        .getSize(
+          find.ancestor(
+            of: find.byKey(const ValueKey('desktop-composer-field')),
+            matching: find.byType(OverlayPortal),
+          ),
+        )
+        .width;
+    double messageColumnWidth() => tester
+        .getSize(
+          find
+              .descendant(
+                of: find.byType(OmniContentWidth).first,
+                matching: find.byType(ConstrainedBox),
+              )
+              .first,
+        )
+        .width;
+
+    expect(controller.chatFontSize, DesktopPreferences.defaultChatFontSize);
+    expect(
+      controller.chatContentWidth,
+      DesktopPreferences.defaultChatContentWidth,
+    );
+    expect(
+      composerWidth(),
+      closeTo(DesktopPreferences.defaultChatContentWidth, 0.5),
+    );
+    expect(
+      messageColumnWidth(),
+      closeTo(DesktopPreferences.defaultChatContentWidth, 0.5),
+    );
+
+    // Open Settings -> Appearance via Cmd+,
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await pumpFrames(tester);
+
+    expect(find.byKey(const ValueKey('settings-appearance')), findsOneWidget);
+    // General section no longer contains Theme slider.
+    expect(find.byKey(const ValueKey('theme-mode-slider')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('settings-appearance')));
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('theme-mode-slider')), findsOneWidget);
+
+    final fontSlider = find.byKey(const ValueKey('appearance-font-size-slider'));
+    final widthSlider = find.byKey(
+      const ValueKey('appearance-chat-width-slider'),
+    );
+    expect(fontSlider, findsOneWidget);
+    expect(widthSlider, findsOneWidget);
+
+    // Adjust font size slider toward 20px and width slider toward 1100px.
+    tester.widget<OmniSlider>(fontSlider).onChanged!(19.0);
+    tester.widget<OmniSlider>(widthSlider).onChanged!(1080.0);
+    await pumpFrames(tester);
+
+    expect(controller.chatFontSize, 19.0);
+    expect(controller.chatContentWidth, 1080.0);
+    expect(find.text('19 px'), findsOneWidget);
+    expect(find.text('1080 px'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('appearance-font-size-reset')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('appearance-chat-width-reset')),
+      findsOneWidget,
+    );
+
+    // Return to workbench and verify chat messages + composer follow both settings.
+    await tester.tap(find.byKey(const ValueKey('settings-close-button')));
+    await pumpFrames(tester);
+
+    expect(messageColumnWidth(), closeTo(1080.0, 0.5));
+    expect(composerWidth(), closeTo(1080.0, 0.5));
+    final composerField = tester.widget<TextField>(
+      find.byKey(const ValueKey('desktop-composer-field')),
+    );
+    expect(composerField.style?.fontSize, 18.0);
+    final userMsgText = tester.widget<Text>(find.text('测试字体与宽度同步'));
+    expect(userMsgText.style?.fontSize, 19.0);
+
+    await controller.drainBackgroundWrites();
+    final saved = controller.store.loadPreferences();
+    expect(saved.chatFontSize, 19.0);
+    expect(saved.chatContentWidth, 1080.0);
 
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
