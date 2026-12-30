@@ -156,11 +156,15 @@ void main() {
     expect(controller.attachmentsFor(id), isEmpty);
 
     final prompt = runtime.sentPrompts.single.$2;
-    expect(prompt, contains('请帮我重构登录模块'));
-    expect(prompt, contains('/Users/test/a.png'));
+    expect(prompt, '请帮我重构登录模块');
+    expect(prompt, isNot(contains('附件文件路径')));
+    expect(prompt, isNot(contains('/Users/test/a.png')));
+    expect(runtime.sentAttachments.single.$2.single.path, '/Users/test/a.png');
 
     final session = runtime.requireFake(id);
-    expect(session.messages.any((m) => m.user == 1), isTrue);
+    final userMessage = session.messages.singleWhere((m) => m.user == 1);
+    expect(userMessage.text, '请帮我重构登录模块');
+    expect(userMessage.content?['attachments'], hasLength(1));
     expect(session.messages.any((m) => m.user == 2), isTrue);
 
     await controller.flushDrafts();
@@ -242,7 +246,16 @@ void main() {
     final id = (await controller.createConversation(cwd: '/p1'))!;
     await controller.pickAndAddAttachments(id);
     expect(await controller.sendMessage(id, ''), isTrue);
+    expect(runtime.sentPrompts.first.$2, isEmpty);
+    expect(runtime.sentAttachments.first.$2.single.path, '/Users/test/a.png');
     expect(controller.recordById(id)!.title, 'a.png');
+    expect(controller.recordById(id)!.lastPreview, 'a.png');
+    final imageOnlyUser = runtime
+        .requireFake(id)
+        .messages
+        .singleWhere((m) => m.user == 1);
+    expect(imageOnlyUser.text, isEmpty);
+    expect(imageOnlyUser.content?['attachments'], hasLength(1));
     runtime.requireFake(id).sessionTitle = '附件文件路径： - /private/a.png';
     runtime.configurationChanged();
     expect(controller.recordById(id)!.title, 'a.png');

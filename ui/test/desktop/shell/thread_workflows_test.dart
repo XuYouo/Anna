@@ -8,6 +8,7 @@ import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
+import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/models/chat_message_model.dart';
 
@@ -950,6 +951,64 @@ void main() {
       DesktopHandoff.page(messages, later, itemId: 'item6')['role'],
       'assistant',
     );
+  });
+
+  test('纯附件与图文消息在历史交接、分页和搜索中保持结构化附件且不拼接路径正文', () async {
+    final attachmentOnly = DesktopSession.promptMessage('p1', '', [
+      DesktopAttachment.fromPath('/tmp/preview.png', size: 42),
+    ]);
+    final textAndAttachment = DesktopSession.promptMessage('p2', '请看这个截图', [
+      DesktopAttachment.fromPath('/tmp/detail.png', size: 84),
+    ]);
+    final reply = ChatMessageModel.assistantMessage('已查看截图', id: 'r2');
+    final messages = [reply, textAndAttachment, attachmentOnly];
+
+    expect(DesktopHandoff.visibleText(attachmentOnly), isNull);
+    expect(DesktopHandoff.hasVisibleContent(attachmentOnly), isTrue);
+    final handoff = DesktopHandoff.compose(
+      messages,
+      const DesktopThreadContext(),
+    );
+    expect(handoff, isNot(contains('附件文件路径')));
+    final rows = handoff
+        .split('\n')
+        .where((line) => line.startsWith('{'))
+        .map((line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList();
+    expect(rows, hasLength(3));
+    expect(rows[0]['id'], attachmentOnly.id);
+    expect(rows[0].containsKey('text'), isFalse);
+    expect(rows[0]['attachments'], ['/tmp/preview.png']);
+    expect(rows[1]['id'], textAndAttachment.id);
+    expect(rows[1]['text'], '请看这个截图');
+    expect(rows[1]['attachments'], ['/tmp/detail.png']);
+
+    final pageItem = DesktopHandoff.page(
+      messages,
+      const DesktopThreadContext(),
+      itemId: attachmentOnly.id,
+    );
+    expect(pageItem['text'], '');
+    expect(
+      (pageItem['attachments'] as List).single['path'],
+      '/tmp/preview.png',
+    );
+    expect(
+      () => DesktopHandoff.page(
+        messages,
+        const DesktopThreadContext(),
+        itemId: attachmentOnly.id,
+        offset: 1,
+      ),
+      throwsFormatException,
+    );
+
+    final file = File('${dir.path}/screen.png')
+      ..writeAsBytesSync(const [1, 2, 3]);
+    c.addAttachmentPath(id, file.path);
+    await c.sendMessage(id, '');
+    await sent(1);
+    expect(c.findTranscript(id, 'screen.png'), '你 · 附件 screen.png');
   });
 
   test('历史分页保留非 BMP 字符，拒绝越界以及跨会话读取，授权在父轮结束时失效', () async {

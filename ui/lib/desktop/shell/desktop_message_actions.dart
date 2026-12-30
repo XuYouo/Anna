@@ -43,7 +43,7 @@ class DesktopMessageActions extends StatelessWidget {
 
   void _copy(String value) => Clipboard.setData(ClipboardData(text: value));
 
-  Widget _actions(ChatMessageModel item, String text) {
+  Widget _actions(ChatMessageModel item, String? text) {
     final user = item.user == 1;
     Widget action(
       String name,
@@ -61,13 +61,15 @@ class DesktopMessageActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        action('copy', LucideIcons.copy, '复制消息', () => _copy(text)),
-        action(
-          'quote',
-          user ? LucideIcons.pencil : LucideIcons.quote,
-          user ? '复制到输入框' : '引用回复',
-          user ? onRecall : () => onQuote(text),
-        ),
+        if (text != null && text.isNotEmpty)
+          action('copy', LucideIcons.copy, '复制消息', () => _copy(text)),
+        if (user || (text != null && text.isNotEmpty))
+          action(
+            'quote',
+            user ? LucideIcons.pencil : LucideIcons.quote,
+            user ? '复制到输入框' : '引用回复',
+            user ? onRecall : () => onQuote(text!),
+          ),
         action(
           'ask-side',
           LucideIcons.messagesSquare,
@@ -88,7 +90,10 @@ class DesktopMessageActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = message;
     final text = item == null ? null : DesktopHandoff.visibleText(item);
-    final actions = !pending && item != null && text != null
+    final hasAttachments =
+        item != null && DesktopHandoff.attachmentsOf(item).isNotEmpty;
+    final actions =
+        !pending && item != null && (text != null || (item.user == 1 && hasAttachments))
         ? _actions(item, text)
         : null;
     return StreamingSelectionActions(

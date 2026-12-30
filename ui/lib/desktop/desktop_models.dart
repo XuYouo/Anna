@@ -637,19 +637,26 @@ class DesktopAttachment {
   }
 }
 
-String buildPromptWithAttachments(
+String desktopAttachmentSummary(List<DesktopAttachment> attachments) {
+  if (attachments.isEmpty) return '';
+  if (attachments.length == 1) return attachments.first.name;
+  return '${attachments.first.name} 等 ${attachments.length} 个附件';
+}
+
+/// Strips the legacy path footer appended to older persisted user messages
+/// before desktop prompts switched exclusively to ACP ContentBlocks.
+String stripLegacyAttachmentPathSuffix(
   String text,
   List<DesktopAttachment> attachments,
 ) {
-  final clean = text.trim();
-  if (attachments.isEmpty) return clean;
-  final buffer = StringBuffer(clean);
-  if (buffer.isNotEmpty) buffer.write('\n\n');
-  buffer.writeln('附件文件路径：');
+  if (attachments.isEmpty || !text.contains('附件文件路径：')) return text;
+  final buffer = StringBuffer('附件文件路径：\n');
   for (final attachment in attachments) {
     buffer.writeln('- ${attachment.path}');
   }
-  return buffer.toString().trimRight();
+  final suffix = buffer.toString().trimRight();
+  if (!text.endsWith(suffix)) return text;
+  return text.substring(0, text.length - suffix.length).trimRight();
 }
 
 class DesktopChoiceOption {

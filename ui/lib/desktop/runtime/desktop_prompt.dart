@@ -1,5 +1,42 @@
 part of 'desktop_runtime.dart';
 
+String _desktopAttachmentExtension(String filename) {
+  final index = filename.lastIndexOf('.');
+  if (index <= 0 || index == filename.length - 1) return '';
+  return filename.substring(index + 1).toLowerCase();
+}
+
+String? _desktopInlineImageMimeType(String filename) =>
+    switch (_desktopAttachmentExtension(filename)) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'gif' => 'image/gif',
+      'webp' => 'image/webp',
+      _ => null,
+    };
+
+String? _desktopAttachmentMimeType(String filename) =>
+    switch (_desktopAttachmentExtension(filename)) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'gif' => 'image/gif',
+      'webp' => 'image/webp',
+      'bmp' => 'image/bmp',
+      'svg' => 'image/svg+xml',
+      'heic' => 'image/heic',
+      'heif' => 'image/heif',
+      'tif' || 'tiff' => 'image/tiff',
+      'pdf' => 'application/pdf',
+      'json' => 'application/json',
+      'md' || 'markdown' => 'text/markdown',
+      'txt' || 'log' => 'text/plain',
+      'csv' => 'text/csv',
+      'html' || 'htm' => 'text/html',
+      'xml' => 'application/xml',
+      'yaml' || 'yml' => 'application/yaml',
+      _ => null,
+    };
+
 /// Materialize user-selected files only when their turn is about to run.
 /// Local history keeps the user's text and paths, never the base64 payload.
 Future<List<acp.ContentBlock>> _promptBlocks({
@@ -11,7 +48,7 @@ Future<List<acp.ContentBlock>> _promptBlocks({
   final blocks = <acp.ContentBlock>[
     if (context != null && context.trim().isNotEmpty)
       acp.TextContentBlock(text: context),
-    acp.TextContentBlock(text: text),
+    if (text.trim().isNotEmpty) acp.TextContentBlock(text: text),
   ];
   final prompt =
       _normalizeStringKeyMap(capabilities['promptCapabilities']) ?? {};
@@ -26,16 +63,14 @@ Future<List<acp.ContentBlock>> _promptBlocks({
     if (type == FileSystemEntityType.notFound) {
       throw StateError('附件不存在，已保留草稿：${attachment.name}');
     }
+    int? fileSize;
+    String? mimeType;
     if (type == FileSystemEntityType.file) {
       final size = await file.length();
-      final mime = switch (attachment.name.split('.').last.toLowerCase()) {
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'png' => 'image/png',
-        'gif' => 'image/gif',
-        'webp' => 'image/webp',
-        _ => null,
-      };
-      if (mime != null && prompt['image'] == true) {
+      fileSize = size;
+      mimeType = _desktopAttachmentMimeType(attachment.name);
+      final inlineImageMime = _desktopInlineImageMimeType(attachment.name);
+      if (inlineImageMime != null && prompt['image'] == true) {
         if (size > remaining) throw StateError('图片总大小超出 12 MB，请分批发送');
         final bytes = await file.readAsBytes();
         remaining -= bytes.length;
@@ -43,13 +78,13 @@ Future<List<acp.ContentBlock>> _promptBlocks({
         blocks.add(
           acp.ImageContentBlock(
             data: base64Encode(bytes),
-            mimeType: mime,
+            mimeType: inlineImageMime,
             uri: uri,
           ),
         );
         continue;
       }
-      if (mime == null &&
+      if (inlineImageMime == null &&
           prompt['embeddedContext'] == true &&
           size <= 128 * 1024 &&
           size <= remaining) {
@@ -75,7 +110,17 @@ Future<List<acp.ContentBlock>> _promptBlocks({
         }
       }
     }
-    blocks.add(acp.ResourceLinkContentBlock(name: attachment.name, uri: uri));
+    blocks.add(
+      acp.ResourceLinkContentBlock(
+        name: attachment.name,
+        uri: uri,
+        mimeType: mimeType,
+        size: fileSize,
+      ),
+    );
+  }
+  if (blocks.isEmpty) {
+    throw ArgumentError.value(text, 'text', 'Prompt text is empty.');
   }
   return blocks;
 }

@@ -555,7 +555,7 @@ class DesktopSession {
     required List<DesktopAttachment> attachments,
     String? promptId,
   }) async {
-    if (text.trim().isEmpty) {
+    if (text.trim().isEmpty && attachments.isEmpty) {
       throw ArgumentError.value(text, 'text', 'Prompt text is empty.');
     }
     if (_closed) {

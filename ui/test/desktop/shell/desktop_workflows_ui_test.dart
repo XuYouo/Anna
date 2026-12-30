@@ -1511,6 +1511,43 @@ void main() {
     await close();
   });
 
+  workbenchTest('纯图片消息不显示路径正文，悬停可取回/分支且隐藏复制按钮', (tester) async {
+    await boot(tester);
+    runtime.autoRespond = false;
+    final image = File('${cwd.path}/shot.png')
+      ..writeAsBytesSync(const [137, 80, 78, 71, 13, 10, 26, 10]);
+    c.addAttachmentPath(id, image.path);
+    final turn = c.sendMessage(id, '');
+    await settle();
+    runtime.finishTurn(id, assistantText: '看到了截图');
+    await turn;
+    await settle();
+
+    expect(find.textContaining('附件文件路径'), findsNothing);
+    final user = c.messagesFor(id).firstWhere((m) => m.user == 1);
+    expect(user.text, isEmpty);
+    final target = find.byWidgetPredicate(
+      (w) => w is DesktopMessageActions && w.message?.id == user.id,
+    );
+    await tester.ensureVisible(target);
+    await settle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(target));
+    await settle();
+
+    expect(key('copy-${user.id}'), findsNothing);
+    expect(key('quote-${user.id}'), findsOneWidget);
+    expect(key('ask-side-${user.id}'), findsOneWidget);
+    expect(key('fork-${user.id}'), findsOneWidget);
+
+    await tap(key('quote-${user.id}'));
+    expect(c.draftFor(id), isEmpty);
+    expect(c.attachmentsFor(id).single.path, image.path);
+    await mouse.removePointer();
+    await close();
+  });
+
   workbenchTest('侧聊连接出错时，小窗口内保留恢复入口', (tester) async {
     await boot(tester);
     runtime.openFailureForCwd = cwd.path;

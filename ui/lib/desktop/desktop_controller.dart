@@ -1650,8 +1650,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
         attachments ??
         (fromComposer ? attachmentsFor(id) : const <DesktopAttachment>[]);
     if (record.thread.linked && files.isNotEmpty) return false;
-    final payload = buildPromptWithAttachments(text, files);
-    if (payload.trim().isEmpty) return false;
+    final cleanText = text.trim();
+    if (cleanText.isEmpty && files.isEmpty) return false;
     final withdrawn = Completer<void>();
     final promptId =
         queuedId ??
@@ -1659,11 +1659,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _sends[id] = (
       submissionId: queuedId,
       initialTitle: record.autoTitle && record.titleSessionId == null
-          ? _initialTitle(text, files)
+          ? _initialTitle(cleanText, files)
           : null,
       withdrawn: withdrawn,
       preview: fromComposer && promptId != null
-          ? DesktopSession.promptMessage(promptId, payload, files)
+          ? DesktopSession.promptMessage(promptId, cleanText, files)
           : null,
     );
     if (fromComposer) {
@@ -1732,7 +1732,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       }
       await runtime.send(
         id,
-        payload,
+        cleanText,
         attachments: files,
         promptId: promptId,
         context: pending.isEmpty ? null : pending,
@@ -1807,9 +1807,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
           lastPreview: DesktopHandoff.clipped(
             queuedId?.startsWith('agent-result-') == true
                 ? '收到子智能体的结果'
-                : text.trim().isEmpty
-                ? payload
-                : text.trim(),
+                : cleanText.isEmpty
+                ? desktopAttachmentSummary(files)
+                : cleanText,
             320,
           ),
           modelId: session.currentModelId,

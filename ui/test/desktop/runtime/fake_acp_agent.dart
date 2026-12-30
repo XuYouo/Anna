@@ -208,6 +208,16 @@ class _FakeAgent {
   Map<String, dynamic> get _capabilities => <String, dynamic>{
     if (script == 'child-envelope')
       '_meta': {'opencode/child-session-updates': true},
+    if (script == 'promptCaps')
+      'promptCapabilities': <String, dynamic>{
+        'image': true,
+        'embeddedContext': true,
+      },
+    if (script == 'promptNoCaps')
+      'promptCapabilities': <String, dynamic>{
+        'image': false,
+        'embeddedContext': false,
+      },
     if (loadSupported) 'loadSession': true,
     if (resumeSupported)
       'sessionCapabilities': <String, dynamic>{'resume': <String, dynamic>{}},
@@ -989,6 +999,19 @@ class _FakeAgent {
           'turnId': 'wire-turn-unknown',
           'content': <String, dynamic>{'type': 'text', 'text': 'UNKNOWN-WIRE'},
         });
+        return;
+      case 'promptCaps':
+      case 'promptNoCaps':
+        _sendUpdate(<String, dynamic>{
+          'sessionUpdate': 'agent_message_chunk',
+          'messageId': 'fake-prompt-blocks-${history.length + 1}',
+          'content': <String, dynamic>{
+            'type': 'text',
+            'text': jsonEncode(rawPrompt),
+          },
+        });
+        history.add(_HistoryEntry('user', 'u-${history.length + 1}', text));
+        _respond(id, <String, dynamic>{'stopReason': 'end_turn'});
         return;
       case 'fsAgent':
         // The host must NOT implement fs: it never advertised the capability.

@@ -157,7 +157,7 @@ void main() {
     await pumpFrames(tester, frames: 6);
     expect(runtime.replies.single, (selectedId, 'allow_once'));
 
-    // Attachment reference chip -> sent path appended to prompt.
+    // Attachment chip -> sent as structured ACP attachment without path text pollution.
     await tester.tap(find.byKey(const ValueKey('desktop-attach-button')));
     await pumpFrames(tester);
     expect(find.text('note.txt'), findsOneWidget);
@@ -168,7 +168,9 @@ void main() {
     await pumpFrames(tester, frames: 2);
     await tester.tap(find.byKey(const ValueKey('desktop-send-button')));
     await pumpFrames(tester, frames: 20);
-    expect(runtime.sentPrompts.last.$2, contains(noteFile.path));
+    expect(runtime.sentPrompts.last.$2, '看看这个附件');
+    expect(runtime.sentPrompts.last.$2, isNot(contains('附件文件路径')));
+    expect(runtime.sentAttachments.last.$2.single.path, noteFile.path);
 
     // Rename via sidebar conversation context menu.
     await tester.tap(

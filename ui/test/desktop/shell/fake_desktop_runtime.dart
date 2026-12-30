@@ -135,6 +135,8 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
 
   final List<OpenSessionCall> openCalls = <OpenSessionCall>[];
   final List<(String, String)> sentPrompts = <(String, String)>[];
+  final List<(String, List<DesktopAttachment>)> sentAttachments =
+      <(String, List<DesktopAttachment>)>[];
   final List<String> canceledIds = <String>[];
   final List<String> closedIds = <String>[];
   final List<(String, String)> replies = <(String, String)>[];
@@ -295,7 +297,17 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     final taskId = '$baseId-ai';
     session.activePromptId = taskId;
     session.lastPromptMessageId = '$baseId-user';
-    sentPrompts.add((conversationId, [?context, text].join('\n\n')));
+    sentPrompts.add((
+      conversationId,
+      [
+        if (context != null && context.isNotEmpty) context,
+        if (text.isNotEmpty || context == null || context.isEmpty) text,
+      ].join('\n\n'),
+    ));
+    sentAttachments.add((
+      conversationId,
+      List<DesktopAttachment>.unmodifiable(attachments),
+    ));
     session.messages.insert(
       0,
       ChatMessageModel(

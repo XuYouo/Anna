@@ -1107,17 +1107,18 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         }
       }
       if (files.isNotEmpty) {
-        final paths = buildPromptWithAttachments('', files);
-        if (text.endsWith(paths)) {
-          text = text.substring(0, text.length - paths.length).trimRight();
-        }
+        text = stripLegacyAttachmentPathSuffix(text, files);
         controller.addAttachmentList(id, files);
       }
     }
     final previous = controller.draftFor(id);
     _draftMessage(
       id,
-      previous.isEmpty || previous == text ? text : '$previous\n$text',
+      previous.isEmpty || previous == text
+          ? text
+          : text.isEmpty
+          ? previous
+          : '$previous\n$text',
     );
   }
 
@@ -1228,15 +1229,17 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   );
 
   Future<void> _messageActions(String id, ChatMessageModel message) async {
+    final text = message.text ?? '';
+    final hasText = text.trim().isNotEmpty;
     final action = await showWorkbenchSheet<String>(
       context,
       (ctx) => WorkbenchSheet(
         title: '消息操作',
-        height: 245,
+        height: hasText ? 245 : 200,
         child: ListView(
           children: [
             for (final option in [
-              ('copy', LucideIcons.copy, '复制消息'),
+              if (hasText) ('copy', LucideIcons.copy, '复制消息'),
               ('edit', LucideIcons.pencil, '复制到输入框'),
               ('side', LucideIcons.messagesSquare, '从这里侧聊'),
               (
@@ -1257,7 +1260,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       width: 450,
     );
     if (!mounted || action == null) return;
-    final text = message.text ?? '';
     switch (action) {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: text));

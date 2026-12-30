@@ -132,21 +132,30 @@ extension DesktopThreads on DesktopWorkbenchController {
     if (lowerQuery.isEmpty) return null;
     for (final message in messagesFor(id)) {
       final text = DesktopHandoff.visibleText(message);
-      if (text == null) continue;
-      final index = text.toLowerCase().indexOf(lowerQuery);
-      if (index < 0) continue;
-      var start = (index - 24).clamp(0, text.length);
-      if (start > 0 &&
-          start < text.length &&
-          text.codeUnitAt(start) >= 0xdc00 &&
-          text.codeUnitAt(start) <= 0xdfff) {
-        start--;
+      if (text != null) {
+        final index = text.toLowerCase().indexOf(lowerQuery);
+        if (index >= 0) {
+          var start = (index - 24).clamp(0, text.length);
+          if (start > 0 &&
+              start < text.length &&
+              text.codeUnitAt(start) >= 0xdc00 &&
+              text.codeUnitAt(start) <= 0xdfff) {
+            start--;
+          }
+          final excerpt = DesktopHandoff.clipped(
+            text.substring(start),
+            124,
+          ).replaceAll(RegExp(r'\s+'), ' ');
+          return '${message.user == 1 ? '你' : '回复'} · ${start == 0 ? '' : '…'}$excerpt';
+        }
       }
-      final excerpt = DesktopHandoff.clipped(
-        text.substring(start),
-        124,
-      ).replaceAll(RegExp(r'\s+'), ' ');
-      return '${message.user == 1 ? '你' : '回复'} · ${start == 0 ? '' : '…'}$excerpt';
+      for (final attachment in DesktopHandoff.attachmentsOf(message)) {
+        final name = attachment['name'] ?? attachment['path'] ?? '';
+        if (name.toLowerCase().contains(lowerQuery)) {
+          final excerpt = DesktopHandoff.clipped(name, 124);
+          return '${message.user == 1 ? '你' : '回复'} · 附件 $excerpt';
+        }
+      }
     }
     return null;
   }

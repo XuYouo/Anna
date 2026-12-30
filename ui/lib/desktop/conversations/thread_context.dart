@@ -252,7 +252,7 @@ class DesktopHandoff {
   ) sync* {
     for (final message in messages) {
       if (message.id == thread.clearedThrough) break;
-      if (visibleText(message) != null) yield message;
+      if (hasVisibleContent(message)) yield message;
     }
   }
 
@@ -278,7 +278,7 @@ class DesktopHandoff {
     final head = clipped(summary, (maxChars * .42).floor());
     final candidates = scope
         .takeWhile((m) => m.id != cutoff)
-        .where((m) => visibleText(m) != null)
+        .where(hasVisibleContent)
         .toList();
     var remaining = maxChars - head.length - 196;
     final rows = <String>[];
@@ -288,13 +288,25 @@ class DesktopHandoff {
     // Budget encoded text rather than raw characters, keeping each JSON
     // object complete even for long strings of quotes or non-BMP text.
     String? render(ChatMessageModel message, int budget) {
-      final text = visibleText(message)!;
+      final text = visibleText(message) ?? '';
+      final attachments = attachmentsOf(message);
+      final attachmentRefs = [
+        for (final item in attachments) item['path'] ?? item['name'] ?? '',
+      ].where((value) => value.isNotEmpty).toList();
       final id = message.id;
       String encode(int limit) => jsonEncode({
         if (allowLookup && id.length <= 160) 'id': id,
         'role': message.user == 1 ? 'user' : 'assistant',
-        'text': clipped(text, limit),
+        if (text.isNotEmpty) 'text': clipped(text, limit),
+        if (attachmentRefs.isNotEmpty) 'attachments': attachmentRefs,
       });
+      if (text.isEmpty) {
+        final row = encode(0);
+        if (row.length > budget) return null;
+        remaining -= row.length + 1;
+        included++;
+        return row;
+      }
       var limit = text.length.clamp(1, 6000);
       var row = encode(limit);
       if (row.length > budget) {
@@ -356,7 +368,17 @@ class DesktopHandoff {
     if (itemId != null) {
       final item = messages.where((m) => m.id == itemId).firstOrNull;
       if (item == null) throw const FormatException('此消息不在当前可用的历史范围内');
-      final value = visibleText(item)!;
+      final value = visibleText(item) ?? '';
+      final attachments = attachmentsOf(item);
+      if (value.isEmpty) {
+        if (offset != 0) throw const FormatException('无效的文字起始位置');
+        return {
+          'id': item.id,
+          'role': item.user == 1 ? 'user' : 'assistant',
+          'text': '',
+          if (attachments.isNotEmpty) 'attachments': attachments,
+        };
+      }
       if (offset < 0 ||
           offset >= value.length ||
           offset > 0 && _lowSurrogate(value.codeUnitAt(offset))) {
@@ -368,6 +390,7 @@ class DesktopHandoff {
         'id': item.id,
         'role': item.user == 1 ? 'user' : 'assistant',
         'text': value.substring(offset, end),
+        if (attachments.isNotEmpty) 'attachments': attachments,
         if (end < value.length) 'nextOffset': end,
       };
     }
@@ -381,12 +404,17 @@ class DesktopHandoff {
     return {
       'items': [
         for (final m in page)
-          {
-            'id': m.id,
-            'role': m.user == 1 ? 'user' : 'assistant',
-            'text': clipped(visibleText(m)!, 900),
-            if (visibleText(m)!.length > 900) 'truncated': true,
-          },
+          () {
+            final value = visibleText(m) ?? '';
+            final attachments = attachmentsOf(m);
+            return {
+              'id': m.id,
+              'role': m.user == 1 ? 'user' : 'assistant',
+              'text': clipped(value, 900),
+              if (value.length > 900) 'truncated': true,
+              if (attachments.isNotEmpty) 'attachments': attachments,
+            };
+          }(),
       ],
       if (page.isNotEmpty && start + page.length < messages.length)
         'nextBefore': page.last.id,
@@ -402,6 +430,34 @@ class DesktopHandoff {
     if (text.isEmpty) return null;
     return text;
   }
+
+  static List<Map<String, String>> attachmentsOf(ChatMessageModel message) {
+    if (message.user != 1 && message.user != 2) return const [];
+    if (message.type != 1 || message.isError) return const [];
+    final raw = message.content?['attachments'];
+    if (raw is! List) return const [];
+    final result = <Map<String, String>>[];
+    for (final item in raw.whereType<Map>()) {
+      final path = (item['path'] ?? '').toString().trim();
+      var name = (item['name'] ?? '').toString().trim();
+      if (name.isEmpty && path.isNotEmpty) {
+        final normalized = path.replaceAll('\\', '/');
+        final parts = normalized.split('/').where((s) => s.isNotEmpty).toList();
+        if (parts.isNotEmpty) name = parts.last;
+      }
+      final kind = (item['kind'] ?? '').toString().trim();
+      if (name.isEmpty && path.isEmpty) continue;
+      result.add({
+        if (name.isNotEmpty) 'name': name,
+        if (path.isNotEmpty) 'path': path,
+        if (kind.isNotEmpty) 'kind': kind,
+      });
+    }
+    return result;
+  }
+
+  static bool hasVisibleContent(ChatMessageModel message) =>
+      visibleText(message) != null || attachmentsOf(message).isNotEmpty;
 
   static String? latestAnswer(
     Iterable<ChatMessageModel> newestFirst, {

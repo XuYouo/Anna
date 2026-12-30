@@ -2,11 +2,7 @@ part of '../desktop_controller.dart';
 
 String _initialTitle(String text, List<DesktopAttachment> files) {
   if (text.trim().isEmpty && files.isNotEmpty) {
-    return conversationTitleFromPrompt(
-      files.length == 1
-          ? files.first.name
-          : '${files.first.name} 等 ${files.length} 个附件',
-    );
+    return conversationTitleFromPrompt(desktopAttachmentSummary(files));
   }
   final subject = DesktopHandoff.clipped(text.trimLeft(), 512)
       .split('\n')

@@ -1578,6 +1578,134 @@ void main() {
   });
 
   test(
+    'session/prompt encodes attachments as official ACP ContentBlocks without polluting text',
+    () async {
+      final pngBytes = <int>[137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
+      final pngFile = await File(
+        '${workspace.path}/shot.png',
+      ).writeAsBytes(pngBytes);
+      final mdFile = await File(
+        '${workspace.path}/notes.md',
+      ).writeAsString('# hello\nworld');
+      final pdfFile = await File(
+        '${workspace.path}/doc.pdf',
+      ).writeAsBytes(<int>[0x25, 0x50, 0x44, 0x46, 0x00, 0x01]);
+      final noExtPng = await File(
+        '${workspace.path}/png',
+      ).writeAsString('plain text named png');
+      final folder = await Directory('${workspace.path}/sub').create();
+
+      final capsSession = await openSession('rt-prompt-caps', 'promptCaps');
+      await expectLater(
+        runtime.send('rt-prompt-caps', '   '),
+        throwsArgumentError,
+      );
+
+      // 1. Text + image -> TextContentBlock + ImageContentBlock, no path text.
+      await runtime.send(
+        'rt-prompt-caps',
+        '看看截图',
+        attachments: [DesktopAttachment.fromPath(pngFile.path)],
+      );
+      final textAndImage =
+          jsonDecode(
+                capsSession.messages.firstWhere((m) => m.user == 2).text!,
+              )
+              as List;
+      expect(textAndImage, hasLength(2));
+      expect(textAndImage[0], containsPair('type', 'text'));
+      expect(textAndImage[0]['text'], '看看截图');
+      expect(textAndImage[1], containsPair('type', 'image'));
+      expect(textAndImage[1], containsPair('mimeType', 'image/png'));
+      expect(textAndImage[1], containsPair('data', base64Encode(pngBytes)));
+      expect(textAndImage[1]['uri'], pngFile.absolute.uri.toString());
+      final committedUser = capsSession.messages.firstWhere((m) => m.user == 1);
+      expect(committedUser.text, '看看截图');
+      expect(committedUser.content?['attachments'], hasLength(1));
+
+      // 2. Image-only (empty text) -> only ImageContentBlock, no empty text block.
+      await runtime.send(
+        'rt-prompt-caps',
+        '',
+        attachments: [DesktopAttachment.fromPath(pngFile.path)],
+      );
+      final imageOnly =
+          jsonDecode(
+                capsSession.messages.firstWhere((m) => m.user == 2).text!,
+              )
+              as List;
+      expect(imageOnly, hasLength(1));
+      expect(imageOnly.single, containsPair('type', 'image'));
+      expect(imageOnly.single, containsPair('mimeType', 'image/png'));
+      final imageOnlyUser = capsSession.messages.firstWhere((m) => m.user == 1);
+      expect(imageOnlyUser.text, isEmpty);
+      expect(imageOnlyUser.content?['attachments'], hasLength(1));
+
+      // 3. Embedded text + binary resource_link + no-extension file + directory.
+      await runtime.send(
+        'rt-prompt-caps',
+        '读一下这些',
+        attachments: [
+          DesktopAttachment.fromPath(mdFile.path),
+          DesktopAttachment.fromPath(pdfFile.path),
+          DesktopAttachment.fromPath(noExtPng.path),
+          DesktopAttachment(
+            path: folder.path,
+            name: 'sub',
+            kind: DesktopAttachmentKind.directory,
+          ),
+        ],
+      );
+      final mixed =
+          jsonDecode(
+                capsSession.messages.firstWhere((m) => m.user == 2).text!,
+              )
+              as List;
+      expect(mixed, hasLength(5));
+      expect(mixed[0], containsPair('type', 'text'));
+      expect(mixed[0]['text'], '读一下这些');
+      expect(mixed[1], containsPair('type', 'resource'));
+      expect(mixed[1]['resource']['text'], '# hello\nworld');
+      expect(mixed[2], containsPair('type', 'resource_link'));
+      expect(mixed[2]['name'], 'doc.pdf');
+      expect(mixed[2]['mimeType'], 'application/pdf');
+      expect(mixed[2]['size'], 6);
+      expect(mixed[3], containsPair('type', 'resource'));
+      expect(mixed[3]['resource']['text'], 'plain text named png');
+      expect(mixed[4], containsPair('type', 'resource_link'));
+      expect(mixed[4]['name'], 'sub');
+      expect(mixed[4]['size'], isNull);
+
+      // 4. Agent without image/embeddedContext capabilities degrades cleanly to resource_link.
+      final noCapsSession = await openSession(
+        'rt-prompt-nocaps',
+        'promptNoCaps',
+      );
+      await runtime.send(
+        'rt-prompt-nocaps',
+        '',
+        attachments: [
+          DesktopAttachment.fromPath(pngFile.path),
+          DesktopAttachment.fromPath(mdFile.path),
+        ],
+      );
+      final degraded =
+          jsonDecode(
+                noCapsSession.messages.firstWhere((m) => m.user == 2).text!,
+              )
+              as List;
+      expect(degraded, hasLength(2));
+      expect(degraded[0], containsPair('type', 'resource_link'));
+      expect(degraded[0]['name'], 'shot.png');
+      expect(degraded[0]['mimeType'], 'image/png');
+      expect(degraded[0]['size'], pngBytes.length);
+      expect(degraded[1], containsPair('type', 'resource_link'));
+      expect(degraded[1]['name'], 'notes.md');
+      expect(degraded[1]['mimeType'], 'text/markdown');
+    },
+  );
+
+  test(
     'startDesktopAgent is a shared stdio launcher for bridge consumers',
     () async {
       final process = await startDesktopAgent('echo', [

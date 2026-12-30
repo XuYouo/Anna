@@ -48,18 +48,26 @@ void main() {
       expect(conversationTitleFromPrompt('  修复\n登录页面   样式问题 '), '修复 登录页面 样式问题');
     });
 
-    test('附件拼入提示词', () {
-      final text = buildPromptWithAttachments('请阅读这些文件', [
+    test('附件摘要与旧版路径尾注剥离', () {
+      final attachments = [
         DesktopAttachment.fromPath('/tmp/a.txt', size: 1024),
         DesktopAttachment.fromPath('/tmp/b.png'),
-      ]);
-      expect(text, contains('请阅读这些文件'));
-      expect(text, contains('- /tmp/a.txt'));
-      expect(text, contains('- /tmp/b.png'));
+      ];
+      expect(desktopAttachmentSummary(const []), isEmpty);
+      expect(desktopAttachmentSummary([attachments.first]), 'a.txt');
+      expect(desktopAttachmentSummary(attachments), 'a.txt 等 2 个附件');
       expect(
-        DesktopAttachment.fromPath('/tmp/b.png').kind,
-        DesktopAttachmentKind.image,
+        stripLegacyAttachmentPathSuffix(
+          '请阅读这些文件\n\n附件文件路径：\n- /tmp/a.txt\n- /tmp/b.png',
+          attachments,
+        ),
+        '请阅读这些文件',
       );
+      expect(
+        stripLegacyAttachmentPathSuffix('请阅读这些文件', attachments),
+        '请阅读这些文件',
+      );
+      expect(attachments[1].kind, DesktopAttachmentKind.image);
     });
   });
 
