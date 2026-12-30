@@ -21,7 +21,7 @@ enum ModelBrand {
   cline,
   cloudflare.color(),
   codebuddy.color(),
-  codex.color(),
+  codex,
   cohere.color(),
   cursor,
   deepinfra.color(),

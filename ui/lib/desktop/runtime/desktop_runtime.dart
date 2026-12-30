@@ -38,10 +38,14 @@ import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_runtime_service.dart';
+import 'package:ui/services/agent_event_reducer.dart' show AcpSubagentSession;
+
+export 'package:ui/services/agent_event_reducer.dart' show AcpSubagentSession;
 
 part 'desktop_agent_process.dart';
 part 'desktop_node.dart';
 part 'desktop_acp_connection.dart';
+part 'desktop_bridge.dart';
 part 'desktop_session.dart';
 part 'desktop_prompt.dart';
 part 'desktop_question.dart';
@@ -172,6 +176,7 @@ class DesktopRuntime extends ChangeNotifier {
     runtime.availableAcpCommands = [];
     runtime.currentAcpModeId = null;
     runtime.acpSessionInfo = {};
+    runtime.clearAcpSubagents();
     final session = DesktopSession._(
       conversationId: normalizedId,
       hostConversationId: hostConversationId,
@@ -249,6 +254,23 @@ class DesktopRuntime extends ChangeNotifier {
     await session._cancel();
   }
 
+  void cancelSubagent(String conversationId, AcpSubagentSession child) {
+    final owner = _requireSession(conversationId);
+    if (!owner.isReady ||
+        owner._closed ||
+        owner._failed ||
+        !identical(owner.subagents[child.sessionId], child) ||
+        !child.canCancel) {
+      throw StateError('当前无法单独停止这个子智能体');
+    }
+    owner._cancelPermissions(child: child.sessionId);
+    owner._connection!.notify(
+      'session/cancel',
+      acp.CancelNotification(sessionId: child.sessionId).toJson(),
+    );
+    _notifyDesktopChanged();
+  }
+
   /// Closes the live session: pending permissions are cancelled,
   /// `session/close` is issued when the Agent advertised the capability, and
   /// the process is killed. The shared projection of this conversation stays
@@ -274,9 +296,7 @@ class DesktopRuntime extends ChangeNotifier {
   }) {
     final session = _requireSession(conversationId);
     final question = request.question;
-    if (!session.busy ||
-        question == null ||
-        !identical(session.permission, request)) {
+    if (question == null || !session.pendingPermissions.contains(request)) {
       throw StateError('此问题已失效');
     }
     final response = content != null
@@ -286,13 +306,17 @@ class DesktopRuntime extends ChangeNotifier {
         : declined
         ? acp.CreateElicitationResponse.decline()
         : acp.CreateElicitationResponse.cancel();
-    session._resolvePermission(response.toJson());
+    session._resolvePermission(request, response.toJson());
   }
 
   /// Answers a pending `session/request_permission` with the user's choice.
-  Future<void> reply(String conversationId, String optionId) async {
+  Future<void> reply(
+    String conversationId,
+    String optionId, {
+    DesktopPermissionRequest? request,
+  }) async {
     final session = _requireSession(conversationId);
-    await session._reply(optionId);
+    await session._reply(optionId, request);
   }
 
   /// Switches the session mode (`session/set_mode`) when the Agent supports
@@ -365,6 +389,9 @@ class DesktopRuntime extends ChangeNotifier {
     'session_info_update',
     'available_commands_update',
     'usage_update',
+    'subagent_update',
+    'session_message',
+    'session_message_chunk',
   };
 
   /// Routes one Agent notification through the shared reducer.
@@ -408,18 +435,46 @@ class DesktopRuntime extends ChangeNotifier {
       }
       return;
     }
-    final ownsEvent =
-        eventSessionId.isNotEmpty && eventSessionId == session.sessionId;
-    if (!ownsEvent) {
-      // Foreign session traffic on the same process receives no reservation
-      // marker; the runtime's admission fence rejects it downstream.
-      return;
-    }
+    final rootId = session.sessionId;
+    if (rootId == null || eventSessionId.isEmpty) return;
     final rawUpdate = params['update'];
     final update = rawUpdate is Map
         ? rawUpdate.map((key, value) => MapEntry(key.toString(), value))
         : null;
     final sessionUpdate = update?['sessionUpdate']?.toString().trim();
+    if (eventSessionId != rootId ||
+        const {
+          'subagent_update',
+          'session_message',
+          'session_message_chunk',
+        }.contains(sessionUpdate)) {
+      if (_inspect || method != 'session/update') return;
+      final result = _coordinator.applyDesktopAcpEvent(
+        conversationId: session.hostConversationId,
+        rootSessionId: rootId,
+        hostPromptId: session.activePromptId,
+        event: {
+          'method': method,
+          'params': params,
+          if (session._replaying) 'replay': true,
+        },
+      );
+      if (result.handled) {
+        if (!session._replaying &&
+            sessionUpdate == 'subagent_update' &&
+            update?.containsKey('state') == true) {
+          final child = session.subagents[update?['sessionId']];
+          if (child != null &&
+              child.parentSessionId == eventSessionId &&
+              child.state == 'idle' &&
+              child.stopReason == 'cancelled') {
+            session._cancelPermissions(child: child.sessionId);
+          }
+        }
+        notifyListeners();
+      }
+      return;
+    }
     final isSessionScoped = _kSessionScopedUpdates.contains(sessionUpdate);
     final wireTurnId = _firstNonEmpty([
       update?['turnId'],
@@ -550,10 +605,14 @@ class DesktopRuntime extends ChangeNotifier {
     if (session._closed || session._failed) {
       throw acp.RequestError.resourceNotFound();
     }
+    final source = params['sessionId'];
+    final valid =
+        source is String &&
+        (source == session.sessionId
+            ? session.busy
+            : session.subagents.containsKey(source));
     if (method == 'elicitation/create') {
-      if (!session.busy ||
-          params['sessionId'] != session.sessionId ||
-          params['mode'] != 'form') {
+      if (!valid || params['mode'] != 'form') {
         return acp.CreateElicitationResponse.cancel().toJson();
       }
       return session._ask(params, request);
@@ -561,7 +620,7 @@ class DesktopRuntime extends ChangeNotifier {
     if (method != 'session/request_permission') {
       throw acp.RequestError.methodNotFound(method);
     }
-    if (!session.busy || params['sessionId'] != session.sessionId) {
+    if (!valid) {
       return {
         'outcome': {'outcome': 'cancelled'},
       };
@@ -640,6 +699,7 @@ class DesktopPermissionOption {
 class DesktopPermissionRequest {
   const DesktopPermissionRequest({
     required this.options,
+    this.childSessionId,
     this.toolCallId,
     this.toolTitle,
     this.toolKind,
@@ -649,6 +709,7 @@ class DesktopPermissionRequest {
   });
 
   final DesktopQuestion? question;
+  final String? childSessionId;
   final String detail;
   final String? requestId;
   final List<DesktopPermissionOption> options;

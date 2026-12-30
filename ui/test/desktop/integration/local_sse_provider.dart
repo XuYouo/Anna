@@ -19,6 +19,10 @@ class LocalSseProvider {
   static const suggestion = '运行测试并汇总结果';
   bool reject = false;
   Future<void> Function(Map<String, dynamic> body)? beforeResponse;
+  ({String name, Map<String, dynamic> arguments})? Function(
+    Map<String, dynamic> body,
+  )?
+  toolCall;
   Future<void> close() => server.close(force: true);
 
   Future<void> _respond(HttpRequest request) async {
@@ -90,21 +94,42 @@ class LocalSseProvider {
           charset: 'utf-8',
         );
         final emit = _emitter(output);
+        final call = toolCall?.call(body);
         emit('message_start', {'message': initial});
         emit('content_block_start', {
           'index': 0,
-          'content_block': {'type': 'text', 'text': ''},
+          'content_block': call == null
+              ? {'type': 'text', 'text': ''}
+              : {
+                  'type': 'tool_use',
+                  'id': 'toolu_$index',
+                  'name': call.name,
+                  'input': {},
+                },
         });
-        for (final part in ['test-reply-', '来自本机']) {
+        if (call != null) {
           emit('content_block_delta', {
             'index': 0,
-            'delta': {'type': 'text_delta', 'text': part},
+            'delta': {
+              'type': 'input_json_delta',
+              'partial_json': jsonEncode(call.arguments),
+            },
           });
-          await output.flush();
+        } else {
+          for (final part in ['test-reply-', '来自本机']) {
+            emit('content_block_delta', {
+              'index': 0,
+              'delta': {'type': 'text_delta', 'text': part},
+            });
+            await output.flush();
+          }
         }
         emit('content_block_stop', {'index': 0});
         emit('message_delta', {
-          'delta': {'stop_reason': 'end_turn', 'stop_sequence': null},
+          'delta': {
+            'stop_reason': call == null ? 'end_turn' : 'tool_use',
+            'stop_sequence': null,
+          },
           'usage': {'output_tokens': 8},
         });
         emit('message_stop', {});
@@ -155,6 +180,41 @@ class LocalSseProvider {
         };
         emit('response.created', {'response': initial});
         emit('response.in_progress', {'response': initial});
+        final call = reply == answer ? toolCall?.call(body) : null;
+        if (call != null) {
+          final args = jsonEncode(call.arguments);
+          final item = {
+            'type': 'function_call',
+            'id': 'fc_$index',
+            'call_id': 'call_$index',
+            'name': call.name.split('.').last,
+            if (call.name.contains('.'))
+              'namespace': call.name.split('.').first,
+            'arguments': '',
+            'status': 'in_progress',
+          };
+          final addr = {'item_id': 'fc_$index', 'output_index': 0};
+          final done = {...item, 'status': 'completed', 'arguments': args};
+          emit('response.output_item.added', {'output_index': 0, 'item': item});
+          emit('response.function_call_arguments.delta', {
+            ...addr,
+            'delta': args,
+          });
+          emit('response.function_call_arguments.done', {
+            ...addr,
+            'arguments': args,
+            'name': call.name,
+          });
+          emit('response.output_item.done', {'output_index': 0, 'item': done});
+          emit('response.completed', {
+            'response': {
+              ...initial,
+              'status': 'completed',
+              'output': [done],
+            },
+          });
+          return;
+        }
         emit('response.output_item.added', {
           'output_index': 0,
           'item': message,

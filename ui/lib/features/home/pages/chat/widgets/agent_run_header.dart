@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
+import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/bot_status.dart'
     show ShimmeringStatusText;
 import 'package:ui/theme/theme_context.dart';
@@ -57,6 +58,8 @@ class AgentRunHeader extends StatefulWidget {
 class _AgentRunHeaderState extends State<AgentRunHeader> {
   Timer? _elapsedTimer;
   int _elapsedSeconds = 0;
+  bool _hovered = false;
+  bool _focused = false;
 
   @override
   void initState() {
@@ -181,18 +184,21 @@ class _AgentRunHeaderState extends State<AgentRunHeader> {
             switchOutCurve: Curves.easeOutCubic,
             child: running || !canToggleExpanded
                 ? const SizedBox(key: ValueKey('agent-run-chevron-running'))
-                : AnimatedRotation(
+                : HoverRevealChevron(
                     key: const ValueKey('agent-run-chevron-finished'),
-                    turns: widget.expanded ? 0 : -0.25,
-                    duration: const Duration(milliseconds: 320),
-                    curve: Curves.easeInOutCubic,
-                    child: Icon(
-                      LucideIcons.chevronDown,
-                      key: ValueKey(
-                        'agent-run-summary-chevron-${widget.taskId}',
+                    visible: _hovered || _focused,
+                    child: AnimatedRotation(
+                      turns: widget.expanded ? 0 : -0.25,
+                      duration: const Duration(milliseconds: 320),
+                      curve: Curves.easeInOutCubic,
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        key: ValueKey(
+                          'agent-run-summary-chevron-${widget.taskId}',
+                        ),
+                        size: 18,
+                        color: labelColor,
                       ),
-                      size: 18,
-                      color: labelColor,
                     ),
                   ),
           ),
@@ -217,6 +223,12 @@ class _AgentRunHeaderState extends State<AgentRunHeader> {
           color: Colors.transparent,
           child: InkWell(
             onTap: running ? null : widget.onToggleExpanded,
+            onHover: (value) {
+              if (_hovered != value) setState(() => _hovered = value);
+            },
+            onFocusChange: (value) {
+              if (_focused != value) setState(() => _focused = value);
+            },
             borderRadius: BorderRadius.circular(10),
             splashFactory: NoSplash.splashFactory,
             overlayColor: const WidgetStatePropertyAll(Colors.transparent),

@@ -54,6 +54,13 @@ class DesktopThreadContext {
     this.kind = DesktopThreadKind.main,
     this.branch,
     this.taskId,
+    this.parentTurns = const [],
+    this.clientRequestId,
+    this.originSession,
+    this.role,
+    this.environmentId,
+    this.remoteCwd,
+    this.remoteLabel,
     this.inherited = '',
     this.summary = '',
     this.boundaryItemId,
@@ -72,6 +79,14 @@ class DesktopThreadContext {
   final DesktopThreadKind kind;
   final String? branch;
   final String? taskId;
+  final List<String> parentTurns;
+  final String? clientRequestId;
+  final String? originSession;
+  final String? role;
+  final String? environmentId;
+  final String? remoteCwd;
+  final String? remoteLabel;
+  bool get linked => environmentId != null;
   final String inherited;
   final String summary;
   final String? boundaryItemId;
@@ -90,6 +105,7 @@ class DesktopThreadContext {
   final String? lastError;
 
   DesktopThreadContext copyWith({
+    List<String>? parentTurns,
     String? summary,
     String? boundaryItemId,
     Map<String, DesktopSessionBookmark>? bookmarks,
@@ -111,6 +127,13 @@ class DesktopThreadContext {
     kind: detach ? DesktopThreadKind.main : kind,
     branch: clearLocation ? null : branch ?? this.branch,
     taskId: clearLocation ? null : taskId,
+    parentTurns: detach ? const [] : parentTurns ?? this.parentTurns,
+    clientRequestId: detach ? null : clientRequestId,
+    originSession: detach ? null : originSession,
+    role: detach ? null : role,
+    environmentId: environmentId,
+    remoteCwd: remoteCwd,
+    remoteLabel: remoteLabel,
     inherited: resetHistory ? '' : inherited,
     summary: summary ?? this.summary,
     boundaryItemId: boundaryItemId ?? this.boundaryItemId,
@@ -131,6 +154,13 @@ class DesktopThreadContext {
     'kind': kind.name,
     if (branch != null) 'branch': branch,
     if (taskId != null) 'task': taskId,
+    if (parentTurns.isNotEmpty) 'parentTurns': parentTurns,
+    if (clientRequestId != null) 'clientRequestId': clientRequestId,
+    if (originSession != null) 'originSession': originSession,
+    if (role != null) 'role': role,
+    if (environmentId != null) 'environmentId': environmentId,
+    if (remoteCwd != null) 'remoteCwd': remoteCwd,
+    if (remoteLabel != null) 'remoteLabel': remoteLabel,
     if (inherited.isNotEmpty) 'inherited': inherited,
     if (summary.isNotEmpty) 'summary': summary,
     if (boundaryItemId != null) 'boundary': boundaryItemId,
@@ -173,6 +203,15 @@ class DesktopThreadContext {
       parentId: field('parent'),
       branch: field('branch'),
       taskId: field('task'),
+      parentTurns: raw['parentTurns'] is List
+          ? List.unmodifiable((raw['parentTurns'] as List).whereType<String>())
+          : const [],
+      clientRequestId: field('clientRequestId'),
+      originSession: field('originSession'),
+      role: field('role'),
+      environmentId: field('environmentId'),
+      remoteCwd: field('remoteCwd'),
+      remoteLabel: field('remoteLabel'),
       inherited: field('inherited') ?? '',
       summary: field('summary') ?? '',
       boundaryItemId: field('boundary'),

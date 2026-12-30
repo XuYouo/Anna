@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/bridge/bridge_server.dart';
+import 'package:ui/desktop/bridge/phone_bridge.dart'
+    show buildPairingPayload, generateBridgeToken;
+import 'package:ui/desktop/providers/desktop_provider.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_storage.dart';
@@ -13,6 +17,23 @@ import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
 
 const _fixtureScriptName = 'fake_acp_agent.dart';
+
+class _Loopback extends HttpOverrides {}
+
+class _BridgeCredentials implements DesktopCredentialStore {
+  final values = <String, String>{};
+  @override
+  Future<void> remove(String id) async {
+    values.remove(id);
+  }
+
+  @override
+  Future<String?> read(String id) async => values[id];
+  @override
+  Future<void> write(String id, String value) async {
+    values[id] = value;
+  }
+}
 
 String _fixturePath() {
   // `flutter test` runs with the package root as CWD.
@@ -148,6 +169,543 @@ void main() {
     return runtime.lookup(conversationId)!;
   }
 
+  test('ACP 原生子智能体隔离嵌套消息、审批、后台提问与单独停止，回放不授予控制权', () async {
+    final session = await openSession('root', 'children');
+    final pending = runtime.send('root', '分工');
+    await _pumpUntil(() => session.permission != null);
+    expect(session.permission!.childSessionId, 'leaf');
+    expect(session.subagents.keys, ['child', 'leaf']);
+    final child = session.subagents['child']!;
+    final leaf = session.subagents['leaf']!;
+    expect(leaf.parentSessionId, 'child');
+    expect(leaf.model, 'leaf-model');
+    expect(session.currentModelId, isNot('leaf-model'));
+    expect(child.active, isTrue);
+    expect(child.canCancel, isTrue);
+    expect(leaf.canCancel, isFalse);
+    expect(() => runtime.cancelSubagent('root', leaf), throwsStateError);
+    expect(
+      child.transcript.messages.where((m) => m.user == 1).single.text,
+      '检查代码',
+    );
+    expect(
+      child.transcript.messages
+          .where((m) => m.type == 2)
+          .single
+          .cardData?['status'],
+      'success',
+    );
+    expect(child.transcript.messages.first.text, 'child output');
+    expect(leaf.transcript.messages.single.text, 'nested');
+    expect(_assistantText(session), 'root');
+    await runtime.reply('root', 'yes');
+    await pending;
+    await _pumpUntil(() => session.permission?.question != null);
+    expect(leaf.stopReason, 'end_turn');
+    expect(session.busy, isFalse);
+    expect(child.active, isTrue);
+    runtime.answerQuestion('root', session.permission!, content: {'ok': true});
+    await _pumpUntil(
+      () => child.transcript.messages.first.text == 'child output after parent',
+    );
+    runtime.cancelSubagent('root', child);
+    await _pumpUntil(() => child.stopReason == 'cancelled');
+    expect(session.lastStopReason, 'end_turn');
+    expect(_assistantText(session), 'root');
+    final loaded = await openSession(
+      'root',
+      'children',
+      sessionId: session.sessionId,
+    );
+    final previous = loaded.subagents['child']!;
+    expect(previous.transcript.messages.single.text, 'recorded');
+    expect(previous.active, isFalse);
+    expect(previous.canCancel, isFalse);
+    expect(() => runtime.cancelSubagent('root', child), throwsStateError);
+    expect(() => runtime.cancelSubagent('root', previous), throwsStateError);
+  });
+
+  test('已协商的 ACP 子会话扩展校验根和父级身份，审批回到指定子会话', () async {
+    final session = await openSession('root', 'child-envelope');
+    final send = runtime.send('root', '交叉复核');
+    await _pumpUntil(() => session.permission != null);
+    expect(session.subagents.keys, ['worker', 'peer']);
+    final worker = session.subagents['worker']!;
+    expect(worker.title, '复核');
+    expect(worker.parentSessionId, session.sessionId);
+    expect(worker.active, isTrue);
+    expect(worker.canCancel, isFalse);
+    expect(worker.transcript.messages.first.text, 'only on worker');
+    final request = session.permission!;
+    expect(request.childSessionId, 'worker');
+    await runtime.reply('root', 'no', request: request);
+    await send;
+    expect(worker.active, isFalse);
+    expect(worker.stopReason, 'error');
+    expect(worker.error, 'review failed');
+    expect(session.subagents['peer']!.stopReason, 'interrupted');
+    expect(session.lastStopReason, 'end_turn');
+    expect(_assistantText(session), 'decision: no');
+    await expectLater(
+      runtime.reply('root', 'no', request: request),
+      throwsStateError,
+    );
+  });
+
+  test('原生助手复用同一身份，跨轮消息补齐来源、关联双向记录，再次委派保留旧结果', () async {
+    final session = await openSession('root', 'continued-child');
+    await runtime.send('root', 'one');
+    final child = session.subagents['child']!;
+    final first = child.parentTurns.single;
+    expect(child.transcript.messages.map((m) => m.text), ['答复 1', '收到 1']);
+    expect(
+      child.transcript.messages.last.content?['senderSessionId'],
+      session.sessionId,
+    );
+    await runtime.send('root', 'two');
+    expect(session.subagents.values.single, same(child));
+    expect(child.parentTurns, hasLength(2));
+    expect(child.parentTurns, contains(first));
+    expect(child.transcript.messages.map((m) => m.text), [
+      '答复 2',
+      '发起 2',
+      '答复 1',
+      '收到 1',
+    ]);
+    expect(_assistantText(session), 'root 2\nroot 1');
+  });
+
+  test('同名子智能体并发提问和审批复用同一工具 ID，倒序回答与过期请求互不干扰', () async {
+    final session = await openSession('root', 'sibling-requests');
+    final sending = runtime.send('root', '并发审批');
+    await _pumpUntil(() => session.pendingPermissionCount == 3);
+    final requests = session.pendingPermissions;
+    final left = requests.singleWhere((p) => p.childSessionId == 'left');
+    final right = requests.singleWhere(
+      (p) => p.childSessionId == 'right' && p.question == null,
+    );
+    final question = requests.singleWhere((p) => p.question != null);
+    expect(left.toolCallId, right.toolCallId);
+    runtime.answerQuestion('root', question, content: {'go': true});
+    await runtime.reply('root', 'yes', request: right);
+    expect(
+      () => runtime.answerQuestion('root', question, declined: true),
+      throwsStateError,
+    );
+    await expectLater(
+      runtime.reply('root', 'yes', request: right),
+      throwsStateError,
+    );
+    expect(session.pendingPermissions, [left]);
+    await runtime.reply('root', 'no', request: left);
+    await sending;
+    expect(_assistantText(session), 'no/yes/true');
+    expect(session.pendingPermissions, isEmpty);
+  });
+
+  test('原生子会话独立落盘，冷启动与部分回放保留工具时间线和父轮归属', () async {
+    final store = DesktopLocalStore(
+      MemoryDesktopKeyValueBackend(),
+      historyDirectoryPath: '${workspace.path}/history',
+    );
+    Future<DesktopWorkbenchController> start() async {
+      final c = DesktopWorkbenchController(
+        store: store,
+        runtime: runtime,
+        scheduleTimers: false,
+      );
+      await c.init(restoreSelectedSession: false);
+      return c;
+    }
+
+    var c = await start();
+    addTearDown(() async {
+      c.dispose();
+      await c.drainBackgroundWrites();
+    });
+    final preset = AgentCliPreset(
+      id: 'local-fixture',
+      name: 'Fixture',
+      executable: _testDartExecutable(),
+      args: [_fixturePath(), 'children'],
+    );
+    await c.saveAgentLauncher(preset);
+    final id = (await c.createConversation(
+      cwd: workspace.path,
+      preset: preset,
+    ))!;
+    final prompt = c.sendMessage(id, '验证子会话');
+    await _pumpUntil(() => c.hasPendingPermission(id));
+    final branch = c.nativeThreads(id).first;
+    final turn = runtime.lookup(id)!.activePromptId!;
+    final nativeList =
+        (await c.runAgentTool(id, 'list_agents', {}))['children'] as List;
+    expect(nativeList, hasLength(2));
+    expect(nativeList.first['readOnly'], isTrue);
+    final nativeId = nativeList.first['taskId'];
+    expect(
+      jsonEncode(await c.runAgentTool(id, 'task_read', {'taskId': nativeId})),
+      contains('检查代码'),
+    );
+    await expectLater(
+      c.runAgentTool(id, 'task_send', {'taskId': nativeId, 'message': '追加'}),
+      throwsStateError,
+    );
+    expect(c.removeNativeThread(id, branch.key), isFalse);
+    expect(c.canStopNativeChild(id, branch), isTrue);
+    expect(c.canStopNativeChild(id, c.nativeThreads(id).last), isFalse);
+    await c.replyPermission(id, 'yes');
+    await prompt;
+    await _pumpUntil(() => runtime.lookup(id)?.permission?.question != null);
+    runtime.answerQuestion(
+      id,
+      runtime.lookup(id)!.permission!,
+      content: {'ok': true},
+    );
+    await _pumpUntil(
+      () =>
+          branch.child.transcript.messages.first.text ==
+          'child output after parent',
+    );
+    c.stopNativeChild(id, branch);
+    await _pumpUntil(() => branch.child.stopReason == 'cancelled');
+    expect(c.canStopNativeChild(id, branch), isFalse);
+    await c.closeSession(id);
+    await c.flushAll();
+    c.dispose();
+    await c.drainBackgroundWrites();
+    c = await start();
+    expect(c.nativeThreads(id), hasLength(2));
+    final saved = c.nativeThread(id, branch.key)!;
+    expect(saved.child.parentTurns, contains(turn));
+    expect(saved.child.canCancel, isFalse);
+    expect(
+      saved.child.transcript.messages.first.text,
+      'child output after parent',
+    );
+    expect(
+      saved.child.transcript.messages.where((m) => m.type == 2),
+      hasLength(1),
+    );
+    expect(
+      jsonEncode(
+        (await store.loadMessages(id)).map((m) => m.toJson()).toList(),
+      ),
+      isNot(contains('child output')),
+    );
+    await c.ensureSessionOpen(id);
+    final restored = c.nativeThread(id, branch.key)!;
+    expect(
+      restored.child.transcript.messages.where((m) => m.type == 2),
+      hasLength(1),
+    );
+    expect(restored.child.parentTurns, contains(turn));
+    expect(restored.child.canCancel, isFalse);
+    expect(c.canStopNativeChild(id, restored), isFalse);
+    expect(c.removeNativeThread(id, branch.key), isTrue);
+    expect(c.nativeThreads(id), isEmpty);
+    await c.closeSession(id);
+    await c.ensureSessionOpen(id);
+    expect(c.nativeThreads(id), isEmpty);
+    await c.deleteConversation(id);
+    expect(await store.historyStore.read('subagents:$id'), isEmpty);
+  });
+
+  test('父会话读取和拟答委派任务提问，校验字段、批准和请求归属', () async {
+    final c = DesktopWorkbenchController(
+      store: DesktopLocalStore(
+        MemoryDesktopKeyValueBackend(),
+        historyDirectoryPath: '${workspace.path}/history',
+      ),
+      runtime: runtime,
+      scheduleTimers: false,
+    );
+    addTearDown(() async {
+      c.dispose();
+      await c.drainBackgroundWrites();
+    });
+    await c.init(restoreSelectedSession: false);
+    AgentCliPreset launcher(String script) => AgentCliPreset(
+      id: 'local-$script',
+      name: script,
+      executable: _testDartExecutable(),
+      args: [_fixturePath(), script],
+    );
+    final parent = launcher('permission');
+    final worker = launcher('questions');
+    await c.saveAgentLauncher(parent);
+    await c.saveAgentLauncher(worker);
+    final id = (await c.createConversation(
+      cwd: workspace.path,
+      preset: parent,
+    ))!;
+    var approved = true;
+    c.confirmAgentAction = (_, _, _) async => approved;
+    final prompt = c.sendMessage(id, '调查');
+    await _pumpUntil(() => c.hasPendingPermission(id));
+    final parentRequest = runtime.lookup(id)!.permission;
+    final started = await c.runAgentTool(id, 'delegate_task', {
+      'task': '检查',
+      'mode': 'wait',
+      'target': {'providerInstanceId': worker.id},
+    });
+    expect(started['hasPendingQuestion'], isTrue, reason: started.toString());
+    final child = started['taskId'] as String;
+    await _pumpUntil(() => runtime.lookup(child)?.pendingPermissionCount == 2);
+    Future<Map<String, dynamic>> handle(
+      String action, [
+      Map<String, dynamic>? params,
+    ]) => c.runAgentTool(id, 'pending_request', {
+      'taskId': child,
+      'action': action,
+      ...?params,
+    });
+    final list = (await handle('read'))['questions'] as List;
+    expect(list, hasLength(2));
+    await expectLater(
+      c.runAgentTool(id, 'task_send', {'taskId': child, 'message': '继续'}),
+      throwsStateError,
+    );
+    await expectLater(
+      handle('respond', {'requestId': list.first['requestId'], 'answers': {}}),
+      throwsFormatException,
+    );
+    Map<String, dynamic> response(int n) => {
+      'requestId': list[n]['requestId'],
+      'answers': {
+        'plan': 'lite',
+        'dirs': ['a'],
+        'count': n + 1,
+        'save': false,
+      },
+    };
+    approved = false;
+    await expectLater(handle('respond', response(1)), throwsStateError);
+    expect(runtime.lookup(child)!.pendingPermissionCount, 2);
+    approved = true;
+    expect((await handle('respond', response(1)))['answered'], isTrue);
+    await expectLater(handle('respond', response(1)), throwsStateError);
+    await handle('respond', response(0));
+    final result = await c.runAgentTool(id, 'task_wait', {'taskId': child});
+    expect(result['status'], 'completed');
+    expect(result['result'], contains('"count":2'));
+    expect(runtime.lookup(id)!.permission, same(parentRequest));
+    await c.replyPermission(id, 'reject-once');
+    await prompt;
+    await c.drainBackgroundTasks();
+  });
+
+  test(
+    '配对电脑限定项目，通过真实 WebSocket 选择模型、委派和追加，断开后保留只读历史',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final peer = await Directory('${workspace.path}/remote project').create();
+      final server = BridgeServer(
+        token: generateBridgeToken(),
+        cwd: peer.path,
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'echo'],
+      );
+      await server.start();
+      addTearDown(server.stop);
+      String pairing({String? token, String? cwd, String? host}) =>
+          buildPairingPayload(
+            bridgeUrl: 'ws://${host ?? "127.0.0.1"}:${server.port}/codex',
+            cwd: cwd ?? server.authorizedCwd,
+            token: token ?? server.token,
+          );
+      final storage = MemoryDesktopKeyValueBackend();
+      final store = DesktopLocalStore(
+        storage,
+        historyDirectoryPath: '${workspace.path}/history',
+      );
+      final credentials = _BridgeCredentials();
+      Future<DesktopWorkbenchController> start() async {
+        final c = DesktopWorkbenchController(
+          store: store,
+          runtime: runtime,
+          scheduleTimers: false,
+          providerService: DesktopProviderService(credentials: credentials),
+        );
+        await c.init(restoreSelectedSession: false);
+        return c;
+      }
+
+      var c = await start();
+      addTearDown(() async {
+        c.dispose();
+        await c.drainBackgroundWrites();
+      });
+      Future<void> link(String payload) =>
+          c.linkAgent(project: workspace.path, name: '另一台电脑', pairing: payload);
+      await expectLater(
+        link(pairing(host: '192.0.2.1')),
+        throwsFormatException,
+      );
+      await expectLater(
+        link(pairing(token: generateBridgeToken())),
+        throwsStateError,
+      );
+      await expectLater(link(pairing(cwd: workspace.path)), throwsStateError);
+      expect(credentials.values, isEmpty);
+      await link(pairing());
+      await _pumpUntil(() => server.activeAgentCount == 0);
+      final paired = c.linkedAgentsFor(workspace.path).single;
+      expect(credentials.values[paired.endpoint.credentialId], server.token);
+      expect(c.linkedAgentsFor(peer.path), isEmpty);
+      final preset = AgentCliPreset(
+        id: 'host',
+        name: 'Host',
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'permission'],
+      );
+      await c.saveAgentLauncher(preset);
+      final id = (await c.createConversation(
+        cwd: workspace.path,
+        preset: preset,
+      ))!;
+      final prompt = c.sendMessage(id, '交给远端');
+      await _pumpUntil(() => c.hasPendingPermission(id));
+      final catalog = await c.runAgentTool(id, 'orchestrator_capabilities', {
+        'environmentId': paired.id,
+      });
+      expect(
+        (catalog['providers'] as List).single['models'].map((m) => m['id']),
+        contains('fake-model-b'),
+      );
+      final args = {
+        'mode': 'wait',
+        'task': 'remote check',
+        'target': {
+          'environmentId': paired.id,
+          'projectId': paired.id,
+          'model': 'fake-model-b',
+        },
+      };
+      final approvals = <String>[];
+      c.confirmAgentAction = (id, title, description) async {
+        approvals.add(description);
+        return approvals.length > 1;
+      };
+      await expectLater(
+        c.runAgentTool(id, 'delegate_task', args),
+        throwsStateError,
+      );
+      expect(c.childrenOf(id), isEmpty);
+      final result = await c.runAgentTool(id, 'delegate_task', args);
+      expect(approvals.last, contains(server.authorizedCwd));
+      expect(result['status'], 'completed', reason: result.toString());
+      expect(result['model'], 'fake-model-b');
+      expect(result['result'], contains('remote check'));
+      expect(result['remoteChild']['environmentId'], paired.id);
+      final child = result['taskId'] as String;
+      expect(c.recordById(child)!.thread.linked, isTrue);
+      expect(server.activeAgentCount, 1);
+      expect(await c.sendMessage(child, '本地输入'), isFalse);
+      expect(await c.queueMessage(child, '本地队列'), isFalse);
+      expect(await c.updateConversationPreset(child, preset), isFalse);
+      final again = await c.runAgentTool(id, 'task_send', {
+        'mode': 'wait',
+        'taskId': child,
+        'message': 'again',
+      });
+      expect(again['result'], contains('again'), reason: again.toString());
+      expect(approvals, hasLength(3));
+      await c.replyPermission(id, 'reject-once');
+      await prompt;
+      await c.closeSession(id);
+      await c.closeSession(child);
+      await c.flushAll();
+      await _pumpUntil(() => server.activeAgentCount == 0);
+      c.dispose();
+      await c.drainBackgroundWrites();
+      expect(jsonEncode(storage.values), isNot(contains(server.token)));
+      c = await start();
+      expect(c.recordById(child)!.thread.linked, isTrue);
+      final restored = c.linkedAgentsFor(workspace.path).single;
+      expect(restored.id, paired.id);
+      await c.unlinkAgent(restored);
+      expect(credentials.values, isEmpty);
+      c.selectConversation(child);
+      await _pumpUntil(() => c.messagesFor(child).isNotEmpty);
+      expect(runtime.lookup(child), isNull);
+      expect(c.messagesFor(child).first.text, contains('again'));
+      expect(await c.ensureSessionOpen(child), isNull);
+      expect(server.activeAgentCount, 0);
+      await link(pairing());
+      expect(credentials.values, isNotEmpty);
+      await c.removeProject(workspace.path);
+      expect(credentials.values, isEmpty);
+      expect(c.linkedAgentsFor(workspace.path), isEmpty);
+      expect(store.loadWorkbenchItems('linkedAgents'), isEmpty);
+    }, _Loopback()),
+  );
+
+  for (final disconnect in [false, true]) {
+    test(
+      disconnect
+          ? '远端已输出时断开连接，保留内容和一次失败，不重发也不切换到本地进程'
+          : '远端已输出时主动停止，收到取消响应并保留同一连接和已有记录',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        final server = BridgeServer(
+          token: generateBridgeToken(),
+          cwd: workspace.path,
+          executable: _testDartExecutable(),
+          args: [_fixturePath(), 'cancelEcho'],
+        );
+        await server.start();
+        addTearDown(server.stop);
+        final id = disconnect ? 'remote-lost' : 'remote-cancel';
+        await DesktopBridgeEndpoint.verify(
+          buildPairingPayload(
+            bridgeUrl: 'ws://127.0.0.1:${server.port}/codex',
+            cwd: server.authorizedCwd,
+            token: server.token,
+          ),
+          workspace.path,
+          save: (endpoint, grant) => runtime.open(
+            conversationId: id,
+            cwd: endpoint.cwd,
+            executable: endpoint.executable,
+            args: const [],
+            resources: DesktopBridgeLaunch(endpoint, grant),
+          ),
+        );
+        final session = runtime.lookup(id)!;
+        final send = runtime.send(id, '一次任务');
+        await _pumpUntil(() => _assistantText(session).contains('working on:'));
+        expect(session.busy, isTrue);
+        final nativeId = session.sessionId;
+        if (disconnect) {
+          await server.stop();
+        } else {
+          await runtime.cancel(id);
+        }
+        await send.timeout(const Duration(seconds: 4));
+        expect(session.busy, isFalse);
+        expect(session.messages.where((m) => m.user == 1), hasLength(1));
+        expect(_assistantText(session), contains('working on: 一次任务'));
+        if (disconnect) {
+          expect(session.isReady, isFalse);
+          expect(session.error, isNotNull);
+          expect(session.error, isNot(contains(server.token)));
+          expect(
+            session.messages.where((m) => m.id.endsWith('-agent-status')),
+            hasLength(1),
+          );
+          expect(server.activeAgentCount, 0);
+        } else {
+          expect(session.lastStopReason, 'cancelled');
+          expect(session.sessionId, nativeId);
+          expect(session.isReady, isTrue);
+          expect(session.error, isNull);
+          expect(server.activeAgentCount, 1);
+          await runtime.close(id);
+          await _pumpUntil(() => server.activeAgentCount == 0);
+        }
+      }, _Loopback()),
+    );
+  }
+
   test('从 ACP 目录安装的官方适配器与内置版本共用账号和能力识别', () {
     const prefix = '/tmp/Agent Library/node_modules/@agentclientprotocol';
     const codex = AgentCliPreset(
@@ -185,7 +743,7 @@ void main() {
       cwd: workspace.path,
     );
     await connection.terminate();
-    expect(await connection.process.exitCode, 0);
+    expect(await connection.process!.exitCode, 0);
     expect(await stopped.readAsString(), 'closed');
   });
 

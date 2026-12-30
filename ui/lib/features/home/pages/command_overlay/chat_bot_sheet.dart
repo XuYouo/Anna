@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:ui/utils/picked_attachment_metadata.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_link_preview.dart';
 import 'package:ui/models/chat_message_model.dart';
@@ -97,6 +98,8 @@ class _ChatBotSheetState extends State<ChatBotSheet>
   bool _autoStickMessageListToLatest = true;
   bool _messageStickToLatestScheduled = false;
   bool _messageListScrollWasUserDriven = false;
+  ScrollDirection _lastMessageUserScrollDirection = ScrollDirection.idle;
+  bool _isProgrammaticMessageStickToLatest = false;
   static const double _messageLatestEdgeTolerance = 48.0;
 
   String? _currentDispatchTurnId;
@@ -882,8 +885,51 @@ class _ChatBotSheetState extends State<ChatBotSheet>
       if ((target - position.pixels).abs() < 0.5) {
         return;
       }
-      _messageScrollController.jumpTo(target);
+      _isProgrammaticMessageStickToLatest = true;
+      try {
+        _messageScrollController.jumpTo(target);
+      } finally {
+        _isProgrammaticMessageStickToLatest = false;
+      }
     });
+  }
+
+  bool _isMessageDirectionAwayFromLatest(
+    ScrollDirection direction,
+    AxisDirection axisDirection,
+  ) {
+    return switch (axisDirection) {
+      AxisDirection.down ||
+      AxisDirection.right => direction == ScrollDirection.forward,
+      AxisDirection.up ||
+      AxisDirection.left => direction == ScrollDirection.reverse,
+    };
+  }
+
+  bool _isMessageDeltaAwayFromLatest(
+    double? scrollDelta,
+    AxisDirection axisDirection,
+  ) {
+    if (scrollDelta == null || scrollDelta == 0.0) {
+      return false;
+    }
+    return switch (axisDirection) {
+      AxisDirection.down || AxisDirection.right => scrollDelta < 0.0,
+      AxisDirection.up || AxisDirection.left => scrollDelta > 0.0,
+    };
+  }
+
+  bool _isMessageDeltaTowardLatest(
+    double? scrollDelta,
+    AxisDirection axisDirection,
+  ) {
+    if (scrollDelta == null || scrollDelta == 0.0) {
+      return false;
+    }
+    return switch (axisDirection) {
+      AxisDirection.down || AxisDirection.right => scrollDelta > 0.0,
+      AxisDirection.up || AxisDirection.left => scrollDelta < 0.0,
+    };
   }
 
   void _handleStreamingTextLayoutChanged() {
@@ -896,10 +942,27 @@ class _ChatBotSheetState extends State<ChatBotSheet>
   void _handleParentScrollHandoff() {
     _autoStickMessageListToLatest = false;
     _messageListScrollWasUserDriven = false;
+    _lastMessageUserScrollDirection = ScrollDirection.idle;
   }
 
   void _handleMessageScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return;
+    }
+    if (_isProgrammaticMessageStickToLatest) {
+      return;
+    }
+    if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle) {
+        _messageListScrollWasUserDriven = true;
+        _lastMessageUserScrollDirection = notification.direction;
+        if (_isMessageDirectionAwayFromLatest(
+          notification.direction,
+          notification.metrics.axisDirection,
+        )) {
+          _autoStickMessageListToLatest = false;
+        }
+      }
       return;
     }
     final isUserDrivenUpdate =
@@ -909,17 +972,52 @@ class _ChatBotSheetState extends State<ChatBotSheet>
             notification.dragDetails != null);
     if (isUserDrivenUpdate) {
       _messageListScrollWasUserDriven = true;
-      _autoStickMessageListToLatest = _isMessageListNearLatest(
-        notification.metrics,
-      );
+      if (notification is ScrollUpdateNotification &&
+          _isMessageDeltaAwayFromLatest(
+            notification.scrollDelta,
+            notification.metrics.axisDirection,
+          )) {
+        _autoStickMessageListToLatest = false;
+      } else {
+        _autoStickMessageListToLatest = _isMessageListNearLatest(
+          notification.metrics,
+        );
+      }
       return;
     }
-    if (notification is ScrollEndNotification) {
-      if (_messageListScrollWasUserDriven &&
+    if (notification is ScrollUpdateNotification) {
+      final movedAway = _isMessageDeltaAwayFromLatest(
+        notification.scrollDelta,
+        notification.metrics.axisDirection,
+      );
+      final movedToward = _isMessageDeltaTowardLatest(
+        notification.scrollDelta,
+        notification.metrics.axisDirection,
+      );
+      if (movedAway ||
+          (_messageListScrollWasUserDriven &&
+              !_isMessageListNearLatest(notification.metrics))) {
+        _autoStickMessageListToLatest = false;
+      } else if (movedToward &&
           _isMessageListNearLatest(notification.metrics)) {
         _autoStickMessageListToLatest = true;
       }
+      return;
+    }
+    if (notification is ScrollEndNotification) {
+      if (_messageListScrollWasUserDriven) {
+        final nearLatest = _isMessageListNearLatest(notification.metrics);
+        if (!nearLatest) {
+          _autoStickMessageListToLatest = false;
+        } else if (!_isMessageDirectionAwayFromLatest(
+          _lastMessageUserScrollDirection,
+          notification.metrics.axisDirection,
+        )) {
+          _autoStickMessageListToLatest = true;
+        }
+      }
       _messageListScrollWasUserDriven = false;
+      _lastMessageUserScrollDirection = ScrollDirection.idle;
     }
   }
 

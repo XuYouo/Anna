@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:acp_dart/acp_dart.dart' as acp;
 import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
@@ -11,6 +12,8 @@ import 'package:ui/services/agent_message_kinds.dart';
 import 'package:ui/services/agent_runtime_service.dart';
 import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/acp_extension_registry.dart';
+
+part 'agent_acp_subagents.dart';
 
 class AgentReduceResult {
   const AgentReduceResult({
@@ -131,7 +134,32 @@ class AgentEventReducer {
   AgentReduceResult reduce({
     required ChatConversationRuntimeState runtime,
     required Map<String, dynamic> event,
+    String? rootSessionId,
+    String? hostPromptId,
   }) {
+    if (rootSessionId != null && event['method'] == 'session/update') {
+      final params = _asStringMap(event['params']);
+      final update = _asStringMap(params?['update']);
+      final source = params?['sessionId'];
+      if (source is! String || update == null) {
+        return const AgentReduceResult(
+          handled: false,
+          affectsActiveTurn: false,
+        );
+      }
+      if (source != rootSessionId ||
+          _associationUpdates.contains(update['sessionUpdate'])) {
+        return _projectSubagent(
+          runtime,
+          rootSessionId,
+          source,
+          update,
+          hostPromptId: hostPromptId,
+          wireTurnId: _firstString([params?['turnId'], update['turnId']]),
+          replay: event['replay'] == true,
+        );
+      }
+    }
     // Old Harness payloads may still arrive through a host that has migrated
     // to the ACP EventChannel. Convert them at this one boundary; do not
     // reintroduce the removed private stream or a second reducer.
@@ -2504,7 +2532,17 @@ class AgentEventReducer {
         : '';
     final artifacts = _asMapList(raw['artifacts']);
     final actions = _asMapList(raw['actions']);
-    final planEntries = _asMapList(raw['planEntries'] ?? raw['entries']);
+    final planEntries = extractAgentPlanEntries(<String, dynamic>{
+      ...raw,
+      if (toolInfo.argsJson.isNotEmpty) 'argsJson': toolInfo.argsJson,
+      if (effectiveToolType.isNotEmpty) 'toolType': effectiveToolType,
+    });
+    final resolvedToolType =
+        planEntries.isNotEmpty &&
+            !isAgentCompactionTool(raw) &&
+            effectiveToolType == 'tool'
+        ? 'plan'
+        : effectiveToolType;
     final contentItems = _acpContentItems(
       raw['contentItems'] ?? raw['content'],
     );
@@ -2534,7 +2572,7 @@ class AgentEventReducer {
       // both shapes during replay.
       'title': effectiveTitle,
       'cardId': cardId,
-      'toolType': effectiveToolType,
+      'toolType': resolvedToolType,
       if (identity.sessionId != null) 'sessionId': identity.sessionId,
       if (identity.turnId != null) 'turnId': identity.turnId,
       if (identity.toolCallId != null) 'toolCallId': identity.toolCallId,
@@ -3537,6 +3575,7 @@ class AgentEventReducer {
     // assistant message or a session notification cannot imply it.
     bool appendCancelIfEmpty = false,
     bool cancelled = false,
+    bool rememberTurn = true,
     String? promptStopReason,
   }) {
     final wasActive = runtime.activeAgentTurnIds.contains(taskId);
@@ -3654,7 +3693,9 @@ class AgentEventReducer {
     runtime.currentDispatchTurnId = null;
     final completedOfficialTurn =
         acpTurnId ?? runtime.acpTurnIdForRun(ownerTaskId);
-    if (completedOfficialTurn != null && completedOfficialTurn.isNotEmpty) {
+    if (rememberTurn &&
+        completedOfficialTurn != null &&
+        completedOfficialTurn.isNotEmpty) {
       runtime.rememberCompletedAcpTurn(completedOfficialTurn);
     }
     runtime.activeAcpTurnId = null;
@@ -3677,7 +3718,7 @@ class AgentEventReducer {
     if (!isManualCancel) {
       _finalizeThinkingCardsForTask(runtime, ownerTaskId);
     }
-    if (wasActive || ownerWasActive) {
+    if (rememberTurn && (wasActive || ownerWasActive)) {
       runtime.completedAgentTurnIds.add(taskId);
       if (completedOfficialTurn != null && completedOfficialTurn.isNotEmpty) {
         // Keep the protocol id in the legacy fence as well. Older callers
@@ -5411,49 +5452,39 @@ Map<String, dynamic>? _projectAcpSessionUpdate({
         }),
       };
     case 'plan':
-      final entries = (update['entries'] as List?)
-          ?.whereType<Map>()
-          .map((entry) => Map<String, dynamic>.from(entry))
-          .toList();
+      final entries = extractAgentPlanEntries(update);
       return <String, dynamic>{
         'method': 'turn/plan/updated',
         'params': projectedParams(<String, dynamic>{
-          'entries': entries ?? const <Map<String, dynamic>>[],
-          'plan':
-              entries
-                  ?.map(
-                    (entry) =>
-                        '- [${entry['status'] ?? 'pending'}] ${entry['content'] ?? ''}',
-                  )
-                  .join('\n') ??
-              '',
+          'entries': entries,
+          'plan': entries
+              .map(
+                (entry) =>
+                    '- [${entry['status'] ?? 'pending'}] ${entry['content'] ?? ''}',
+              )
+              .join('\n'),
         }),
       };
     case 'plan_update':
       final plan = _asStringMap(update['plan']);
       final planType = _string(plan?['type'])?.toLowerCase();
-      final entries = (plan?['entries'] as List?)
-          ?.whereType<Map>()
-          .map((entry) => Map<String, dynamic>.from(entry))
-          .toList();
+      final entries = extractAgentPlanEntries(plan ?? update);
       final planText = switch (planType) {
         'markdown' => _extractStreamingText(plan?['content']) ?? '',
         'file' => _string(plan?['uri']) ?? '',
-        _ =>
-          entries
-                  ?.map(
-                    (entry) =>
-                        '- [${entry['status'] ?? 'pending'}] ${entry['content'] ?? ''}',
-                  )
-                  .join('\n') ??
-              '',
+        _ => entries
+            .map(
+              (entry) =>
+                  '- [${entry['status'] ?? 'pending'}] ${entry['content'] ?? ''}',
+            )
+            .join('\n'),
       };
       return <String, dynamic>{
         'method': 'turn/plan/updated',
         'params': projectedParams(<String, dynamic>{
           if (_string(plan?['id']) != null) 'itemId': plan!['id'],
           if (_string(plan?['id']) != null) 'planId': plan!['id'],
-          'entries': entries ?? const <Map<String, dynamic>>[],
+          'entries': entries,
           'plan': planText,
           'planData': plan,
         }),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';

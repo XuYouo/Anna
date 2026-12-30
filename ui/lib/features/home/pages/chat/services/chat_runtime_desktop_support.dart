@@ -50,7 +50,21 @@ extension DesktopAcpRuntimeInjection on ChatConversationRuntimeCoordinator {
   AgentReduceResult applyDesktopAcpEvent({
     required int conversationId,
     required Map<String, dynamic> event,
+    String? rootSessionId,
+    String? hostPromptId,
   }) {
+    // A child shares the transport, never the parent's active turn, model
+    // selection, usage, or assistant stream. The reducer validates lineage.
+    if (rootSessionId != null) {
+      final result = _agentEventReducer.reduce(
+        runtime: ensureDesktopAcpRuntime(conversationId: conversationId),
+        event: event,
+        rootSessionId: rootSessionId,
+        hostPromptId: hostPromptId,
+      );
+      if (result.handled) _notifyDesktopRuntimeListeners();
+      return result;
+    }
     final result = _applyAgentEvent(
       conversationId: conversationId,
       event: event,

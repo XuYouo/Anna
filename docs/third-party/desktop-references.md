@@ -56,6 +56,17 @@
 - 普通会话按工作目录分组。可以打开独立目录、移动会话、在已有工作树中创建会话，为派发和定时任务分配独立工作树。文件审阅支持工作区、提交、分支对比和按轮查看文本文件改动。单文件还原保留提交和聊天记录。多托管平台账户、远程 PR 管理和 CI 监听尚未集成。
 - 手机桥接经过本机回环服务、双 tsnet sidecar 和二维码令牌鉴权。配对目录限定文件接口范围，独立 WebSocket 创建新的 ACP 会话，桌面正在进行的会话仍归桌面所有。
 
+### 子智能体与委派
+
+对照 [T3 Code ad1d43d7 的用户文档](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/docs/user/subagents.md) 和同一提交的实现，按本仓库的 Flutter 工作台、ACP 会话与 MCP 工具边界编写。上游采用 [MIT 许可](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/LICENSE)。
+
+- [子会话映射](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/packages/provider-acp-registry/src/server/subagentSessions.ts) 与 [续派用例](https://github.com/pingdotgg/t3code/tree/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/apps/server/testkit/fixtures/subagent_continue) 对应同一原生助手的身份、连续指令和只读历史。工作台按 [ACP Subagents](https://agentclientprotocol.com/rfds/subagents) 协商，父提示结束时仍允许独立的后台活动。打包脚本对锁定的 `@agentclientprotocol/codex-acp` 2.18.0 调整协商优先级，模型元数据与标准子会话同时开启。升级依赖时需复查脚本断言与真实 CLI 测试。
+- [委派契约](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/packages/contracts/src/orchestratorMcp.ts)、[路由说明](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/packages/provider-core/src/server/orchestrationInstructions.ts) 与 [服务实现](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/apps/server/src/mcp/OrchestratorMcpService.ts) 对应能力发现、跨提供商和模型选择、工作树、权限上限、超时、结果交付与级联取消。本仓库通过每个 ACP 连接自己的 MCP 服务提供工具。跨电脑委派复用 Anna 项目配对和 WebSocket 桥接，远端目标为配对时选定的启动器和目录。
+- [面板](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/apps/web/src/components/chat/ThreadSubagentsPanel.tsx)、[子任务审批](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/apps/web/src/components/chat/ChildThreadApprovals.tsx) 和 [模型引用](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/packages/client-runtime/src/composerModelMentions.ts) 对应侧栏标签、主区域、按轮展开、请求定位和输入补全。
+- [跨轮复用用例](https://github.com/pingdotgg/t3code/blob/ad1d43d70e8eca9f6cb4e4a6c77cfd6485569e02/packages/client-runtime/src/work-log/threadFeed.test.ts#L2484) 对应同一助手在不同轮次中的位置和耗时。历史入口指向同一个子会话，当前请求只在最近一次委派中显示。
+
+桌面适配器还支持 [OpenCode 2.7.0 的 ACP 子会话扩展](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/cli/src/acp/child.ts)。只有对端公布支持后才接收该扩展。适配器将明确的父子关联、运行状态和嵌套的 ACP 更新交给同一个归并器，按已有的子会话身份路由权限请求。父提示结束不推断子会话结束。
+
 ## macOS 依赖与许可
 
 | 依赖 | 用途及来源 |

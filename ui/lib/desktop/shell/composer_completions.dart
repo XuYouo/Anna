@@ -42,11 +42,14 @@ extension _CompletionActions on DesktopComposerState {
     if (phrase != null) {
       return (input: phrase[1]!, start: end - phrase[1]!.length, end: end);
     }
-    final match = RegExp(r'(?:^|\s)(@[^\s@]*$|\$[\w.:-]*$)|^(/[\w.:-]*$)')
-        .firstMatch(prefix);
+    final match = RegExp(
+      DesktopModelMention.prefix +
+          r'(@[^\s@]*$)|(?:^|\s)(\$[\w.:-]*$)|^(/[\w.:-]*$)',
+    ).firstMatch(prefix);
     if (match == null) return null;
-    final input = match[1] ?? match[2]!;
+    final input = match[1] ?? match[2] ?? match[3]!;
     if (input.startsWith('@') &&
+        widget.modelMentions == null &&
         (widget.onMention == null || widget.cwd.isEmpty)) {
       return null;
     }
@@ -120,6 +123,18 @@ extension _CompletionActions on DesktopComposerState {
       return;
     }
     final revision = _choiceRevision;
+    final models = [
+      for (final model
+          in widget.modelMentions?.call(query) ?? const <DesktopModelMention>[])
+        (
+          token: model.token,
+          detail: '${model.providerName} · ${model.name}',
+          path: null,
+          phrase: null,
+        ),
+    ];
+    _setChoices(models);
+    if (widget.cwd.isEmpty || widget.onMention == null) return;
     _searchDelay = Timer(const Duration(milliseconds: 100), () async {
       bool cancelled() => !mounted || revision != _choiceRevision;
       try {
@@ -137,6 +152,7 @@ extension _CompletionActions on DesktopComposerState {
               );
         if (cancelled()) return;
         _setChoices([
+          ...models,
           for (final path in paths)
             if (!path.split('/').any((part) => part.startsWith('.')))
               (
@@ -147,7 +163,7 @@ extension _CompletionActions on DesktopComposerState {
               ),
         ]);
       } on Exception {
-        if (!cancelled()) _setChoices(const []);
+        if (!cancelled()) _setChoices(models);
       }
     });
   }
@@ -294,7 +310,9 @@ extension _CompletionActions on DesktopComposerState {
                               item.phrase != null
                                   ? LucideIcons.textQuote
                                   : item.path == null
-                                  ? item.token.startsWith(r'$')
+                                  ? item.token.startsWith('@')
+                                        ? LucideIcons.network
+                                        : item.token.startsWith(r'$')
                                         ? LucideIcons.sparkles
                                         : LucideIcons.slash
                                   : LucideIcons.file,

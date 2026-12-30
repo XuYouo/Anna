@@ -13,8 +13,11 @@ import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
+import 'package:ui/desktop/runtime/desktop_runtime.dart'
+    show desktopAgentSearchDirectories;
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 
+import 'opencode_isolated_environment.dart';
 import 'opencode_mock_provider.dart';
 import 'local_sse_provider.dart';
 
@@ -115,6 +118,104 @@ void main() {
     await provider.close();
     await dir.delete(recursive: true);
   });
+
+  for (final externalFirst in [true, false]) {
+    test(
+      '自定义 ACP 启动器与内置模型相互委派 · ${externalFirst ? 'OpenCode → Pi' : 'Pi → OpenCode'}',
+      () async {
+        final environment = await IsolatedOpenCodeEnvironment.create(
+          providerBaseUri: provider.baseUri,
+        );
+        addTearDown(() async {
+          await controller.runtime.disposeAll();
+          await environment.dispose();
+        });
+        final external = AgentCliPreset(
+          id: 'custom-opencode-loopback',
+          name: 'Isolated ACP',
+          executable: environment.wrapperPath,
+          args: const ['acp'],
+        );
+        await controller.saveAgentLauncher(external);
+        final parent = externalFirst ? external : profile.preset;
+        final worker = externalFirst ? profile.preset : external;
+        final id = (await controller.createConversation(
+          cwd: environment.cwd,
+          preset: parent,
+          title: 'ACP caller',
+          permissionPolicy: DesktopPermissionPolicy.allow,
+        ))!;
+        final approvals = <String>[];
+        controller.confirmAgentAction = (owner, title, details) async {
+          approvals.add(details);
+          return owner == id && details.contains('isolated-worker-input');
+        };
+        final available = <String>{};
+        var delegated = false;
+        provider.toolRequest = (request) {
+          if (delegated || request.lastUserText != 'isolated-parent-input') {
+            return null;
+          }
+          for (final entry in request.body['tools'] as List? ?? []) {
+            available.add(entry['function']['name'] as String);
+          }
+          final name = available
+              .where((t) => t.endsWith('delegate_task'))
+              .firstOrNull;
+          if (name == null && !available.contains('execute')) return null;
+          delegated = true;
+          final input = {
+            'task': 'isolated-worker-input',
+            'mode': 'wait',
+            'target': {
+              'providerInstanceId': worker.id,
+              if (externalFirst) 'model': 'test-b',
+            },
+          };
+          if (name != null) return (name: name, input: input);
+          // Some external launchers expose MCP tools under their namespace
+          // inside the built-in execute tool instead of separate functions.
+          return (
+            name: 'execute',
+            input: {
+              'code':
+                  'return await tools.omni.delegate_task(${jsonEncode(input)});',
+            },
+          );
+        };
+        expect(
+          await controller.submitComposer(id, 'isolated-parent-input'),
+          isTrue,
+          reason: notices.toString(),
+        );
+        await controller.drainBackgroundTasks();
+        expect(delegated, isTrue, reason: '$available $notices');
+        expect(approvals, hasLength(1), reason: '$notices');
+        final child = controller.childrenOf(id).single;
+        expect(child.presetId, worker.id);
+        final session = controller.runtime.lookup(child.id)!;
+        expect(
+          session.lastStopReason,
+          'end_turn',
+          reason: '$notices ${session.error}',
+        );
+        expect(controller.runtime.lookup(id)!.lastStopReason, 'end_turn');
+        expect(controller.selectedConversationId, id);
+        final calls = provider.chatRequests;
+        final workerCall = calls
+            .where((r) => r.lastUserText == 'isolated-worker-input')
+            .single;
+        expect(workerCall.model, externalFirst ? 'test-b' : 'mock-model');
+        expect(workerCall.userTexts, ['isolated-worker-input']);
+        expect(jsonEncode(calls.last.messages), contains('MOCK_ACP_REPLY'));
+        expect(provider.handlerError, isNull);
+      },
+      skip:
+          executable == null ||
+          Platform.environment['OMNI_DESKTOP_OPENCODE_E2E'] != '1',
+      timeout: const Timeout(Duration(seconds: 95)),
+    );
+  }
 
   test(
     '从无项目草稿到真实 ACP 首轮，切换项目和重启都保持各自的模型、目录和历史',
@@ -829,7 +930,12 @@ void main() {
           if (delegate != null) {
             return (
               name: delegate,
-              input: {'task': 'child test', 'title': 'worker'},
+              input: {
+                'task': 'child test',
+                'title': 'worker',
+                'mode': 'wait',
+                'target': {'model': 'test-b', 'options': []},
+              },
             );
           }
         }
@@ -885,6 +991,7 @@ void main() {
       );
       await controller.drainBackgroundTasks();
       final child = controller.childrenOf(id).single;
+      expect(child.modelId, 'test-b');
       expect(controller.resultFor(child.id), contains('child test'));
       expect(controller.selectedConversationId, id);
       expect(
@@ -897,6 +1004,125 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 1)),
     skip: executable == null ? '设置 OMNI_DESKTOP_PI_BIN 运行本机适配器' : false,
+  );
+
+  final adapterDir = Platform.environment['OMNI_DESKTOP_ADAPTERS_DIR'];
+  test(
+    '真实 Pi 经 MCP 调用另一 ACP 提供商，异步唤醒一次并保留父会话草稿',
+    () async {
+      final endpoint = await LocalSseProvider.start();
+      addTearDown(endpoint.close);
+      final home = await dir.resolveSymbolicLinks();
+      final launcher = AgentCliPreset(
+        id: 'isolated-worker',
+        name: 'Local Worker',
+        executable: '/usr/bin/env',
+        args: [
+          '-i',
+          'HOME=$home',
+          'TMPDIR=$home',
+          'USER=test',
+          'LANG=en_US.UTF-8',
+          'PATH=${desktopAgentSearchDirectories().join(':')}',
+          'CLAUDE_CONFIG_DIR=$home/.claude',
+          'ANTHROPIC_API_KEY=local-only-test-key',
+          'ANTHROPIC_BASE_URL=${endpoint.address}',
+          'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+          'DISABLE_AUTOUPDATER=1',
+          'HTTP_PROXY=http://127.0.0.1:1',
+          'HTTPS_PROXY=http://127.0.0.1:1',
+          'NO_PROXY=localhost,127.0.0.1',
+          '$adapterDir/claude-agent-acp',
+        ],
+      );
+      await controller.saveAgentLauncher(launcher);
+      final id = (await controller.createConversation(
+        preset: controller.presetById(profile.id),
+      ))!;
+      final session = await controller.ensureSessionOpen(id);
+      expect(session?.isReady, isTrue, reason: '${controller.openErrors}');
+      final seen = <String>{};
+      void approve() {
+        final p = session?.permission;
+        if (p == null || !seen.add(p.requestId ?? p.toolCallId!)) return;
+        controller.replyPermission(
+          id,
+          p.options.firstWhere((o) => o.kind == 'allow_once').optionId,
+        );
+      }
+
+      controller.addListener(approve);
+      controller.confirmAgentAction = (owner, title, details) async =>
+          owner == id && details.contains('Local Worker');
+      var delegated = false;
+      provider.toolRequest = (request) {
+        if (delegated) return null;
+        final tools = (request.body['tools'] as List).map(
+          (v) => v['function']['name'].toString(),
+        );
+        final name = tools
+            .where((t) => t.endsWith('delegate_task'))
+            .firstOrNull;
+        if (name == null) return null;
+        delegated = true;
+        return (
+          name: name,
+          input: {
+            'task': 'worker-only-input',
+            'clientRequestId': 'unit-001',
+            'target': jsonEncode({'providerInstanceId': launcher.id}),
+          },
+        );
+      };
+      expect(
+        await controller.submitComposer(id, 'parent-only-input'),
+        isTrue,
+        reason: '$notices',
+      );
+      controller.setDraft(id, '未发草稿');
+      await controller.drainBackgroundTasks();
+      controller.removeListener(approve);
+      expect(delegated, isTrue);
+      expect(
+        controller.childrenOf(id),
+        hasLength(1),
+        reason: '$notices ${provider.chatRequests.last.messages.last}',
+      );
+      final child = controller.childrenOf(id).single;
+      expect(child.presetId, launcher.id);
+      expect(child.cwd, controller.recordById(id)!.cwd);
+      expect(
+        controller.resultFor(child.id),
+        contains(LocalSseProvider.answer),
+        reason: '$notices ${controller.openErrors}',
+      );
+      expect(
+        endpoint.requests.any(
+          (r) => jsonEncode(r.body).contains('worker-only-input'),
+        ),
+        isTrue,
+      );
+      expect(
+        endpoint.requests.any(
+          (r) => jsonEncode(r.body).contains('parent-only-input'),
+        ),
+        isFalse,
+      );
+      expect(
+        controller.messagesFor(id).where((m) => m.user == 1),
+        hasLength(2),
+      );
+      expect(
+        provider.chatRequests.where(
+          (r) => r.lastUserText?.contains(LocalSseProvider.answer) == true,
+        ),
+        hasLength(1),
+      );
+      expect(controller.draftFor(id), '未发草稿');
+      expect(controller.selectedConversationId, id);
+    },
+    timeout: const Timeout(Duration(minutes: 1)),
+    skip: executable == null || adapterDir == null,
   );
 
   test(

@@ -39,6 +39,11 @@ void main() {
         await rootBundle.loadString('assets/provider_icons/LICENSE.txt'),
         contains('Copyright (c) 2023 LobeHub'),
       );
+      expect(ModelBrand.codex.asset, 'assets/provider_icons/codex.svg');
+      expect(
+        ModelBrand.codex.monochromeAsset,
+        'assets/provider_icons/codex.svg',
+      );
       for (final preset in kDefaultAgentCliPresets) {
         expect(
           AgentBrandIcon.hasKnownBrand(preset.id),

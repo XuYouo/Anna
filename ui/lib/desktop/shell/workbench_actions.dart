@@ -254,9 +254,12 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         initialDraft: prompt,
         throughMessageId: throughMessageId,
         beforeMessageId: editFrom?.id,
+        reveal: kind == DesktopThreadKind.fork,
       );
       if (child == null || !mounted) return;
-      if (kind != DesktopThreadKind.fork) _revealSide(child);
+      if (kind != DesktopThreadKind.fork) {
+        _openAgent((owner: child, nativeKey: null));
+      }
       if (editFrom != null) {
         _recallMessage(child, editFrom);
         _showSnack('已在新分支中打开问题，原会话和文件已保留');
@@ -271,7 +274,41 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     }
   }
 
+  Future<void> _openQueuedInSideChat(String id, String promptId) async {
+    final item = controller
+        .queuedFor(id)
+        .where((prompt) => prompt.id == promptId)
+        .firstOrNull;
+    if (item == null) return;
+    final files = item.attachments.map(DesktopAttachment.fromJson).toList();
+    try {
+      final child = await controller.startRelated(
+        id,
+        kind: DesktopThreadKind.side,
+        initialDraft: item.text,
+      );
+      if (child == null || !mounted) return;
+      if (files.isNotEmpty) {
+        controller.addAttachmentList(child, files);
+      }
+      _openAgent((owner: child, nativeKey: null));
+      await controller.changeQueued(id, promptId, remove: true);
+      if (!mounted) return;
+      if (item.text.trim().isNotEmpty || files.isNotEmpty) {
+        unawaited(
+          controller.submitComposer(child, item.text, attachments: files),
+        );
+      } else {
+        unawaited(controller.ensureSessionOpen(child));
+      }
+      _focusThread(child);
+    } catch (e) {
+      if (mounted) _showSnack(workbenchError(e));
+    }
+  }
+
   void _revealSide(String id) {
+    _subagentPanels.remove(controller.selectedConversationId);
     controller.showRelated(id);
     _showPaneIndex(2);
     _focusThread(id);
@@ -291,12 +328,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       return;
     }
     _workspaceTab.value = tab;
+    _subagentPanels.remove(controller.selectedConversationId);
     controller.hideRelated();
     _showPaneIndex(2);
   }
 
   void _toggleFiles() {
-    if (controller.sideConversation != null) {
+    if (controller.sideConversation != null ||
+        _subagentPanels.containsKey(controller.selectedConversationId)) {
       _presentWorkspace(_workspaceTab.value);
       return;
     }
@@ -416,6 +455,33 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   }
 
   Widget _workspaceContent(DesktopConversationRecord? record) {
+    if (record != null) {
+      final panel = _subagentPanels[record.id];
+      final side = controller.sideConversation;
+      if (panel != null && side == null) {
+        final native = panel.nativeKey == null
+            ? null
+            : controller.nativeThread(panel.owner, panel.nativeKey!);
+        final view = native == null
+            ? _agentList(record)
+            : _readOnlyAgentView(panel, native, main: false);
+        return _withAgentTabs(record, panel, view);
+      }
+      if (side != null) {
+        final target = (owner: side.id, nativeKey: null);
+        return _withAgentTabs(
+          record,
+          target,
+          side.thread.linked
+              ? _readOnlyAgentView(target, null, main: false)
+              : _ordinaryWorkspace(record),
+        );
+      }
+    }
+    return _ordinaryWorkspace(record);
+  }
+
+  Widget _ordinaryWorkspace(DesktopConversationRecord? record) {
     final cwd = record?.cwd ?? controller.newChatCwd;
     if (cwd == null) return const SizedBox.shrink();
     final inputId = record?.id ?? _homeDraftKey;
@@ -499,10 +565,10 @@ extension _DesktopActions on DesktopWorkbenchPageState {
                     DesktopToolbarIconButton(
                       icon: LucideIcons.x,
                       tooltip: '收起侧聊',
-                      onPressed: () {
-                        controller.hideRelated(revealWorkspace: false);
-                        _showPaneIndex(1);
-                      },
+                      onPressed: () => _closeAgentTab(record.id, (
+                        owner: side.id,
+                        nativeKey: null,
+                      )),
                     ),
                   ],
                 ),

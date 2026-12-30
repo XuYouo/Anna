@@ -130,11 +130,14 @@ class _FakeAgent {
     });
   }
 
-  void _sendUpdate(Map<String, dynamic> update) {
+  void _sendUpdate(Map<String, dynamic> update, {String? session}) {
     _send(<String, dynamic>{
       'jsonrpc': '2.0',
       'method': 'session/update',
-      'params': <String, dynamic>{'sessionId': _sessionId, 'update': update},
+      'params': <String, dynamic>{
+        'sessionId': session ?? _sessionId,
+        'update': update,
+      },
     });
   }
 
@@ -203,6 +206,8 @@ class _FakeAgent {
   };
 
   Map<String, dynamic> get _capabilities => <String, dynamic>{
+    if (script == 'child-envelope')
+      '_meta': {'opencode/child-session-updates': true},
     if (loadSupported) 'loadSession': true,
     if (resumeSupported)
       'sessionCapabilities': <String, dynamic>{'resume': <String, dynamic>{}},
@@ -334,6 +339,11 @@ class _FakeAgent {
           return;
         }
         if (script == 'crashBoot') exit(3);
+        if (script == 'children' &&
+            params['clientCapabilities']?['subagents'] is! Map) {
+          _respondError(id, -32602, 'Missing subagents capability');
+          return;
+        }
         if (script == 'questions' &&
             params['clientCapabilities']?['elicitation']?['form'] is! Map) {
           _respondError(id, -32602, 'Missing form capability');
@@ -436,6 +446,10 @@ class _FakeAgent {
           return;
         }
         _sessionId = params['sessionId']?.toString() ?? 'fake-session-loaded';
+        if (script == 'children') {
+          _announce('child');
+          _childText('child', 'recorded');
+        }
         // Official replay: history first, response last. Each entry keeps the
         // same messageId it was streamed with live.
         for (final entry in history) {
@@ -515,12 +529,282 @@ class _FakeAgent {
     }
   }
 
+  void _announce(String child, {String? parent, bool cancellable = true}) {
+    _sendUpdate({
+      'sessionUpdate': 'subagent_update',
+      'sessionId': child,
+      'title': '同名助手',
+      'capabilities': {if (cancellable) 'cancel': {}},
+      'state': {'state': 'running'},
+    }, session: parent);
+  }
+
+  void _childText(String child, String text) {
+    _sendUpdate({
+      'sessionUpdate': 'agent_message_chunk',
+      'messageId': 'fake-msg-1',
+      'content': {'type': 'text', 'text': text},
+    }, session: child);
+  }
+
   Future<void> _handlePrompt(Object id, Map<String, dynamic> params) async {
     final rawPrompt = params['prompt'];
     final text = rawPrompt is List && rawPrompt.isNotEmpty
         ? ((rawPrompt.first as Map?)?['text']?.toString() ?? '')
         : '';
     switch (script) {
+      case 'child-envelope':
+        void child(Map<String, dynamic> patch) => _send({
+          'jsonrpc': '2.0',
+          'method': 'opencode/session/child_update',
+          'params': {
+            'rootSessionId': _sessionId,
+            'parentSessionId': _sessionId,
+            'childSessionId': 'worker',
+            'type': 'status',
+            'status': 'running',
+            ...patch,
+          },
+        });
+        child({'rootSessionId': 'foreign', 'childSessionId': 'other'});
+        child({'parentSessionId': 'missing', 'childSessionId': 'ghost'});
+        child({'title': '复核'});
+        child({'childSessionId': 'peer'});
+        child({'parentSessionId': 'peer', 'title': '错误父级'});
+        child({
+          'type': 'update',
+          'update': {
+            'sessionUpdate': 'agent_message_chunk',
+            'messageId': 'only-child',
+            'content': {'type': 'text', 'text': 'only on worker'},
+          },
+        });
+        Future<Map<String, dynamic>> permission(String? parent) => request(
+          'session/request_permission',
+          {
+            'sessionId': _sessionId,
+            'toolCall': {
+              'toolCallId': 'worker:1',
+              'title': '复核子任务权限',
+              '_meta': {
+                'opencode/child-session': {'id': 'worker', 'parentID': parent},
+              },
+            },
+            'options': [
+              {'optionId': 'no', 'kind': 'reject_once', 'name': '拒绝'},
+            ],
+          },
+        );
+        try {
+          await permission('peer');
+          _respondError(id, -32603, 'mismatched request accepted');
+          return;
+        } on _RpcFailure catch (e) {
+          if (e.code != -32602) rethrow;
+        }
+        final decision = await permission(_sessionId);
+        child({
+          'status': 'failed',
+          'error': {'type': 'error', 'message': 'review failed'},
+        });
+        child({'childSessionId': 'peer', 'status': 'interrupted'});
+        _sendChunk('decision: ${decision['outcome']['optionId']}');
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
+      case 'continued-child':
+        final index = text.endsWith('one') ? '1' : '2';
+        if (index == '1') _announce('child');
+        final out = 'out-$index';
+        final incoming = 'in-$index';
+        void chunk(String messageId, String piece, {String? session}) =>
+            _sendUpdate({
+              'sessionUpdate': 'session_message_chunk',
+              'messageId': messageId,
+              'content': {'type': 'text', 'text': piece},
+            }, session: session);
+        chunk(out, '发起 $index');
+        _sendUpdate({
+          'sessionUpdate': 'session_message',
+          'messageId': out,
+          'senderSessionId': _sessionId,
+          'recipientSessionId': 'child',
+        });
+        if (index == '2') _announce('child');
+        if (index == '1') {
+          chunk(incoming, '收到 ', session: 'child');
+          chunk(incoming, index, session: 'child');
+          _sendUpdate({
+            'sessionUpdate': 'session_message',
+            'messageId': incoming,
+            'senderSessionId': _sessionId,
+            'senderMessageId': out,
+            'recipientSessionId': 'child',
+          }, session: 'child');
+          _sendUpdate({
+            'sessionUpdate': 'session_message',
+            'messageId': out,
+            'recipientMessageId': incoming,
+          });
+          _sendUpdate({
+            'sessionUpdate': 'session_message',
+            'messageId': 'cleared',
+            'content': [
+              {'type': 'text', 'text': 'must disappear'},
+            ],
+          }, session: 'child');
+          _sendUpdate({
+            'sessionUpdate': 'session_message',
+            'messageId': 'cleared',
+            'content': null,
+          }, session: 'child');
+        }
+        _sendUpdate({
+          'sessionUpdate': 'agent_message_chunk',
+          'messageId': 'reply-$index',
+          'content': {'type': 'text', 'text': '答复 $index'},
+        }, session: 'child');
+        _sendUpdate({
+          'sessionUpdate': 'subagent_update',
+          'sessionId': 'child',
+          'state': {'state': 'idle', 'stopReason': 'end_turn'},
+        });
+        _sendChunk('root $index');
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
+      case 'sibling-requests':
+        _announce('left');
+        _announce('right');
+        final decisions = await Future.wait([
+          for (final child in ['left', 'right'])
+            request('session/request_permission', {
+              'sessionId': child,
+              'toolCall': {
+                'toolCallId': 'tool-1',
+                'title': '检查权限',
+                'kind': 'execute',
+              },
+              'options': [
+                {'optionId': 'yes', 'kind': 'allow_once', 'name': '允许'},
+                {'optionId': 'no', 'kind': 'reject_once', 'name': '拒绝'},
+              ],
+            }),
+          request('elicitation/create', {
+            'sessionId': 'right',
+            'mode': 'form',
+            'message': '继续？',
+            'requestedSchema': {
+              'type': 'object',
+              'properties': {
+                'go': {'type': 'boolean'},
+              },
+            },
+          }),
+        ]);
+        for (final child in ['left', 'right']) {
+          _sendUpdate({
+            'sessionUpdate': 'subagent_update',
+            'sessionId': child,
+            'state': {'state': 'idle', 'stopReason': 'end_turn'},
+          });
+        }
+        _sendChunk(
+          '${decisions[0]['outcome']['optionId']}/${decisions[1]['outcome']['optionId']}/${decisions[2]['content']['go']}',
+        );
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
+      case 'children':
+        _childText('child', 'foreign');
+        _announce('child');
+        _announce('leaf', parent: 'child', cancellable: false);
+        _announce('leaf');
+        _announce(_sessionId!, parent: 'leaf');
+        _sendUpdate({
+          'sessionUpdate': 'session_message',
+          'messageId': 'outgoing',
+          'senderSessionId': _sessionId,
+          'recipientSessionId': 'child',
+          'content': [
+            {'type': 'text', 'text': '检查'},
+          ],
+        });
+        _sendUpdate({
+          'sessionUpdate': 'session_message',
+          'messageId': 'incoming',
+          'senderSessionId': _sessionId,
+          'senderMessageId': 'outgoing',
+          'recipientSessionId': 'child',
+          'content': [
+            {'type': 'text', 'text': '检查'},
+          ],
+        }, session: 'child');
+        _sendUpdate({
+          'sessionUpdate': 'session_message_chunk',
+          'messageId': 'incoming',
+          'content': {'type': 'text', 'text': '代码'},
+        }, session: 'child');
+        _sendUpdate({
+          'sessionUpdate': 'config_option_update',
+          'configOptions': [
+            {
+              'id': 'model',
+              'category': 'model',
+              'currentValue': 'leaf-model',
+              'options': [],
+            },
+          ],
+        }, session: 'leaf');
+        _sendUpdate({
+          'sessionUpdate': 'tool_call',
+          'toolCallId': 'a',
+          'title': '检查工具',
+          'kind': 'read',
+          'status': 'in_progress',
+        }, session: 'child');
+        _sendUpdate({
+          'sessionUpdate': 'tool_call_update',
+          'toolCallId': 'a',
+          'status': 'completed',
+        }, session: 'child');
+        _childText('child', 'child output');
+        _childText('leaf', 'nested');
+        _sendChunk('root');
+        _sendUpdate({
+          'sessionUpdate': 'subagent_update',
+          'sessionId': 'leaf',
+          'state': {'state': 'requires_action'},
+        }, session: 'child');
+        final approval = await request('session/request_permission', {
+          'sessionId': 'leaf',
+          'toolCall': {'toolCallId': 'a', 'title': '检查权限'},
+          'options': [
+            {'optionId': 'yes', 'kind': 'allow_once', 'name': '允许'},
+          ],
+        });
+        if (approval['outcome']?['optionId'] != 'yes') {
+          _respondError(id, -32603, 'incorrect permission response');
+          return;
+        }
+        _sendUpdate({
+          'sessionUpdate': 'subagent_update',
+          'sessionId': 'leaf',
+          'state': {'state': 'idle', 'stopReason': 'end_turn'},
+        }, session: 'child');
+        _respond(id, {'stopReason': 'end_turn'});
+        final answer = await request('elicitation/create', {
+          'sessionId': 'child',
+          'mode': 'form',
+          'message': '是否继续？',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': {
+              'ok': {'type': 'boolean'},
+            },
+          },
+        });
+        if (answer['content']?['ok'] == true) {
+          _childText('child', ' after parent');
+        }
+        return;
       case 'compact':
         const metadata = {
           'jetbrains': {
@@ -767,6 +1051,16 @@ class _FakeAgent {
 
   void _handleNotification(String method, Object? rawParams) {
     if (method == 'session/cancel') {
+      if (script == 'children' &&
+          rawParams is Map &&
+          rawParams['sessionId'] == 'child') {
+        _sendUpdate({
+          'sessionUpdate': 'subagent_update',
+          'sessionId': 'child',
+          'state': {'state': 'idle', 'stopReason': 'cancelled'},
+        });
+        return;
+      }
       _cancelRequested = true;
     }
   }

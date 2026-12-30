@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/features/home/pages/chat/tool_activity_utils.dart';
+import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_diff_viewer.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
@@ -19,6 +20,7 @@ import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/image_preview_overlay.dart';
 
 import 'acp_audio_card.dart';
+import 'desktop_compaction_status.dart';
 
 class AgentToolSummaryCard extends StatefulWidget {
   const AgentToolSummaryCard({
@@ -44,11 +46,26 @@ class _AgentToolSummaryCardState extends State<AgentToolSummaryCard> {
   @override
   Widget build(BuildContext context) {
     final cardData = widget.cardData;
+    if (Theme.of(context).platform == TargetPlatform.macOS &&
+        isAgentCompactionTool(cardData)) {
+      return DesktopCompactionStatus(
+        status: normalizeAgentToolStatus(cardData),
+        onTap: () => showAgentToolDetailSheet(context, cardData: cardData),
+      );
+    }
     if (cardData['audioDataUrl'] != null || cardData['audioUrl'] != null) {
       return AcpAudioCard(cardData: cardData);
     }
     if (_isCompletedVlmTask(cardData)) {
       return _VlmTaskResultCard(cardData: cardData);
+    }
+    final isPlanCard =
+        !isAgentCompactionTool(cardData) &&
+        ((cardData['toolType'] ?? '').toString().trim().toLowerCase() ==
+                'plan' ||
+            isAgentStepsPlanCard(cardData));
+    if (isPlanCard) {
+      return _AgentPlanCard(cardData: cardData);
     }
     if (_usesInlineToolStyle(
       cardData,
@@ -288,6 +305,345 @@ class _AgentToolSummaryCardState extends State<AgentToolSummaryCard> {
   }
 }
 
+class _AgentPlanCard extends StatefulWidget {
+  const _AgentPlanCard({required this.cardData});
+
+  final Map<String, dynamic> cardData;
+
+  @override
+  State<_AgentPlanCard> createState() => _AgentPlanCardState();
+}
+
+class _AgentPlanCardState extends State<_AgentPlanCard> {
+  bool _expanded = true;
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cardData = widget.cardData;
+    final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
+    final isEnglish = LegacyTextLocalizer.isEnglish;
+    final entries = _planEntries(cardData);
+    final explanation = extractAgentPlanExplanation(cardData);
+    final fallbackMarkdown =
+        (cardData['summary'] ?? cardData['progress'] ?? '').toString().trim();
+    final hasBody =
+        entries.isNotEmpty ||
+        (explanation?.isNotEmpty ?? false) ||
+        fallbackMarkdown.isNotEmpty;
+    final completedCount = entries
+        .where((entry) => _isPlanStepCompleted(entry['status']))
+        .length;
+    final inProgress = entries.any(
+      (entry) => _isPlanStepInProgress(entry['status']),
+    );
+    final allDone = entries.isNotEmpty && completedCount == entries.length;
+    final rawTitle = (cardData['toolTitle'] ?? cardData['displayName'] ?? '')
+        .toString()
+        .trim();
+    final lowerTitle = rawTitle.toLowerCase();
+    final headerTitle =
+        rawTitle.isEmpty ||
+            lowerTitle == 'agent plan' ||
+            lowerTitle == 'plan' ||
+            lowerTitle == 'agent.plan' ||
+            lowerTitle == 'agent.tool' ||
+            lowerTitle == 'update_plan' ||
+            lowerTitle == 'todowrite' ||
+            lowerTitle == 'todo_write' ||
+            rawTitle == '任务计划' ||
+            rawTitle == '计划'
+        ? (isEnglish ? 'Plan' : '执行计划')
+        : rawTitle;
+    final accentColor = allDone
+        ? (isDark ? const Color(0xFF4CC38A) : const Color(0xFF2F8F4E))
+        : inProgress
+        ? palette.accentPrimary
+        : palette.textSecondary;
+    final hoverColor = palette.textPrimary.withValues(
+      alpha: isDark ? 0.06 : 0.04,
+    );
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: math.min(680, MediaQuery.sizeOf(context).width * 0.92),
+        ),
+        child: Container(
+          key: ValueKey(
+            'agent-plan-card-${cardData['planId'] ?? cardData['cardId'] ?? cardData['toolCallId'] ?? 'plan'}',
+          ),
+          margin: const EdgeInsets.only(top: 6, bottom: 6),
+          decoration: BoxDecoration(
+            color: isDark
+                ? palette.surfaceSecondary.withValues(alpha: 0.56)
+                : palette.surfaceSecondary.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: palette.borderSubtle.withValues(alpha: isDark ? 0.8 : 0.9),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: const ValueKey('agent-plan-card-toggle'),
+                  onTap: hasBody
+                      ? () => setState(() => _expanded = !_expanded)
+                      : null,
+                  onHover: (value) {
+                    if (_hovered != value) setState(() => _hovered = value);
+                  },
+                  onFocusChange: (value) {
+                    if (_focused != value) setState(() => _focused = value);
+                  },
+                  hoverColor: hoverColor,
+                  splashColor: hoverColor,
+                  highlightColor: hoverColor,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(
+                          allDone
+                              ? LucideIcons.listChecks
+                              : LucideIcons.listTodo,
+                          size: 15,
+                          color: accentColor,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            headerTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.25,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
+                          ),
+                        ),
+                        if (entries.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '$completedCount/${entries.length}',
+                            key: const ValueKey('agent-plan-progress-count'),
+                            style: TextStyle(
+                              color: allDone
+                                  ? accentColor
+                                  : palette.textTertiary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              height: 1.1,
+                            ),
+                          ),
+                        ],
+                        if (hasBody) ...[
+                          const SizedBox(width: 4),
+                          HoverRevealChevron(
+                            visible: _hovered || _focused,
+                            child: AnimatedRotation(
+                              turns: _expanded ? 0 : -0.25,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              child: Icon(
+                                LucideIcons.chevronDown,
+                                key: const ValueKey('agent-plan-card-chevron'),
+                                size: 15,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (hasBody)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topLeft,
+                  child: _expanded
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                color: palette.borderSubtle.withValues(
+                                  alpha: 0.7,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (explanation != null &&
+                                  explanation.isNotEmpty) ...[
+                                Text(
+                                  explanation,
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12,
+                                    height: 1.4,
+                                  ),
+                                ),
+                                if (entries.isNotEmpty)
+                                  const SizedBox(height: 8),
+                              ],
+                              if (entries.isNotEmpty)
+                                for (var index = 0;
+                                    index < entries.length;
+                                    index++)
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: index == entries.length - 1
+                                          ? 0
+                                          : 6,
+                                    ),
+                                    child: _PlanStepRow(
+                                      entry: entries[index],
+                                      index: index,
+                                    ),
+                                  )
+                              else if (fallbackMarkdown.isNotEmpty)
+                                SelectableText(
+                                  fallbackMarkdown,
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12.5,
+                                    height: 1.45,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanStepRow extends StatelessWidget {
+  const _PlanStepRow({required this.entry, required this.index});
+
+  final Map<String, dynamic> entry;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final status = entry['status'];
+    final completed = _isPlanStepCompleted(status);
+    final active = _isPlanStepInProgress(status);
+    final failed = _isPlanStepFailed(status);
+    final cancelled = _isPlanStepCancelled(status);
+    final text = _planEntryText(entry, index);
+    final detail = (entry['detail'] ?? '').toString().trim();
+    final iconColor = _planEntryColor(status, palette, isDark: context.isDarkTheme);
+    final textColor = active
+        ? palette.textPrimary
+        : completed || cancelled
+        ? palette.textTertiary
+        : palette.textSecondary;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: active
+              ? Container(
+                  width: 14,
+                  height: 14,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: iconColor, width: 1.5),
+                  ),
+                  child: Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: iconColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                )
+              : Icon(
+                  completed
+                      ? LucideIcons.circleCheck
+                      : failed
+                      ? LucideIcons.circleX
+                      : cancelled
+                      ? LucideIcons.circleMinus
+                      : LucideIcons.circle,
+                  size: 14,
+                  color: iconColor,
+                ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                text,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 12.5,
+                  fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                  height: 1.4,
+                  decoration: completed
+                      ? TextDecoration.lineThrough
+                      : TextDecoration.none,
+                  decorationColor: palette.textTertiary.withValues(alpha: 0.65),
+                ),
+              ),
+              if (detail.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    detail,
+                    style: TextStyle(
+                      color: palette.textTertiary,
+                      fontSize: 11.5,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _PlanEntriesBlock extends StatelessWidget {
   const _PlanEntriesBlock({required this.cardData});
 
@@ -297,7 +653,6 @@ class _PlanEntriesBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final entries = _planEntries(cardData);
     if (entries.isEmpty) return const SizedBox.shrink();
-    final palette = context.omniPalette;
     return Padding(
       padding: const EdgeInsets.only(left: 12, top: 4, right: 8),
       child: Column(
@@ -309,49 +664,7 @@ class _PlanEntriesBlock extends StatelessWidget {
               padding: EdgeInsets.only(
                 bottom: index == entries.length - 1 ? 0 : 4,
               ),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                decoration: BoxDecoration(
-                  color: context.isDarkTheme
-                      ? palette.surfaceElevated.withValues(alpha: 0.52)
-                      : palette.surfaceSecondary.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: palette.borderSubtle.withValues(alpha: 0.72),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        _planEntryIcon(entries[index]['status']),
-                        size: 14,
-                        color: _planEntryColor(
-                          entries[index]['status'],
-                          palette,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        _planEntryText(entries[index], index),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: palette.textSecondary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          height: 1.25,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              child: _PlanStepRow(entry: entries[index], index: index),
             ),
         ],
       ),
@@ -360,46 +673,67 @@ class _PlanEntriesBlock extends StatelessWidget {
 }
 
 List<Map<String, dynamic>> _planEntries(Map<String, dynamic> cardData) {
-  final raw = cardData['planEntries'] ?? cardData['entries'];
-  if (raw is! List) return const <Map<String, dynamic>>[];
-  return raw
-      .whereType<Map>()
-      .map((entry) => Map<String, dynamic>.from(entry))
-      .where((entry) => _planEntryText(entry, 0).trim().isNotEmpty)
-      .toList(growable: false);
+  return extractAgentPlanEntries(cardData);
 }
 
 String _planEntryText(Map<String, dynamic> entry, int index) {
-  final text = (entry['content'] ?? entry['title'] ?? entry['text'] ?? '')
-      .toString()
-      .trim();
+  final text =
+      (entry['content'] ??
+              entry['step'] ??
+              entry['title'] ??
+              entry['text'] ??
+              entry['description'] ??
+              entry['task'] ??
+              entry['label'] ??
+              '')
+          .toString()
+          .trim();
   return text.isEmpty ? '任务 ${index + 1}' : text;
 }
 
-IconData _planEntryIcon(Object? rawStatus) {
+bool _isPlanStepCompleted(Object? rawStatus) {
   final status = rawStatus.toString().trim().toLowerCase();
-  if (status == 'completed' || status == 'complete' || status == 'done') {
-    return Icons.check_circle_rounded;
-  }
-  if (status == 'in_progress' ||
-      status == 'in-progress' ||
-      status == 'inprogress' ||
-      status == 'running') {
-    return Icons.radio_button_checked_rounded;
-  }
-  return Icons.radio_button_unchecked_rounded;
+  return status == 'completed' ||
+      status == 'complete' ||
+      status == 'done' ||
+      status == 'success';
 }
 
-Color _planEntryColor(Object? rawStatus, dynamic palette) {
+bool _isPlanStepInProgress(Object? rawStatus) {
   final status = rawStatus.toString().trim().toLowerCase();
-  if (status == 'completed' || status == 'complete' || status == 'done') {
-    return const Color(0xFF2F8F4E);
-  }
-  if (status == 'in_progress' ||
+  return status == 'in_progress' ||
       status == 'in-progress' ||
       status == 'inprogress' ||
-      status == 'running') {
+      status == 'running' ||
+      status == 'active';
+}
+
+bool _isPlanStepFailed(Object? rawStatus) {
+  final status = rawStatus.toString().trim().toLowerCase();
+  return status == 'failed' || status == 'error';
+}
+
+bool _isPlanStepCancelled(Object? rawStatus) {
+  final status = rawStatus.toString().trim().toLowerCase();
+  return status == 'cancelled' ||
+      status == 'canceled' ||
+      status == 'skipped' ||
+      status == 'interrupted';
+}
+
+Color _planEntryColor(
+  Object? rawStatus,
+  dynamic palette, {
+  bool isDark = false,
+}) {
+  if (_isPlanStepCompleted(rawStatus)) {
+    return isDark ? const Color(0xFF4CC38A) : const Color(0xFF2F8F4E);
+  }
+  if (_isPlanStepInProgress(rawStatus)) {
     return palette.accentPrimary;
+  }
+  if (_isPlanStepFailed(rawStatus)) {
+    return const Color(0xFFD9534F);
   }
   return palette.textTertiary;
 }
@@ -848,6 +1182,8 @@ class _InlineToolCallCard extends StatefulWidget {
 
 class _InlineToolCallCardState extends State<_InlineToolCallCard> {
   bool _expanded = false;
+  bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -894,6 +1230,11 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
         : useLightProfile
         ? Colors.white.withValues(alpha: 0.50)
         : widget.visualProfile.secondaryTextColor.withValues(alpha: 0.58);
+    final hoverOverlayColor = context.isDarkTheme
+        ? palette.textPrimary.withValues(alpha: 0.08)
+        : useLightProfile
+        ? Colors.white.withValues(alpha: 0.08)
+        : palette.textPrimary.withValues(alpha: 0.05);
     final pressedOverlayColor = context.isDarkTheme
         ? palette.surfaceSecondary.withValues(alpha: 0.38)
         : useLightProfile
@@ -902,6 +1243,114 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
     final maxDiffHeight = math.max(
       220.0,
       math.min(460.0, MediaQuery.sizeOf(context).height * 0.58),
+    );
+
+    final titleContent = _InlineFileTitleText(
+      title: title,
+      fileName: fileName,
+      fullPath: filePath,
+      baseStyle: TextStyle(
+        color: titleColor,
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0,
+        height: 1.18,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+      fileNameColor: palette.accentPrimary,
+      shimmer:
+          isAgentTool &&
+          status == 'running' &&
+          !isAgentToolAwaitingConfirmation(cardData),
+    );
+
+    final headerToggle = Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('inline-file-diff-title-toggle'),
+        onTap: hasDiff
+            ? diffScope?.onToggle ??
+                  () => setState(() => _expanded = !_expanded)
+            : isAgentTool
+            ? () => unawaited(
+                showAgentToolDetailSheet(context, cardData: cardData),
+              )
+            : null,
+        onHover: (value) {
+          if (_hovered != value) setState(() => _hovered = value);
+        },
+        onFocusChange: (value) {
+          if (_focused != value) setState(() => _focused = value);
+        },
+        hoverColor: hoverOverlayColor,
+        splashColor: pressedOverlayColor,
+        highlightColor: pressedOverlayColor,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: hasDiff ? MainAxisSize.max : MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(
+                resolveAgentToolStatusIcon(status, toolType),
+                size: 16,
+                color: mutedColor,
+              ),
+              const SizedBox(width: 6),
+              if (hasDiff)
+                Expanded(child: titleContent)
+              else
+                Flexible(child: titleContent),
+              if (diffStatLabel != null) ...[
+                const SizedBox(width: 8),
+                _InlineDiffStatText(
+                  label: diffStatLabel,
+                  additions:
+                      diffSummary?.additions ??
+                      _asNonNegativeInt(cardData['additions']),
+                  deletions:
+                      diffSummary?.deletions ??
+                      _asNonNegativeInt(cardData['deletions']),
+                  mutedColor: mutedColor,
+                ),
+              ],
+              if (trailingLabel.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  trailingLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: mutedColor,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                    leadingDistribution: TextLeadingDistribution.even,
+                  ),
+                ),
+              ],
+              if (hasDiff) ...[
+                const SizedBox(width: 4),
+                HoverRevealChevron(
+                  visible: _hovered || _focused,
+                  child: AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 18,
+                      color: mutedColor,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
 
     return Tooltip(
@@ -922,99 +1371,10 @@ class _InlineToolCallCardState extends State<_InlineToolCallCard> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Material(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    key: const ValueKey('inline-file-diff-title-toggle'),
-                    onTap: hasDiff
-                        ? diffScope?.onToggle ??
-                              () => setState(() => _expanded = !_expanded)
-                        : isAgentTool
-                        ? () => unawaited(
-                            showAgentToolDetailSheet(
-                              context,
-                              cardData: cardData,
-                            ),
-                          )
-                        : null,
-                    splashColor: pressedOverlayColor,
-                    highlightColor: pressedOverlayColor,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(2, 5, 5, 5),
-                      child: Row(
-                        children: [
-                          Icon(
-                            resolveAgentToolStatusIcon(status, toolType),
-                            size: 16,
-                            color: mutedColor,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: _InlineFileTitleText(
-                              title: title,
-                              fileName: fileName,
-                              fullPath: filePath,
-                              baseStyle: TextStyle(
-                                color: titleColor,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: 0,
-                                height: 1.18,
-                              ),
-                              fileNameColor: palette.accentPrimary,
-                              shimmer:
-                                  isAgentTool &&
-                                  status == 'running' &&
-                                  !isAgentToolAwaitingConfirmation(cardData),
-                            ),
-                          ),
-                          if (diffStatLabel != null) ...[
-                            const SizedBox(width: 8),
-                            _InlineDiffStatText(
-                              label: diffStatLabel,
-                              additions:
-                                  diffSummary?.additions ??
-                                  _asNonNegativeInt(cardData['additions']),
-                              deletions:
-                                  diffSummary?.deletions ??
-                                  _asNonNegativeInt(cardData['deletions']),
-                              mutedColor: mutedColor,
-                            ),
-                          ],
-                          if (trailingLabel.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              trailingLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: mutedColor,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                height: 1,
-                              ),
-                            ),
-                          ],
-                          if (hasDiff) ...[
-                            const SizedBox(width: 4),
-                            AnimatedRotation(
-                              turns: expanded ? 0.5 : 0,
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutCubic,
-                              child: Icon(
-                                LucideIcons.chevronDown,
-                                size: 18,
-                                color: mutedColor,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+                if (hasDiff)
+                  headerToggle
+                else
+                  Align(alignment: Alignment.centerLeft, child: headerToggle),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 260),
                   curve: Curves.easeOutCubic,
@@ -1802,7 +2162,7 @@ class _SubagentStatusBlock extends StatelessWidget {
   }
 }
 
-class _SubagentStatusLine extends StatelessWidget {
+class _SubagentStatusLine extends StatefulWidget {
   const _SubagentStatusLine({
     required this.text,
     required this.shimmer,
@@ -1816,6 +2176,14 @@ class _SubagentStatusLine extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_SubagentStatusLine> createState() => _SubagentStatusLineState();
+}
+
+class _SubagentStatusLineState extends State<_SubagentStatusLine> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
     final color = context.isDarkTheme
@@ -1823,54 +2191,75 @@ class _SubagentStatusLine extends StatelessWidget {
         : const Color(0xFF51657E);
     return Padding(
       padding: const EdgeInsets.only(top: 6, right: 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          splashColor: palette.accentPrimary.withValues(alpha: 0.06),
-          highlightColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              children: [
-                Expanded(
-                  child: shimmer
-                      ? _FlowingToolTitleText(
-                          text: text,
-                          style: TextStyle(
-                            color: color,
-                            fontSize: 11.2,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 0,
-                            height: 1.2,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: (value) {
+              if (_hovered != value) setState(() => _hovered = value);
+            },
+            onFocusChange: (value) {
+              if (_focused != value) setState(() => _focused = value);
+            },
+            borderRadius: BorderRadius.circular(8),
+            hoverColor: palette.textPrimary.withValues(
+              alpha: context.isDarkTheme ? 0.08 : 0.05,
+            ),
+            splashColor: palette.accentPrimary.withValues(alpha: 0.06),
+            highlightColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: widget.shimmer
+                        ? _FlowingToolTitleText(
+                            text: widget.text,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0,
+                              height: 1.2,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
+                          )
+                        : Text(
+                            widget.text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0,
+                              height: 1.2,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
                           ),
-                        )
-                      : Text(
-                          text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: color,
-                            fontSize: 11.2,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 0,
-                            height: 1.2,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 4),
-                AnimatedRotation(
-                  turns: expanded ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: Icon(
-                    LucideIcons.chevronDown,
-                    size: 15,
-                    color: color.withValues(alpha: 0.78),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  HoverRevealChevron(
+                    visible: _hovered || _focused,
+                    child: AnimatedRotation(
+                      turns: widget.expanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        size: 15,
+                        color: color.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

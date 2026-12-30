@@ -478,6 +478,23 @@ class _GeneralSettings extends StatelessWidget {
                   ),
                 ),
                 OmniSettingsTile(
+                  title: '子智能体与侧聊的打开位置',
+                  translateText: false,
+                  padding: padding,
+                  trailing: OmniSettingsDropdown<bool>(
+                    compact: true,
+                    dropdownKey: const ValueKey('open-related-in-main'),
+                    value: c.openRelatedInMain,
+                    options: const [
+                      OmniSettingsOption(value: false, label: '右侧面板'),
+                      OmniSettingsOption(value: true, label: '主区域'),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) c.setOpenRelatedInMain(value);
+                    },
+                  ),
+                ),
+                OmniSettingsTile(
                   title: '用 API 模型自动命名新会话',
                   subtitle: '根据首条消息生成标题，可能额外消耗一次模型请求。本机智能体使用自身提供的标题。',
                   translateText: false,

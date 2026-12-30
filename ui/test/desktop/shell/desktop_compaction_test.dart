@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
 import 'package:ui/features/home/pages/chat/widgets/desktop_tool_call_group.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/card_widget_factory.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
@@ -66,7 +68,7 @@ void main() {
     await tester.pumpWidget(single());
     expect(find.text('compacting'), findsOneWidget);
     expect(find.text('计划'), findsNothing);
-    expect(find.byIcon(LucideIcons.loader), findsOneWidget);
+    expect(find.byKey(const ValueKey('compacting-motion')), findsOneWidget);
     expect(find.byIcon(LucideIcons.circleCheck), findsNothing);
     for (final status in ['completed', 'in_progress']) {
       update({
@@ -78,6 +80,8 @@ void main() {
       expect(runtime.messages.single.cardData!['toolType'], 'compaction');
       await tester.pumpWidget(single());
       expect(find.text('compacting'), findsNothing);
+      expect(find.byKey(const ValueKey('compacting-motion')), findsNothing);
+      expect(find.text('上下文已压缩'), findsOneWidget);
       expect(find.byIcon(LucideIcons.circleCheck), findsOneWidget);
     }
   });
@@ -131,30 +135,156 @@ void main() {
     expect(find.byIcon(LucideIcons.triangleAlert), findsOneWidget);
   });
 
-  testWidgets('成组调用的标题和展开行均显示进度，保留普通工具状态', (tester) async {
+  testWidgets('压缩在前后工具组之间单独显示，折叠、展开和完成时不占用标题', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Future<void> render() async {
+      await tester.pumpWidget(
+        frame(
+          ChatMessageList(
+            messages: runtime.messages.toList(),
+            scrollController: scroll,
+            onBeforeTaskExecute: () async {},
+            useAcpPresentation: true,
+            activeAgentTurnIds: const {'turn'},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    void tool(int i) {
+      update({
+        'sessionUpdate': 'tool_call',
+        'toolCallId': 'cmd-$i',
+        'kind': 'execute',
+        'title': '检查 $i',
+        'status': 'completed',
+      });
+    }
+
+    final groups = find.byType(DesktopToolCallGroup);
+    final toggle = find.byKey(
+      const ValueKey('agent-tool-call-group-toggle-turn-cmd-0'),
+    );
+    final list = find.byKey(
+      const PageStorageKey('desktop-tool-list-turn-cmd-0'),
+    );
+    final status = find.text('compacting');
+    for (var i = 0; i < 9; i++) {
+      tool(i);
+    }
+    await render();
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.drag(list, const Offset(0, -65));
+    await tester.pump(const Duration(seconds: 1));
+    double offset() => tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)).first,
+        )
+        .position
+        .pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    update(start);
+    await render();
+    expect(status, findsOneWidget);
+    expect(find.descendant(of: groups, matching: status), findsNothing);
+    expect(find.textContaining('Compact conversation'), findsNothing);
+    expect(tester.widget<DesktopToolCallGroup>(groups).messages, hasLength(9));
+    expect(offset(), closeTo(before, .1));
+    expect(
+      tester.getBottomLeft(groups).dy,
+      lessThan(tester.getCenter(status).dy),
+    );
+
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(list, findsNothing);
+    expect(status, findsOneWidget);
+    update({
+      'sessionUpdate': 'tool_call_update',
+      'toolCallId': 'cmp',
+      'status': 'completed',
+    });
+    tool(9);
+    tool(10);
+    await render();
+    expect(status, findsNothing);
+    expect(groups, findsNWidgets(2));
+    final done = find.text('上下文已压缩');
+    expect(done, findsOneWidget);
+    expect(
+      tester.getBottomLeft(groups.first).dy,
+      lessThan(tester.getCenter(done).dy),
+    );
+    expect(
+      tester.getTopLeft(groups.last).dy,
+      greaterThan(tester.getCenter(done).dy),
+    );
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(offset(), closeTo(before, .1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('压缩图标逐帧向中间收拢，文本和状态行位置保持稳定', (tester) async {
+    update(start);
+    await tester.pumpWidget(single());
+    final icon = find.byKey(const ValueKey('compacting-motion'));
+    final label = find.text('compacting');
+    final origin = tester.getRect(label);
+    expect(
+      (tester.getTopLeft(icon).dx + origin.right) / 2,
+      closeTo(355 / 2, 1),
+    );
+    Future<int> occupiedHeight() async {
+      final render = tester.renderObject<RenderRepaintBoundary>(icon);
+      final image = render.toImageSync(pixelRatio: 2);
+      final data = (await tester.runAsync(() => image.toByteData()))!;
+      final rows = <int>{};
+      for (int i = 3; i < data.lengthInBytes; i += 4) {
+        if (data.getUint8(i) > 50) rows.add(i ~/ (image.width * 4));
+      }
+      image.dispose();
+      return rows.last - rows.first + 1;
+    }
+
+    final initial = await occupiedHeight();
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(await occupiedHeight(), lessThan(initial - 5));
+    expect(tester.getRect(label), origin);
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(await occupiedHeight(), initial);
+    update({
+      'sessionUpdate': 'tool_call_update',
+      'toolCallId': 'cmp',
+      'status': 'cancelled',
+    });
+    await tester.pumpWidget(single());
+    await tester.pumpAndSettle();
+    expect(icon, findsNothing);
+    expect(find.text('上下文压缩已中断'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.circleCheck), findsNothing);
+  });
+
+  testWidgets('减少动态效果时保留独立的压缩文字，不启动动画', (tester) async {
     update(start);
     await tester.pumpWidget(
       frame(
-        DesktopToolCallGroup(
-          groupKey: 'group',
-          messages: [
-            ChatMessageModel.cardMessage({
-              'type': 'agent_tool_summary',
-              'toolType': 'terminal',
-              'toolTitle': '检查环境',
-              'status': 'success',
-            }, id: 'first'),
-            runtime.messages.single,
-          ],
-          expanded: true,
-          onToggle: () {},
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: CardWidgetFactory.createCard(
+            runtime.messages.single.cardData!,
+          ),
         ),
       ),
     );
-    expect(find.text('compacting'), findsNWidgets(2));
-    expect(find.byIcon(LucideIcons.loader), findsNWidgets(2));
-    expect(find.byIcon(LucideIcons.circleCheck), findsNothing);
-    expect(find.byIcon(LucideIcons.squareTerminal), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('compacting'), findsOneWidget);
+    expect(find.byKey(const ValueKey('compacting-motion')), findsNothing);
+    expect(find.byIcon(LucideIcons.foldVertical), findsOneWidget);
   });
 
   testWidgets('兼容曾投影为计划的历史工具，不改写真实计划', (tester) async {

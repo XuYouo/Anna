@@ -69,6 +69,7 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 - `DesktopNodeRuntime` 在需要启动内置 Node 适配器时检查本机程序和私有缓存。缺少兼容版本时，按架构下载已锁定版本，校验压缩包和解压出的程序。升级版本时同步更新两种架构的大小、两项摘要和下载集成测试。
 - `ProviderKeychain.swift` 为模型密钥提供钥匙串读写。桌面和手机桥接使用同一个模型启动服务。`lib/desktop_pty.dart` 注入 macOS 终端后端，原生 PTY 库只由本宿主依赖。
 - 内置 Codex 与 Claude Code 适配器使用用户本机 CLI。常规 ACP 配置使用 Dart 客户端通过标准输入输出通信。依赖版本和协议设计见 [第三方说明](../../docs/third-party/desktop-references.md)。
+- 每个开启工具的 ACP 会话有独立的回环 MCP 服务。支持 HTTP 的适配器直接连接，只支持 stdio 的适配器通过 `Contents/Helpers/omni-mcp-stdio` 连接同一服务。构建脚本从 `agents/mcp_stdio.go` 生成并签名通用二进制。即使使用 `--skip-sidecar`，构建机也需要 Go。
 
 ## 验证
 
@@ -81,9 +82,11 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 "$FLUTTER_BIN" test --no-pub test/desktop_pty_test.dart
 export OMNI_DESKTOP_ADAPTERS_DIR="$PWD/build/macos/Build/Products/Release/Anna.app/Contents/Resources/agents/bin"
 export OMNI_DESKTOP_PI_BIN="$OMNI_DESKTOP_ADAPTERS_DIR/omnibot-pi-acp"
+export OMNI_DESKTOP_MCP_STDIO="$PWD/build/macos/Build/Products/Release/Anna.app/Contents/Helpers/omni-mcp-stdio"
 cd ../../ui
 "$FLUTTER_BIN" pub get
-"$FLUTTER_BIN" test --no-pub test/desktop
+"$FLUTTER_BIN" test --no-pub test/desktop test/services/agent_event_reducer_test.dart \
+  test/features/home/pages/chat/chat_conversation_runtime_coordinator_test.dart
 ```
 
 安装了对应程序时，可额外启用 `OMNI_DESKTOP_OPENCODE_E2E=1`。`OMNI_NODE_DOWNLOAD_E2E=1` 和 `OMNI_REGISTRY_E2E=1` 启用需要网络的下载和安装验证。将 `OMNI_ACP_REGISTRY_FIXTURE` 指向[官方目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)的本地 JSON 副本，可以验证两个架构的智能体分发方式。如本机已启动支持 `GET /v1/models` 和流式 `POST /v1/chat/completions` 的免密推理服务，可在上述测试命令前加 `OMNI_DESKTOP_LOCAL_INFERENCE_PORT=端口号`。测试只访问该端口的 `127.0.0.1`，选列表第一个模型，先发送四位数字，再重建控制器与进程并检查第二轮是否能回忆该数字。测试用上下文为 16384，输出上限为 256。

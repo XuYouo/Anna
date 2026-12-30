@@ -71,7 +71,8 @@ bool isAgentPlanMessage(ChatMessageModel message) {
   if (type != kAgentToolSummaryCardType) return false;
   if (isAgentCompactionTool(card)) return false;
   return (card['toolType'] ?? '').toString().trim().toLowerCase() == 'plan' ||
-      (card['toolName'] ?? '').toString().trim().toLowerCase() == 'plan';
+      (card['toolName'] ?? '').toString().trim().toLowerCase() == 'plan' ||
+      isAgentStepsPlanCard(card);
 }
 
 /// Whether the message is a tool-summary card produced by an ACP agent.

@@ -27,6 +27,10 @@ class OpenSessionCall {
 
 class FakeDesktopSession implements DesktopSession {
   @override
+  final Map<String, AcpSubagentSession> subagents = {};
+  @override
+  int subagentRevision = 0;
+  @override
   final String conversationId;
   @override
   final int hostConversationId;
@@ -87,7 +91,13 @@ class FakeDesktopSession implements DesktopSession {
   @override
   bool supports(String name) => false;
   @override
-  int get pendingPermissionCount => permission == null ? 0 : 1;
+  int get pendingPermissionCount => pendingPermissions.length;
+  final morePermissions = <DesktopPermissionRequest>[];
+  @override
+  List<DesktopPermissionRequest> get pendingPermissions => [
+    ?permission,
+    ...morePermissions,
+  ];
   @override
   int? contextUsed;
   @override
@@ -112,6 +122,12 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   final Map<String, FakeDesktopSession> _sessions =
       <String, FakeDesktopSession>{};
   Map<String, FakeDesktopSession> get controlledSessions => _sessions;
+
+  void emitSubagentUpdate(String conversationId) {
+    _sessions[conversationId]!.subagentRevision++;
+    notifyListeners();
+  }
+
   final Map<String, Completer<void>> _turnCompleters =
       <String, Completer<void>>{};
   int _counter = 0;
@@ -126,6 +142,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   final List<(String, String)> modeChanges = <(String, String)>[];
 
   bool autoRespond = true;
+  List<Map<String, dynamic>> initialConfigOptions = const [];
   Completer<void>? openBarrier;
   String? openFailureForCwd;
   String? sendFailureTextFragment;
@@ -240,6 +257,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     ];
     session.currentModelId = 'model-a';
     session.currentModeId = 'mode-default';
+    session.configOptions = [...initialConfigOptions];
     // Match DesktopRuntime.open: seed only when projection is still empty.
     if (initialMessages != null &&
         initialMessages.isNotEmpty &&
@@ -388,13 +406,23 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   }
 
   @override
-  Future<void> reply(String conversationId, String optionId) async {
+  Future<void> reply(
+    String conversationId,
+    String optionId, {
+    DesktopPermissionRequest? request,
+  }) async {
     final session = _sessions[conversationId];
     if (session?.permission == null) {
       throw StateError('没有待处理的权限请求');
     }
+    if (request != null && !identical(request, session!.permission)) {
+      if (!session.morePermissions.remove(request)) throw StateError('请求已失效');
+    } else {
+      session!.permission = session.morePermissions.isEmpty
+          ? null
+          : session.morePermissions.removeAt(0);
+    }
     replies.add((conversationId, optionId));
-    session!.permission = null;
     notifyListeners();
   }
 

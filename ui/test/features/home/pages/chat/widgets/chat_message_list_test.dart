@@ -1,4 +1,5 @@
 import 'package:dotted_border/dotted_border.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2478,6 +2479,484 @@ void main() {
     expect(messages.length, 28);
     expect(controller.position.minScrollExtent, lessThan(0));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'pointer wheel scroll up during active streaming stays detached and re-attaches when scrolled back to latest',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      const taskId = 'active-wheel-turn';
+      var streamingText = '刚开始响应的第一行内容';
+      var messages = <ChatMessageModel>[
+        ChatMessageModel(
+          id: 'wheel-turn-text',
+          type: 1,
+          user: 2,
+          content: <String, dynamic>{
+            'text': streamingText,
+            'id': 'wheel-turn-text',
+            'renderMarkdown': true,
+          },
+          streamMeta: const <String, dynamic>{
+            'parentTaskId': taskId,
+            'kind': 'text_snapshot',
+            'seq': 1,
+            'isFinal': false,
+          },
+        ),
+        ..._buildSimpleAssistantMessages(18, prefix: '历史记录'),
+      ];
+      late StateSetter setState;
+
+      await tester.pumpWidget(
+        _buildLocalizedApp(
+          child: StatefulBuilder(
+            builder: (context, stateSetter) {
+              setState = stateSetter;
+              return SizedBox(
+                width: 480,
+                height: 520,
+                child: ChatMessageList(
+                  messages: List<ChatMessageModel>.unmodifiable(messages),
+                  activeAgentTurnIds: const <String>{taskId},
+                  useAcpPresentation: true,
+                  scrollController: controller,
+                  onBeforeTaskExecute: () async {},
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      final center = tester.getCenter(find.byType(CustomScrollView));
+      final initialMax = controller.position.maxScrollExtent;
+      // Simulate a fine-grained smooth mouse wheel tick upward (1 px < 2 px
+      // attach tolerance), followed by an ordinary upward wheel scroll.
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: center, scrollDelta: const Offset(0, -1)),
+      );
+      await tester.pump();
+      final offsetAfterTinyWheel = controller.offset;
+      expect(offsetAfterTinyWheel, closeTo(initialMax - 1, 0.5));
+
+      setState(() {
+        streamingText = [
+          streamingText,
+          ...List.generate(
+            10,
+            (index) => '刚开始响应的第 ${index + 2} 行流式输出内容，确保产生明确高度增长。',
+          ),
+        ].join('\n');
+        messages = <ChatMessageModel>[
+          messages.first.copyWith(
+            content: <String, dynamic>{
+              'text': streamingText,
+              'id': 'wheel-turn-text',
+              'renderMarkdown': true,
+            },
+          ),
+          ...messages.skip(1),
+        ];
+      });
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.position.maxScrollExtent, greaterThan(initialMax + 40));
+      expect(
+        controller.offset,
+        closeTo(offsetAfterTinyWheel, 1),
+        reason: 'A 1 px upward pointer scroll must detach latest auto-follow.',
+      );
+
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(
+          position: center,
+          scrollDelta: const Offset(0, -180),
+        ),
+      );
+      await tester.pump();
+      final scrolledOffset = controller.offset;
+      final maxBeforeMoreStreaming = controller.position.maxScrollExtent;
+
+      setState(() {
+        streamingText = [
+          streamingText,
+          ...List.generate(
+            14,
+            (index) => '继续流式输出第 ${index + 1} 行，验证滚轮向上翻阅历史不会被拽回底部。',
+          ),
+        ].join('\n');
+        messages = <ChatMessageModel>[
+          messages.first.copyWith(
+            content: <String, dynamic>{
+              'text': streamingText,
+              'id': 'wheel-turn-text',
+              'renderMarkdown': true,
+            },
+          ),
+          ...messages.skip(1),
+        ];
+      });
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(
+        controller.position.maxScrollExtent,
+        greaterThan(maxBeforeMoreStreaming + 40),
+      );
+      expect(
+        controller.offset,
+        closeTo(scrolledOffset, 1),
+        reason: 'Subsequent streaming growth must not snap back after wheel up.',
+      );
+
+      // Scrolling back down to the bottom via mouse wheel re-enables following.
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(
+          position: center,
+          scrollDelta: const Offset(0, 2000),
+        ),
+      );
+      await tester.pump();
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+      final maxAfterReattach = controller.position.maxScrollExtent;
+
+      setState(() {
+        streamingText = [
+          streamingText,
+          ...List.generate(
+            14,
+            (index) => '滚回底部后继续流式输出第 ${index + 1} 行，应自动跟随最新消息。',
+          ),
+        ].join('\n');
+        messages = <ChatMessageModel>[
+          messages.first.copyWith(
+            content: <String, dynamic>{
+              'text': streamingText,
+              'id': 'wheel-turn-text',
+              'renderMarkdown': true,
+            },
+          ),
+          ...messages.skip(1),
+        ];
+      });
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(
+        controller.position.maxScrollExtent,
+        greaterThan(maxAfterReattach + 40),
+      );
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'macOS trackpad quick upward flick stays detached across ballistic coast and streaming growth',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      const taskId = 'active-trackpad-turn';
+      var messages = <ChatMessageModel>[
+        ChatMessageModel(
+          id: 'trackpad-turn-text',
+          type: 1,
+          user: 2,
+          content: const <String, dynamic>{
+            'text': '刚开始响应',
+            'id': 'trackpad-turn-text',
+            'renderMarkdown': true,
+          },
+          streamMeta: const <String, dynamic>{
+            'parentTaskId': taskId,
+            'kind': 'text_snapshot',
+            'seq': 1,
+            'isFinal': false,
+          },
+        ),
+        ..._buildSimpleAssistantMessages(18, prefix: '历史对话'),
+      ];
+      late StateSetter setState;
+
+      await tester.pumpWidget(
+        _buildLocalizedApp(
+          child: StatefulBuilder(
+            builder: (context, stateSetter) {
+              setState = stateSetter;
+              return SizedBox(
+                width: 480,
+                height: 520,
+                child: ChatMessageList(
+                  messages: List<ChatMessageModel>.unmodifiable(messages),
+                  activeAgentTurnIds: const <String>{taskId},
+                  useAcpPresentation: true,
+                  scrollController: controller,
+                  onBeforeTaskExecute: () async {},
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+
+      final initialMax = controller.position.maxScrollExtent;
+      expect(controller.offset, closeTo(initialMax, 1));
+
+      // Simulate a macOS trackpad two-finger flick upward (pan delta > 0
+      // scrolls toward older messages, releasing into ballistic coast).
+      await tester.trackpadFling(
+        find.byType(CustomScrollView),
+        const Offset(0, 24),
+        1000,
+      );
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      final coastedOffset = controller.offset;
+      expect(coastedOffset, lessThan(initialMax - 20));
+
+      setState(() {
+        messages = <ChatMessageModel>[
+          messages.first.copyWith(
+            content: <String, dynamic>{
+              'text': List.generate(
+                20,
+                (index) => '触控板轻滑后的持续流式输出第 ${index + 1} 行，确保产生明确高度增长。',
+              ).join('\n'),
+              'id': 'trackpad-turn-text',
+              'renderMarkdown': true,
+            },
+          ),
+          ...messages.skip(1),
+        ];
+      });
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.position.maxScrollExtent, greaterThan(initialMax + 80));
+      expect(controller.offset, closeTo(coastedOffset, 2));
+      expect(
+        controller.offset,
+        lessThan(controller.position.maxScrollExtent - 100),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'mid-turn thinking auto-collapse does not re-enable auto-follow after manual scroll up',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      const taskId = 'active-thinking-collapse-turn';
+      var messages = <ChatMessageModel>[
+        ChatMessageModel.cardMessage(
+          <String, dynamic>{
+            'type': 'deep_thinking',
+            'thinkingContent': List.generate(
+              24,
+              (index) => '正在思考第 ${index + 1} 行，撑高思考卡片用于测试收起时是否误吸底。',
+            ).join('\n'),
+            'stage': 1,
+            'isLoading': true,
+            'isCollapsible': true,
+            'taskID': taskId,
+            'cardId': 'thinking-1',
+          },
+          id: 'thinking-1',
+          streamMeta: const <String, dynamic>{
+            'parentTaskId': taskId,
+            'kind': 'thinking',
+            'seq': 1,
+            'isFinal': false,
+          },
+        ),
+        ..._buildSimpleAssistantMessages(16, prefix: '更早历史'),
+      ];
+      late StateSetter setState;
+
+      await tester.pumpWidget(
+        _buildLocalizedApp(
+          child: StatefulBuilder(
+            builder: (context, stateSetter) {
+              setState = stateSetter;
+              return SizedBox(
+                width: 480,
+                height: 520,
+                child: ChatMessageList(
+                  messages: List<ChatMessageModel>.unmodifiable(messages),
+                  activeAgentTurnIds: const <String>{taskId},
+                  useAcpPresentation: true,
+                  scrollController: controller,
+                  onBeforeTaskExecute: () async {},
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      // User manually scrolls up 90 px (less than the 210 px thinking card).
+      final center = tester.getCenter(find.byType(CustomScrollView));
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: center, scrollDelta: const Offset(0, -90)),
+      );
+      await tester.pump();
+      expect(controller.offset, lessThan(controller.position.maxScrollExtent));
+
+      // Thinking finishes and auto-collapses, temporarily clamping pixels to
+      // the shrunk maxScrollExtent.
+      setState(() {
+        messages = <ChatMessageModel>[
+          ChatMessageModel.cardMessage(
+            <String, dynamic>{
+              'type': 'deep_thinking',
+              'thinkingContent': List.generate(
+                24,
+                (index) => '正在思考第 ${index + 1} 行，撑高思考卡片用于测试收起时是否误吸底。',
+              ).join('\n'),
+              'stage': 4,
+              'isLoading': false,
+              'isCollapsible': true,
+              'taskID': taskId,
+              'cardId': 'thinking-1',
+            },
+            id: 'thinking-1',
+            streamMeta: const <String, dynamic>{
+              'parentTaskId': taskId,
+              'kind': 'thinking',
+              'seq': 2,
+              'isFinal': true,
+            },
+          ),
+          ...messages.skip(1),
+        ];
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      final offsetAfterCollapse = controller.offset;
+
+      // Agent continues streaming prose in the same active turn; the list must
+      // remain at the user's position instead of snapping back to latest.
+      setState(() {
+        messages = <ChatMessageModel>[
+          ChatMessageModel(
+            id: 'turn-prose-1',
+            type: 1,
+            user: 2,
+            content: <String, dynamic>{
+              'text': List.generate(
+                20,
+                (index) => '思考结束后继续输出的正文第 ${index + 1} 行内容。',
+              ).join('\n'),
+              'id': 'turn-prose-1',
+              'renderMarkdown': true,
+            },
+            streamMeta: const <String, dynamic>{
+              'parentTaskId': taskId,
+              'kind': 'text_snapshot',
+              'seq': 3,
+              'isFinal': false,
+            },
+          ),
+          ...messages,
+        ];
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(controller.offset, closeTo(offsetAfterCollapse, 1));
+      expect(
+        controller.offset,
+        lessThan(controller.position.maxScrollExtent - 60),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('latest message keeps comfortable bottom breathing room above viewport edge', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    const taskId = 'spacing-turn';
+    final messages = <ChatMessageModel>[
+      ChatMessageModel(
+        id: 'spacing-latest',
+        type: 1,
+        user: 2,
+        content: const <String, dynamic>{
+          'text': '最新一条回复内容',
+          'id': 'spacing-latest',
+        },
+        streamMeta: const <String, dynamic>{
+          'parentTaskId': taskId,
+          'kind': 'text_snapshot',
+          'seq': 1,
+          'isFinal': false,
+        },
+      ),
+      ..._buildSimpleAssistantMessages(14, prefix: '历史消息'),
+    ];
+
+    await tester.pumpWidget(
+      _buildLocalizedApp(
+        child: SizedBox(
+          width: 480,
+          height: 520,
+          child: ChatMessageList(
+            messages: messages,
+            activeAgentTurnIds: const <String>{taskId},
+            useAcpPresentation: true,
+            scrollController: controller,
+            onBeforeTaskExecute: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final listRect = tester.getRect(find.byType(ChatMessageList));
+    final latestRowRect = tester.getRect(
+      find.byKey(const ValueKey('chat-timeline-entry:agent-run-$taskId')),
+    );
+    expect(
+      listRect.bottom - latestRowRect.bottom,
+      greaterThanOrEqualTo(24.0),
+    );
   });
 }
 

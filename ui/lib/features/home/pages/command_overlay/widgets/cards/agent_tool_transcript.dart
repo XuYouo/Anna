@@ -67,15 +67,24 @@ class AgentToolDetailBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
+    final planEntries = extractAgentPlanEntries(cardData);
+    final planExplanation = extractAgentPlanExplanation(cardData);
     final transcript = buildAgentToolTranscript(cardData);
     final diffSummary = _resolveDiffSummary(cardData);
     final isDiffView = diffSummary?.files.isNotEmpty == true;
     final actions = _resolveAgentToolActions(cardData);
-    final copyText = _agentToolCopyText(
-      cardData,
-      transcript,
-      isDiffView: isDiffView,
-    );
+    final copyText = planEntries.isNotEmpty
+        ? [
+            if (planExplanation != null && planExplanation.isNotEmpty)
+              planExplanation,
+            for (final entry in planEntries)
+              '- [${entry['status'] == 'completed' ? 'x' : entry['status'] == 'in_progress' ? '~' : ' '}] ${entry['content'] ?? ''}',
+          ].join('\n')
+        : _agentToolCopyText(
+            cardData,
+            transcript,
+            isDiffView: isDiffView,
+          );
     final textStyle = TextStyle(
       color: palette.textPrimary,
       fontSize: transcript.isTerminal ? 13 : 14,
@@ -88,6 +97,95 @@ class AgentToolDetailBody extends StatelessWidget {
       transcript.outputText,
       textStyle,
     ).toPlainText();
+
+    if (planEntries.isNotEmpty) {
+      final isEnglish = LegacyTextLocalizer.isEnglish;
+      return SingleChildScrollView(
+        controller: scrollController,
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _AgentToolSectionLabel(
+                    label: isEnglish ? 'Plan steps' : '计划步骤',
+                  ),
+                ),
+                if (showCopyButton)
+                  OmniCircleButton(
+                    tooltip: isEnglish ? 'Copy details' : '复制详情',
+                    icon: LucideIcons.copy,
+                    size: 40,
+                    iconSize: 18,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    onPressed: copyText.isEmpty
+                        ? null
+                        : () => unawaited(_copyAgentToolDetails(copyText)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _AgentToolNeutralSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (planExplanation != null && planExplanation.isNotEmpty) ...[
+                    SelectableText(
+                      planExplanation,
+                      style: textStyle.copyWith(color: palette.textSecondary),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  for (var i = 0; i < planEntries.length; i++)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        bottom: i == planEntries.length - 1 ? 0 : 8,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Icon(
+                              switch (planEntries[i]['status']) {
+                                'completed' => LucideIcons.circleCheck,
+                                'in_progress' => LucideIcons.clock,
+                                'failed' => LucideIcons.circleX,
+                                'cancelled' => LucideIcons.circleMinus,
+                                _ => LucideIcons.circle,
+                              },
+                              size: 15,
+                              color: switch (planEntries[i]['status']) {
+                                'completed' =>
+                                  context.isDarkTheme
+                                      ? const Color(0xFF4CC38A)
+                                      : const Color(0xFF2F8F4E),
+                                'in_progress' => palette.accentPrimary,
+                                'failed' => AppColors.alertRed,
+                                _ => palette.textTertiary,
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SelectableText(
+                              (planEntries[i]['content'] ?? '').toString(),
+                              style: textStyle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return SingleChildScrollView(
       controller: scrollController,
@@ -359,6 +457,9 @@ IconData resolveAgentToolStatusIcon(String status, String toolType) {
   }
   if (toolType == 'mcp') {
     return LucideIcons.puzzle;
+  }
+  if (toolType == 'plan') {
+    return LucideIcons.listTodo;
   }
   if (status == 'pending') return LucideIcons.clock;
   return status == 'success' ? LucideIcons.circleCheck : LucideIcons.loader;

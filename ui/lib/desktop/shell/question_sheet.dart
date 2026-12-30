@@ -91,10 +91,12 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   String? error;
   bool submitted = false;
   DesktopQuestion get question => widget.request.question!;
-  bool get current => identical(
-    widget.runtime.lookup(widget.conversationId)?.permission,
-    widget.request,
-  );
+  bool get current =>
+      widget.runtime
+          .lookup(widget.conversationId)
+          ?.pendingPermissions
+          .contains(widget.request) ==
+      true;
 
   @override
   void initState() {

@@ -203,6 +203,174 @@ void main() {
     expect(runtime.sentPrompts, hasLength(1));
   });
 
+  test('子模型选项已失效时保留任务，删除子任务回到父会话', () async {
+    final worker = (await c.startRelated(
+      id,
+      kind: DesktopThreadKind.delegated,
+      reveal: false,
+      inherit: false,
+      childConfig: {'reasoning_effort': 'high'},
+    ))!;
+    await c.createConversation(cwd: dir.path, title: '别的工作');
+    c.selectConversation(worker, ensureOpen: false);
+    expect(await c.sendMessage(worker, '检查选项', delegatedLaunch: true), isFalse);
+    expect(c.openErrors[worker], contains('reasoning_effort'));
+    expect(c.draftFor(worker), '检查选项');
+    expect(runtime.sentPrompts, isEmpty);
+    await c.deleteConversation(worker);
+    expect(c.selectedConversationId, id);
+  });
+
+  test('委派到独立工作树时固定已提交内容、子模型及分支，原目录保留本地修改', () async {
+    final repo = await Directory('${dir.path}/project').create();
+    Future<String> git(List<String> args, {String? cwd}) async {
+      final output = await Process.run(
+        'git',
+        args,
+        workingDirectory: cwd ?? repo.path,
+        environment: const {
+          'GIT_CONFIG_GLOBAL': '/dev/null',
+          'GIT_CONFIG_NOSYSTEM': '1',
+        },
+      );
+      expect(output.exitCode, 0, reason: output.stderr.toString());
+      return output.stdout.toString().trim();
+    }
+
+    final source = File('${repo.path}/example.txt');
+    await git(['init', '-b', 'main']);
+    await source.writeAsString('committed');
+    await git(['add', 'example.txt']);
+    await git([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-m',
+      'fixture',
+    ]);
+    await source.writeAsString('uncommitted');
+    final parent = (await c.createConversation(cwd: repo.path))!;
+    runtime.autoRespond = false;
+    final primary = c.sendMessage(parent, '分开检查');
+    await sent(1);
+    c.confirmAgentAction = (owner, _, details) async =>
+        owner == parent && details.contains('HEAD');
+    final start = await c.runAgentTool(parent, 'delegate_task', {
+      'task': '检查已提交的实现',
+      'isolation': 'worktree',
+      'target': {'model': 'model-b'},
+    });
+    final worker = c.recordById(start['taskId'] as String)!;
+    await sent(2);
+    expect(worker.cwd, isNot(repo.path));
+    expect(worker.thread.branch, startsWith('omni-dispatch/'));
+    expect(
+      await git(['branch', '--show-current'], cwd: worker.cwd),
+      worker.thread.branch,
+    );
+    expect(await File('${worker.cwd}/example.txt').readAsString(), 'committed');
+    expect(await source.readAsString(), 'uncommitted');
+    expect(runtime.lookup(worker.id)?.currentModelId, 'model-b');
+    expect(runtime.lookup(parent)?.currentModelId, 'model-a');
+    runtime.finishTurn(worker.id, assistantText: '已检查');
+    final result = await c.runAgentTool(parent, 'task_wait', {
+      'taskId': worker.id,
+      'timeoutMs': 5000,
+    });
+    expect(result['result'], '已检查');
+    runtime.finishTurn(parent, assistantText: '已汇总');
+    await primary;
+    expect(runtime.sentPrompts, hasLength(2));
+  });
+
+  test('模型引用识别中文紧邻文本、引号和成对括号，忽略代码、文件和邮件', () async {
+    final provider = c.recordById(id)!.presetId;
+    c.saveModelPreferences(
+      provider,
+      c.modelPreferences(provider).copyWith(custom: {'org/demo[1m]'}),
+    );
+    final tagged = '@model-b:$provider';
+    final long = 'model:$provider/org/demo[1m]';
+    final prompt = '请交给$tagged检查，再请“$long”复核。($tagged)';
+    await c.sendMessage(id, prompt);
+    final sent = runtime.sentPrompts.single.$2;
+    expect(sent, contains('"model":"org/demo[1m]"'));
+    expect('"model":"model-b"'.allMatches(sent), hasLength(1));
+    expect(sent, endsWith(prompt));
+    const fences = '```';
+    final example =
+        'user@model-b @model-b.dart `$tagged` $fences\n$long\n$fences';
+    await c.sendMessage(id, example);
+    expect(runtime.sentPrompts.last.$2, example);
+  });
+
+  test('委派沿用当前模型速度，换模型或清空选项时不自动加速，尊重显式选择与已保存偏好', () async {
+    runtime.autoRespond = false;
+    void speed(String current) {
+      runtime.initialConfigOptions = [
+        {
+          'category': 'speed',
+          'id': 'fast-mode',
+          'currentValue': current,
+          'options': [
+            for (final v in ['off', 'fast', 'ultrafast', 'flex'])
+              {'value': v, 'name': v},
+          ],
+        },
+      ];
+    }
+
+    speed('fast');
+    final primary = c.sendMessage(id, '分配任务');
+    await sent(1);
+    c.confirmAgentAction = (owner, title, details) async => owner == id;
+    var count = 1;
+    Future<void> check(Map<String, dynamic> target, String expected) async {
+      final task = await c.runAgentTool(id, 'delegate_task', {
+        'task': '检查',
+        'target': target,
+      });
+      await sent(++count);
+      final child = task['taskId'] as String;
+      expect(
+        runtime.lookup(child)!.configOptions.single['currentValue'],
+        expected,
+      );
+      runtime.finishTurn(child, assistantText: '完成');
+      await c.runAgentTool(id, 'task_wait', {
+        'taskId': child,
+        'timeoutMs': 5000,
+      });
+    }
+
+    await check({'model': 'model-b'}, 'off');
+    await check({}, 'fast');
+    await check({'options': []}, 'off');
+    await check({
+      'model': 'model-b',
+      'options': {'fast-mode': 'ultrafast'},
+    }, 'ultrafast');
+    speed('flex');
+    await check({'model': 'model-b'}, 'flex');
+    final provider = c.recordById(id)!.presetId;
+    c.saveModelPreferences(
+      provider,
+      c
+          .modelPreferences(provider)
+          .copyWith(selected: 'model-b', values: {'fast-mode': 'ultrafast'}),
+    );
+    final caps = await c.runAgentTool(id, 'orchestrator_capabilities', {});
+    final active = (caps['providers'] as List).singleWhere((p) => p['current']);
+    final models = active['models'] as List;
+    final model = models.singleWhere((m) => m['id'] == 'model-b');
+    expect(model['options'].single['default'], 'ultrafast');
+    await check({'model': 'model-b'}, 'ultrafast');
+    runtime.finishTurn(id);
+    await primary;
+  });
+
   test('父任务可向同一子智能体排队补充、等待回复和取消，不能跨会话引用', () async {
     runtime.autoRespond = false;
     final primary = c.sendMessage(id, '分配任务');
@@ -263,6 +431,242 @@ void main() {
     runtime.finishTurn(other, assistantText: '完成');
     await Future.wait([primary, unrelated]);
     await expectLater(tool('task_status', args), throwsStateError);
+  });
+
+  test('同一委派请求并发重入和后续重复查询都只执行一次，异步结果不抢占父轮', () async {
+    runtime.autoRespond = false;
+    final primary = c.sendMessage(id, '分配任务');
+    await sent(1);
+    c.setDraft(id, '不要覆盖');
+    final approved = Completer<bool>();
+    var count = 0;
+    c.confirmAgentAction = (owner, title, details) async {
+      count++;
+      return approved.future;
+    };
+    final args = {
+      'task': '检查',
+      'clientRequestId': 'check-1',
+      'role': 'review',
+      'target': jsonEncode({
+        'providerInstanceId': c.recordById(id)!.presetId,
+        'options': {},
+      }),
+    };
+    final first = c.runAgentTool(id, 'delegate_task', args);
+    final second = c.runAgentTool(id, 'delegate_task', args);
+    approved.complete(true);
+    final result = await first;
+    final target = result['taskId'] as String;
+    expect((await second)['taskId'], target);
+    expect((await c.runAgentTool(id, 'delegate_task', args))['taskId'], target);
+    expect(count, 1);
+    await sent(2);
+    expect(runtime.sentPrompts.last, (target, 'Role: review\n\n检查'));
+    expect(c.recordById(target)!.thread.parentTurns, [
+      runtime.lookup(id)!.activePromptId,
+    ]);
+    c.setConversationArchived(id, true);
+    expect(c.recordById(id)!.archived, isFalse);
+    expect(await c.removeProject(dir.path), isFalse);
+    expect(c.childrenOf(id).single.id, target);
+    runtime.finishTurn(target, assistantText: '子任务结果');
+    await c.drainBackgroundTasks();
+    expect(runtime.sentPrompts, hasLength(2));
+    runtime.finishTurn(id, assistantText: '先完成别的工作');
+    await primary;
+    await sent(3);
+    expect(runtime.sentPrompts.last.$1, id);
+    expect(runtime.sentPrompts.last.$2, contains('子任务结果'));
+    expect(c.draftFor(id), '不要覆盖');
+    runtime.finishTurn(id, assistantText: '总结');
+    await c.drainBackgroundTasks();
+    expect(c.hasActiveSubagents(id), isFalse);
+    expect(c.childrenOf(id), hasLength(1));
+    c.setConversationArchived(id, true);
+    expect(c.recordById(id)!.archived, isTrue);
+  });
+
+  test('孙任务完成只唤醒直接上级，上级提交最终答复后再唤醒根会话', () async {
+    runtime.autoRespond = false;
+    c.confirmAgentAction = (_, _, _) async => true;
+    final primary = c.sendMessage(id, '拆分');
+    await sent(1);
+    final worker =
+        (await c.runAgentTool(id, 'delegate_task', {'task': '检查'}))['taskId']
+            as String;
+    await sent(2);
+    final leaf =
+        (await c.runAgentTool(worker, 'delegate_task', {
+              'task': '复核',
+            }))['taskId']
+            as String;
+    await sent(3);
+    runtime.finishTurn(worker, assistantText: '等待复核');
+    await Future<void>.delayed(Duration.zero);
+    final interim = await c.runAgentTool(id, 'task_status', {'taskId': worker});
+    expect(interim['workState'], 'waiting_for_children');
+    expect(interim['result'], isNull);
+    runtime.finishTurn(id, assistantText: '等待检查');
+    await primary;
+    runtime.finishTurn(leaf, assistantText: '复核结果');
+    await sent(4);
+    expect(runtime.sentPrompts.last.$1, worker);
+    expect(runtime.sentPrompts.last.$2, contains('复核结果'));
+    runtime.finishTurn(worker, assistantText: '最终报告');
+    await sent(5);
+    expect(runtime.sentPrompts.last.$1, id);
+    expect(runtime.sentPrompts.last.$2, contains('最终报告'));
+    expect(runtime.sentPrompts.last.$2, isNot(contains('等待复核')));
+    runtime.finishTurn(id, assistantText: '已接收');
+    await c.drainBackgroundTasks();
+    expect(c.hasActiveSubagents(id), isFalse);
+  });
+
+  test('取消时移除父任务的待发追加指令，保留用户手动排队的消息', () async {
+    runtime.autoRespond = false;
+    c.confirmAgentAction = (_, _, _) async => true;
+    final primary = c.sendMessage(id, '拆分');
+    await sent(1);
+    final worker =
+        (await c.runAgentTool(id, 'delegate_task', {'task': '检查'}))['taskId']
+            as String;
+    await sent(2);
+    await c.runAgentTool(id, 'task_send', {
+      'taskId': worker,
+      'message': '追加检查',
+    });
+    await c.queueMessage(worker, '手动排队');
+    await c.cancel(id);
+    await primary;
+    await c.drainBackgroundTasks();
+    expect(c.queuedFor(worker).map((p) => p.text), ['手动排队']);
+    expect(c.queuePaused(worker), isTrue);
+    expect(runtime.sentPrompts, hasLength(2));
+  });
+
+  test('等待超时不会停子任务，审批中提前返回，主动读取后不会再发结果', () async {
+    runtime.autoRespond = false;
+    c.confirmAgentAction = (_, _, _) async => true;
+    final primary = c.sendMessage(id, '等待');
+    await sent(1);
+    final start = await c.runAgentTool(id, 'delegate_task', {
+      'task': '查阅',
+      'mode': 'wait',
+      'timeoutMs': 100,
+    });
+    expect(start['waitTimedOut'], isTrue);
+    final target = start['taskId'] as String;
+    final args = {'taskId': target};
+    final wait = c.runAgentTool(id, 'task_wait', args);
+    runtime.emitPendingPermission(target, options: const []);
+    expect((await wait)['pendingApproval'], isNotNull);
+    (runtime.lookup(target)! as FakeDesktopSession).permission = null;
+    runtime.finishTurn(target, assistantText: '查阅结果');
+    await c.drainBackgroundTasks();
+    final result = await c.runAgentTool(id, 'task_status', args);
+    expect(result['workState'], 'result_available');
+    expect(result['result'], '查阅结果');
+    expect(
+      jsonEncode(await c.runAgentTool(id, 'task_read', args)),
+      contains('查阅结果'),
+    );
+    runtime.finishTurn(id, assistantText: '完成');
+    await primary;
+    await c.drainBackgroundTasks();
+    expect(runtime.sentPrompts, hasLength(2));
+  });
+
+  test('跨层委派遵守权限上限，停止父任务时递归取消，拒绝未知模型与远端', () async {
+    runtime.autoRespond = false;
+    c.confirmAgentAction = (_, _, _) async => true;
+    final primary = c.sendMessage(id, '父任务');
+    await sent(1);
+    final capabilities = await c.runAgentTool(
+      id,
+      'orchestrator_capabilities',
+      {},
+    );
+    expect(capabilities['providers'], isNotEmpty);
+    for (final field in [
+      {'isolation': 'invalid'},
+      {'mode': 'invalid'},
+      {'runtimeMode': 'full-access'},
+      {
+        'target': {'environmentId': 'missing'},
+      },
+      {
+        'target': {'model': 'hidden'},
+      },
+      {
+        'target': {
+          'options': {'mode': 'yolo'},
+        },
+      },
+    ]) {
+      await expectLater(
+        c.runAgentTool(id, 'delegate_task', {'task': '失败', ...field}),
+        throwsA(anything),
+      );
+    }
+    expect(c.childrenOf(id), isEmpty);
+    final worker =
+        (await c.runAgentTool(id, 'delegate_task', {'task': '子任务'}))['taskId']
+            as String;
+    await sent(2);
+    final nested =
+        (await c.runAgentTool(worker, 'delegate_task', {
+              'task': '孙任务',
+            }))['taskId']
+            as String;
+    await sent(3);
+    expect(c.delegatedDescendants(id).map((c) => c.id), [worker, nested]);
+    c.setPermissionPolicy(nested, DesktopPermissionPolicy.allow);
+    expect(c.recordById(nested)!.permissionPolicy, DesktopPermissionPolicy.ask);
+    final waiting = c.runAgentTool(id, 'task_wait', {'taskId': worker});
+    final check = expectLater(waiting, throwsStateError);
+    await c.cancel(id);
+    await check;
+    await primary;
+    await c.drainBackgroundTasks();
+    expect(runtime.canceledIds, unorderedEquals([id, worker, nested]));
+    expect(runtime.sentPrompts, hasLength(3));
+  });
+
+  test('父级收紧权限会覆盖已归档的后代、活动连接及重新打开的会话', () async {
+    c.setPermissionPolicy(id, DesktopPermissionPolicy.allow);
+    Future<String> worker(String owner) async => (await c.startRelated(
+      owner,
+      kind: DesktopThreadKind.delegated,
+      childPolicy: DesktopPermissionPolicy.allow,
+      reveal: false,
+    ))!;
+    final child = await worker(id);
+    final leaf = await worker(child);
+    await c.ensureSessionOpen(leaf);
+    expect(
+      runtime.lookup(leaf)!.permissionPolicy,
+      DesktopPermissionPolicy.allow,
+    );
+    c.setConversationArchived(leaf, true);
+    c.setConversationArchived(child, true);
+    expect(c.childrenOf(id), isEmpty);
+    c.setPermissionPolicy(id, DesktopPermissionPolicy.edits);
+    expect(c.recordById(leaf)!.permissionPolicy, DesktopPermissionPolicy.edits);
+    expect(
+      runtime.lookup(leaf)!.permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+    await stop();
+    await start();
+    c.setConversationArchived(child, false);
+    c.setConversationArchived(leaf, false);
+    c.setPermissionPolicy(id, DesktopPermissionPolicy.allow);
+    expect(
+      c.recordById(child)!.permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+    expect(c.recordById(leaf)!.permissionPolicy, DesktopPermissionPolicy.edits);
   });
 
   test('迟到的用户批准无法在另一个运行轮启动子任务', () async {

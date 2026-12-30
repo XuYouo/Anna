@@ -180,6 +180,21 @@ class ChatConversationRuntimeState {
   String? currentAcpModeId;
   Map<String, dynamic> acpSessionInfo = <String, dynamic>{};
 
+  /// Native children are addressed on this connection, never by looking up a
+  /// similarly named session in another conversation.
+  final Map<String, AcpSubagentSession> acpSubagents = {};
+  final Map<(String, String), AcpSessionMessage> acpSessionMessages = {};
+  int acpSubagentRevision = 0;
+
+  void clearAcpSubagents() {
+    for (final child in acpSubagents.values) {
+      child.transcript.dispose();
+    }
+    acpSubagents.clear();
+    acpSessionMessages.clear();
+    acpSubagentRevision = 0;
+  }
+
   /// Preserve extension updates that the current UI does not understand yet.
   /// They remain session-scoped and are cleared with this conversation runtime.
   final List<Map<String, dynamic>> acpExtensionUpdates =
@@ -295,6 +310,7 @@ class ChatConversationRuntimeState {
   }
 
   void dispose() {
+    clearAcpSubagents();
     _streamingTextBatches.clear();
     agentEntrySequences.clear();
     agentEntryStartTimes.clear();

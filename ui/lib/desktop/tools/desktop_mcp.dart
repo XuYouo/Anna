@@ -14,6 +14,19 @@ typedef DesktopToolHandler = Future<Map<String, dynamic>> Function(
 /// negotiated session receives its grant. The SDK owns the MCP wire format,
 /// initialization, input validation and all tool responses.
 class DesktopMcpHost {
+  static const delegationInstructions =
+      'When delegating work to the same provider within its limits, prefer native '
+      'spawn_agent and wait, or Agent with run_in_background=false if available. '
+      'For another ACP provider, explicit model settings, background work, extra slots, '
+      'linked computers or a separate checkout, call orchestrator_capabilities once '
+      'and use delegate_task with exact targets and target.options. Load deferred '
+      'tools with tool search if needed. Start async delegates before blocking calls. '
+      'Report unavailable targets '
+      'instead of substituting a different provider. Pass isolation=worktree for a new '
+      'checkout. Async tasks report back automatically. Use mode=wait if blocked and '
+      'task_send for a follow-up on the same task. Cancel unwanted delegates with '
+      'task_cancel. Do not poll. A delegated worker should do its own work unless '
+      'explicitly instructed to delegate further.';
   DesktopMcpHost(this._invoke);
   final DesktopToolHandler _invoke;
   HttpServer? _listener;
@@ -30,7 +43,16 @@ class DesktopMcpHost {
     return base64Url.encode(List<int>.generate(32, (_) => rng.nextInt(256)));
   }
 
-  Future<Map<String, dynamic>> open() async {
+  static String? get bundledStdioCommand {
+    final contents = File(Platform.resolvedExecutable).parent.parent;
+    final helper = File('${contents.path}/Helpers/omni-mcp-stdio');
+    return helper.existsSync() ? helper.path : null;
+  }
+
+  Future<Map<String, dynamic>> open({
+    String? stdioCommand,
+    void Function(String)? redact,
+  }) async {
     if (_closed || _listener != null) throw StateError('工具服务已关闭或已启动');
     final listener = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     if (_closed) {
@@ -43,6 +65,18 @@ class DesktopMcpHost {
       (request) => unawaited(_handle(request)),
       onError: (Object _) {},
     );
+    redact?.call(_grant);
+    if (stdioCommand != null) {
+      return {
+        'name': 'omni',
+        'command': stdioCommand,
+        'args': const <String>[],
+        'env': [
+          {'name': 'OMNI_MCP_PORT', 'value': '${listener.port}'},
+          {'name': 'OMNI_MCP_GRANT', 'value': _grant},
+        ],
+      };
+    }
     return {
       'type': 'http',
       'name': 'omni',
@@ -139,7 +173,10 @@ class DesktopMcpHost {
   mcp.McpServer _server() {
     final server = mcp.McpServer(
       const mcp.Implementation(name: 'omni', version: '1.0.0'),
-      options: const mcp.McpServerOptions(protocol: mcp.McpProtocol.stable),
+      options: const mcp.McpServerOptions(
+        protocol: mcp.McpProtocol.stable,
+        instructions: delegationInstructions,
+      ),
     );
     void tool(
       String name,
@@ -206,17 +243,101 @@ class DesktopMcpHost {
     );
     tool(
       'list_agents',
-      'List configured local AI providers and the current conversation’s own child tasks.',
+      'List available local providers and this conversation’s child tasks. '
+          'A readOnly child is native. Use its provider’s tools for follow-ups.',
       {},
       const [],
       readOnly: true,
     );
     tool(
+      'orchestrator_capabilities',
+      'Discover installed ACP agents, exact providerInstanceId and model IDs, '
+          'supported option IDs and values for delegate_task. Search by model or provider. '
+          'For an explicitly requested linked computer, select its environmentId to see remote providers.',
+      {
+        'search': mcp.JsonSchema.string(),
+        'refresh': mcp.JsonSchema.boolean(),
+        'environmentId': mcp.JsonSchema.string(),
+      },
+      const [],
+      readOnly: true,
+    );
+    final waitOptions = {
+      'mode': mcp.JsonSchema.string(enumValues: ['async', 'wait']),
+      'timeoutMs': mcp.JsonSchema.integer(minimum: 100, maximum: 45000),
+    };
+    tool(
       'delegate_task',
-      'Start a parallel subagent for this project. Returns its taskId immediately. Shared uses the current directory. Worktree starts from committed HEAD. No prior messages by default.',
+      'Delegate a self-contained task to a separate interactive ACP thread. '
+          'For a requested provider/model use the exact target from orchestrator_capabilities. '
+          'For provider-native helpers prefer your own native subagent tools. '
+          'Async (default) returns immediately and delivers a result when done. '
+          'Use wait only if blocked (up to 45 seconds, stops for questions or approval). '
+          'Do not poll or start a replacement on timeout. Share the checkout by default. '
+          'Worktree starts from committed HEAD. No history by default. '
+          'Child agents should only delegate further when explicitly asked.',
       {
         'task': task,
         'title': title,
+        ...waitOptions,
+        'role': mcp.JsonSchema.string(
+          enumValues: [
+            'implementation',
+            'research',
+            'review',
+            'design',
+            'test',
+            'general',
+          ],
+        ),
+        'clientRequestId': mcp.JsonSchema.string(
+          description: 'Stable ID to deduplicate one request.',
+        ),
+        'runtimeMode': mcp.JsonSchema.string(
+          enumValues: [
+            'inherit',
+            'approval-required',
+            'auto-accept-edits',
+            'full-access',
+          ],
+        ),
+        'interactionMode': mcp.JsonSchema.string(
+          enumValues: ['inherit', 'default', 'plan'],
+        ),
+        'target': mcp.JsonSchema.fromJson({
+          'anyOf': [
+            {
+              'type': 'object',
+              'properties': {
+                'providerInstanceId': {'type': 'string'},
+                'environmentId': {'type': 'string'},
+                'projectId': {'type': 'string'},
+                'driverKind': {'type': 'string'},
+                'model': {'type': 'string'},
+                'options': {
+                  'anyOf': [
+                    {
+                      'type': 'object',
+                      'additionalProperties': {'type': 'string'},
+                    },
+                    {
+                      'type': 'array',
+                      'items': {
+                        'type': 'object',
+                        'properties': {
+                          'id': {'type': 'string'},
+                          'value': {'type': 'string'},
+                        },
+                        'required': ['id', 'value'],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            {'type': 'string', 'description': 'JSON-encoded target object.'},
+          ],
+        }),
         'provider': mcp.JsonSchema.string(
           description: 'Optional provider ID from list_agents.',
         ),
@@ -230,10 +351,9 @@ class DesktopMcpHost {
     );
     tool(
       'task_status',
-      'Read one child’s state and final answer when available.',
+      'Read your child task and mark its result as delivered when available. Do not poll.',
       {'taskId': taskId},
       ['taskId'],
-      readOnly: true,
     );
     tool(
       'task_wait',
@@ -243,18 +363,52 @@ class DesktopMcpHost {
         'timeoutMs': mcp.JsonSchema.integer(minimum: 100, maximum: 45000),
       },
       ['taskId'],
-      readOnly: true,
     );
     tool(
       'task_send',
-      'Send a follow-up to the same child, queued if busy.',
-      {'taskId': taskId, 'message': task},
+      'Send a follow-up to the same delegated child, queued if busy. '
+          'For a blocking question, use pending_request first.',
+      {'taskId': taskId, 'message': task, ...waitOptions},
       ['taskId', 'message'],
     );
     tool(
+      'task_read',
+      'Read visible messages of your own child from list_agents, including native children. '
+          'Use before or itemId and offset to continue.',
+      {
+        'taskId': taskId,
+        'before': mcp.JsonSchema.string(),
+        'itemId': mcp.JsonSchema.string(),
+        'limit': mcp.JsonSchema.integer(minimum: 1, maximum: 12),
+        'offset': mcp.JsonSchema.integer(minimum: 0),
+      },
+      ['taskId'],
+      readOnly: true,
+    );
+    tool(
+      'pending_request',
+      'Read a delegated task’s blocking questions. With user confirmation, respond to '
+          'one question only if its answer follows from the user’s instructions. Never '
+          'guess answers or request secrets. Tool approvals are handled by the user.',
+      {
+        'taskId': taskId,
+        'action': mcp.JsonSchema.string(enumValues: ['read', 'respond']),
+        'requestId': mcp.JsonSchema.string(),
+        'answers': mcp.JsonSchema.fromJson({
+          'type': 'object',
+          'additionalProperties': true,
+        }),
+      },
+      ['taskId', 'action'],
+    );
+    tool(
       'task_cancel',
-      'Cancel a child task and pause its pending prompts.',
-      {'taskId': taskId},
+      'Cancel a delegated task, its queued follow-ups and active descendants.',
+      {
+        'taskId': taskId,
+        'reason': mcp.JsonSchema.string(),
+        'clientRequestId': mcp.JsonSchema.string(),
+      },
       ['taskId'],
     );
     tool(

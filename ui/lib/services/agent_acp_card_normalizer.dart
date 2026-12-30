@@ -20,16 +20,19 @@ class AgentAcpCardNormalizer {
     }
 
     final compaction = isAgentCompactionTool(card);
+    if (!compaction &&
+        (_isPlanType(type) ||
+            (type == 'agent_tool_summary' &&
+                (_string(card['toolType']).trim().toLowerCase() == 'plan' ||
+                    _string(card['toolName']).trim().toLowerCase() ==
+                        'plan')) ||
+            isAgentStepsPlanCard(card))) {
+      return _normalizePlan(card);
+    }
+
     if (_isToolType(type) || (type == 'agent_tool_summary' && compaction)) {
       if (compaction) card['toolType'] = 'compaction';
       return _normalizeTool(card, type: type);
-    }
-
-    if (_isPlanType(type) ||
-        (type == 'agent_tool_summary' &&
-            (_string(card['toolType']).trim().toLowerCase() == 'plan' ||
-                _string(card['toolName']).trim().toLowerCase() == 'plan'))) {
-      return _normalizePlan(card);
     }
 
     return card;
@@ -68,20 +71,11 @@ class AgentAcpCardNormalizer {
     final text = _string(
       card['summary'] ?? card['progress'] ?? card['text'],
     ).trim();
-    final structuredEntries = _planEntries(
-      card['planEntries'] ?? card['entries'],
-    );
-    final nestedPlanEntries = card['plan'] is Map
-        ? _planEntries((card['plan'] as Map)['entries'])
-        : const <Map<String, dynamic>>[];
+    final structuredEntries = extractAgentPlanEntries(card);
     final planValue = structuredEntries.isNotEmpty
-        ? card['entries']
-        : nestedPlanEntries.isNotEmpty
-        ? (card['plan'] as Map)['entries']
-        : card['plan'];
-    var entries = structuredEntries.isNotEmpty
         ? structuredEntries
-        : nestedPlanEntries;
+        : card['plan'];
+    var entries = structuredEntries;
     final planText = text.isNotEmpty ? text : _planText(planValue);
     // ACP v2 permits a markdown plan payload instead of a structured entries
     // array. Parse only explicit task-list rows so prose headings are not

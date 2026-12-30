@@ -114,8 +114,8 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
       SnackBar(
         content: Text(
           _text(
-            '配对信息已复制，请在手机 App 中粘贴或扫码',
-            'Pairing info copied. Paste it in the phone app or scan the code there',
+            '配对信息已复制，可粘贴到手机或另一台电脑',
+            'Pairing info copied. Paste it on your phone or another computer.',
           ),
         ),
       ),

@@ -145,10 +145,14 @@ class _ChatMessageListState extends State<ChatMessageList> {
   bool _stickToBottomScheduled = false;
   bool _autoStickToLatest = true;
   bool _outerScrollWasUserDriven = false;
+  ScrollDirection _lastUserScrollDirection = ScrollDirection.idle;
+  bool _isProgrammaticStickToLatest = false;
+  bool _isNavigatorJumping = false;
   bool _isAutoLoadingHistory = false;
   static const double _latestEdgeTolerance = 48.0;
   static const double _manualLatestAttachTolerance = 2.0;
   static const double _historyLoadTriggerExtent = 180.0;
+  static const double _latestBottomContentPadding = 24.0;
   ObservableChatMessageList? _observableMessages;
   List<AgentRunTimelineEntry>? _timelineEntriesCache;
   ObservableChatMessageList? _timelineCacheSource;
@@ -185,15 +189,17 @@ class _ChatMessageListState extends State<ChatMessageList> {
     if (scrollControllerChanged) {
       _historyAnchorEntryKey = null;
       _navigatorJumpSerial++;
+      _isNavigatorJumping = false;
       _autoStickToLatest = true;
       _outerScrollWasUserDriven = false;
+      _lastUserScrollDirection = ScrollDirection.idle;
       _scheduleStickToLatest();
       return;
     }
     if (_autoStickToLatest) {
       return;
     }
-    if (_isNearLatest(null, _manualLatestAttachTolerance)) {
+    if (_fitsWithinViewportWithoutOverflow()) {
       _autoStickToLatest = true;
     }
   }
@@ -241,6 +247,53 @@ class _ChatMessageListState extends State<ChatMessageList> {
     return (metrics.pixels - _latestOffset(metrics)).abs();
   }
 
+  bool _fitsWithinViewportWithoutOverflow() {
+    final positions = _attachedPositions();
+    if (positions.isEmpty) {
+      return false;
+    }
+    return positions.every(
+      (position) =>
+          (position.maxScrollExtent - position.minScrollExtent).abs() <=
+          _manualLatestAttachTolerance,
+    );
+  }
+
+  bool _isDirectionAwayFromLatest(
+    ScrollDirection direction,
+    AxisDirection axisDirection,
+  ) {
+    return switch (axisDirection) {
+      AxisDirection.down ||
+      AxisDirection.right => direction == ScrollDirection.forward,
+      AxisDirection.up ||
+      AxisDirection.left => direction == ScrollDirection.reverse,
+    };
+  }
+
+  bool _isDeltaAwayFromLatest(
+    double? scrollDelta,
+    AxisDirection axisDirection,
+  ) {
+    if (scrollDelta == null || scrollDelta == 0.0) {
+      return false;
+    }
+    return switch (axisDirection) {
+      AxisDirection.down || AxisDirection.right => scrollDelta < 0.0,
+      AxisDirection.up || AxisDirection.left => scrollDelta > 0.0,
+    };
+  }
+
+  bool _isDeltaTowardLatest(double? scrollDelta, AxisDirection axisDirection) {
+    if (scrollDelta == null || scrollDelta == 0.0) {
+      return false;
+    }
+    return switch (axisDirection) {
+      AxisDirection.down || AxisDirection.right => scrollDelta > 0.0,
+      AxisDirection.up || AxisDirection.left => scrollDelta < 0.0,
+    };
+  }
+
   void _scheduleStickToBottom() => _scheduleStickToLatest();
 
   void _scheduleStickToLatest() {
@@ -264,12 +317,17 @@ class _ChatMessageListState extends State<ChatMessageList> {
       if (!_autoStickToLatest) {
         return;
       }
-      for (final position in positions) {
-        final target = _latestOffset(position);
-        if ((target - position.pixels).abs() < 0.5) {
-          continue;
+      _isProgrammaticStickToLatest = true;
+      try {
+        for (final position in positions) {
+          final target = _latestOffset(position);
+          if ((target - position.pixels).abs() < 0.5) {
+            continue;
+          }
+          position.jumpTo(target);
         }
-        position.jumpTo(target);
+      } finally {
+        _isProgrammaticStickToLatest = false;
       }
     });
   }
@@ -297,12 +355,12 @@ class _ChatMessageListState extends State<ChatMessageList> {
     if (_observableMessages?.lastMutationKind ==
         ChatMessageListMutationKind.content) {
       // Content-only rows rebuild through their item notifier, so
-      // didUpdateWidget never gets a chance to restore latest-edge following.
-      // This matters when an async link preview grows after the usage footer
-      // was already visible: a list that is exactly back at the latest edge
-      // must reattach before the new layout pushes that footer out of view.
+      // didUpdateWidget never gets a chance to restore latest-edge following
+      // when the entire list fits in the viewport or an idle message settles.
       if (!_autoStickToLatest &&
-          _isNearLatest(null, _manualLatestAttachTolerance)) {
+          (_fitsWithinViewportWithoutOverflow() ||
+              (widget.activeAgentTurnIds.isEmpty &&
+                  _isNearLatest(null, _manualLatestAttachTolerance)))) {
         _autoStickToLatest = true;
       }
       _scheduleStickToLatest();
@@ -314,6 +372,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
   void _handleParentScrollHandoff() {
     _autoStickToLatest = false;
     _outerScrollWasUserDriven = false;
+    _lastUserScrollDirection = ScrollDirection.idle;
   }
 
   double _distanceToOldest(ScrollMetrics metrics) {
@@ -359,26 +418,85 @@ class _ChatMessageListState extends State<ChatMessageList> {
       _maybeLoadOlderMessages(notification.metrics);
     }
 
-    final isUserDrivenUpdate =
+    if (_isProgrammaticStickToLatest) {
+      return false;
+    }
+
+    if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle) {
+        _outerScrollWasUserDriven = true;
+        _lastUserScrollDirection = notification.direction;
+        _navigatorJumpUserInterrupted = true;
+        if (_isDirectionAwayFromLatest(
+          notification.direction,
+          notification.metrics.axisDirection,
+        )) {
+          _autoStickToLatest = false;
+        }
+      }
+      return false;
+    }
+
+    final hasDragDetails =
         (notification is ScrollUpdateNotification &&
             notification.dragDetails != null) ||
         (notification is OverscrollNotification &&
             notification.dragDetails != null);
-    if (isUserDrivenUpdate) {
+    if (hasDragDetails) {
       _outerScrollWasUserDriven = true;
       _navigatorJumpUserInterrupted = true;
-      if (_distanceToLatest(notification.metrics) >
+      if (notification is ScrollUpdateNotification &&
+          _isDeltaAwayFromLatest(
+            notification.scrollDelta,
+            notification.metrics.axisDirection,
+          )) {
+        _autoStickToLatest = false;
+      } else if (_distanceToLatest(notification.metrics) >
           _manualLatestAttachTolerance) {
         _autoStickToLatest = false;
       }
       return false;
     }
-    if (notification is ScrollEndNotification) {
-      if (_outerScrollWasUserDriven &&
+
+    if (notification is ScrollUpdateNotification) {
+      final movedAwayFromLatest = _isDeltaAwayFromLatest(
+        notification.scrollDelta,
+        notification.metrics.axisDirection,
+      );
+      final movedTowardLatest = _isDeltaTowardLatest(
+        notification.scrollDelta,
+        notification.metrics.axisDirection,
+      );
+      if (movedAwayFromLatest ||
+          (_outerScrollWasUserDriven &&
+              _distanceToLatest(notification.metrics) >
+                  _manualLatestAttachTolerance)) {
+        _autoStickToLatest = false;
+      } else if (!_isNavigatorJumping &&
+          movedTowardLatest &&
           _isNearLatest(notification.metrics, _manualLatestAttachTolerance)) {
         _autoStickToLatest = true;
       }
+      return false;
+    }
+
+    if (notification is ScrollEndNotification) {
+      if (_outerScrollWasUserDriven) {
+        final nearLatest = _isNearLatest(
+          notification.metrics,
+          _manualLatestAttachTolerance,
+        );
+        if (!nearLatest) {
+          _autoStickToLatest = false;
+        } else if (!_isDirectionAwayFromLatest(
+          _lastUserScrollDirection,
+          notification.metrics.axisDirection,
+        )) {
+          _autoStickToLatest = true;
+        }
+      }
       _outerScrollWasUserDriven = false;
+      _lastUserScrollDirection = ScrollDirection.idle;
     }
     return false;
   }
@@ -414,9 +532,11 @@ class _ChatMessageListState extends State<ChatMessageList> {
     }
     final jumpSerial = ++_navigatorJumpSerial;
     _navigatorJumpUserInterrupted = false;
+    _isNavigatorJumping = true;
     // 关闭自动吸底，避免流式更新在跳转后把视口拽回底部。
     _autoStickToLatest = false;
     _outerScrollWasUserDriven = false;
+    _lastUserScrollDirection = ScrollDirection.idle;
 
     bool cancelled() =>
         !mounted ||
@@ -424,94 +544,100 @@ class _ChatMessageListState extends State<ChatMessageList> {
         jumpSerial != _navigatorJumpSerial ||
         !widget.scrollController.hasClients;
 
-    Future<bool> settleOn(BuildContext targetContext) async {
-      await Scrollable.ensureVisible(
-        targetContext,
-        alignment: _kJumpAlignment,
-        duration: const Duration(milliseconds: 340),
-        curve: _kJumpSettleCurve,
-      );
-      // 落点校验：流式内容撑高行等布局变化可能打断 ensureVisible，
-      // 导致动画停在半路，补一次短修正。
-      if (!cancelled()) {
-        await WidgetsBinding.instance.endOfFrame;
-        final verifyContext = _entryRowKeys[entryKey]?.currentContext;
-        if (!cancelled() && verifyContext != null && verifyContext.mounted) {
-          await Scrollable.ensureVisible(
-            verifyContext,
-            alignment: _kJumpAlignment,
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOutCubic,
+    try {
+      Future<bool> settleOn(BuildContext targetContext) async {
+        await Scrollable.ensureVisible(
+          targetContext,
+          alignment: _kJumpAlignment,
+          duration: const Duration(milliseconds: 340),
+          curve: _kJumpSettleCurve,
+        );
+        // 落点校验：流式内容撑高行等布局变化可能打断 ensureVisible，
+        // 导致动画停在半路，补一次短修正。
+        if (!cancelled()) {
+          await WidgetsBinding.instance.endOfFrame;
+          final verifyContext = _entryRowKeys[entryKey]?.currentContext;
+          if (!cancelled() && verifyContext != null && verifyContext.mounted) {
+            await Scrollable.ensureVisible(
+              verifyContext,
+              alignment: _kJumpAlignment,
+              duration: const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
+        // 跳到最新消息附近时恢复自动吸底，让后续流式输出继续跟随。
+        if (jumpSerial == _navigatorJumpSerial &&
+            !_navigatorJumpUserInterrupted &&
+            _isNearLatest(null, _latestEdgeTolerance)) {
+          _autoStickToLatest = true;
+        }
+        return true;
+      }
+
+      for (var attempt = 0; attempt < 10; attempt++) {
+        if (cancelled()) {
+          return false;
+        }
+        final targetContext = _entryRowKeys[entryKey]?.currentContext;
+        if (targetContext != null && targetContext.mounted) {
+          return await settleOn(targetContext);
+        }
+        final entries = _resolveTimelineEntries(
+          _observableMessages ?? widget.messages,
+        );
+        final dataIndex = entries.indexWhere((entry) => entry.key == entryKey);
+        if (dataIndex == -1 || entries.isEmpty) {
+          return false;
+        }
+        final position = widget.scrollController.positions.first;
+        final visualIndex = entries.length - 1 - dataIndex;
+        final totalExtent =
+            (position.maxScrollExtent - position.minScrollExtent) +
+            position.viewportDimension;
+        final averageExtent = totalExtent / entries.length;
+        final estimatedTarget =
+            (position.minScrollExtent +
+                    averageExtent * visualIndex -
+                    position.viewportDimension * _kJumpAlignment)
+                .clamp(position.minScrollExtent, position.maxScrollExtent)
+                .toDouble();
+        final distance = (estimatedTarget - position.pixels).abs();
+        if (distance > position.viewportDimension * 1.4) {
+          // 长距离：瞬移到估算点一屏之外的近端，让最终动画始终只滚一屏左右。
+          final approachOffset =
+              (estimatedTarget +
+                      (position.pixels > estimatedTarget
+                          ? position.viewportDimension
+                          : -position.viewportDimension))
+                  .clamp(position.minScrollExtent, position.maxScrollExtent)
+                  .toDouble();
+          position.jumpTo(approachOffset);
+        } else {
+          // 近距离但目标行还没建出来：短程动画逼近估算点后重试。
+          await position.animateTo(
+            estimatedTarget,
+            duration: Duration(
+              milliseconds: math.max(120, math.min(260, distance ~/ 4)),
+            ),
+            curve: attempt == 0 ? Curves.easeOutCubic : Curves.linear,
           );
         }
+        await WidgetsBinding.instance.endOfFrame;
       }
-      // 跳到最新消息附近时恢复自动吸底，让后续流式输出继续跟随。
-      if (jumpSerial == _navigatorJumpSerial &&
-          !_navigatorJumpUserInterrupted &&
-          _isNearLatest(null, _latestEdgeTolerance)) {
-        _autoStickToLatest = true;
-      }
-      return true;
-    }
-
-    for (var attempt = 0; attempt < 10; attempt++) {
       if (cancelled()) {
         return false;
       }
-      final targetContext = _entryRowKeys[entryKey]?.currentContext;
-      if (targetContext != null && targetContext.mounted) {
-        return settleOn(targetContext);
+      final finalContext = _entryRowKeys[entryKey]?.currentContext;
+      if (finalContext != null && finalContext.mounted) {
+        return await settleOn(finalContext);
       }
-      final entries = _resolveTimelineEntries(
-        _observableMessages ?? widget.messages,
-      );
-      final dataIndex = entries.indexWhere((entry) => entry.key == entryKey);
-      if (dataIndex == -1 || entries.isEmpty) {
-        return false;
-      }
-      final position = widget.scrollController.positions.first;
-      final visualIndex = entries.length - 1 - dataIndex;
-      final totalExtent =
-          (position.maxScrollExtent - position.minScrollExtent) +
-          position.viewportDimension;
-      final averageExtent = totalExtent / entries.length;
-      final estimatedTarget =
-          (position.minScrollExtent +
-                  averageExtent * visualIndex -
-                  position.viewportDimension * _kJumpAlignment)
-              .clamp(position.minScrollExtent, position.maxScrollExtent)
-              .toDouble();
-      final distance = (estimatedTarget - position.pixels).abs();
-      if (distance > position.viewportDimension * 1.4) {
-        // 长距离：瞬移到估算点一屏之外的近端，让最终动画始终只滚一屏左右。
-        final approachOffset =
-            (estimatedTarget +
-                    (position.pixels > estimatedTarget
-                        ? position.viewportDimension
-                        : -position.viewportDimension))
-                .clamp(position.minScrollExtent, position.maxScrollExtent)
-                .toDouble();
-        position.jumpTo(approachOffset);
-      } else {
-        // 近距离但目标行还没建出来：短程动画逼近估算点后重试。
-        await position.animateTo(
-          estimatedTarget,
-          duration: Duration(
-            milliseconds: math.max(120, math.min(260, distance ~/ 4)),
-          ),
-          curve: attempt == 0 ? Curves.easeOutCubic : Curves.linear,
-        );
-      }
-      await WidgetsBinding.instance.endOfFrame;
-    }
-    if (cancelled()) {
       return false;
+    } finally {
+      if (jumpSerial == _navigatorJumpSerial) {
+        _isNavigatorJumping = false;
+      }
     }
-    final finalContext = _entryRowKeys[entryKey]?.currentContext;
-    if (finalContext != null && finalContext.mounted) {
-      return settleOn(finalContext);
-    }
-    return false;
   }
 
   ValueListenable<ChatMessageModel>? _messageListenableFor(
@@ -786,7 +912,9 @@ class _ChatMessageListState extends State<ChatMessageList> {
     Widget buildTimelineRow(BuildContext context, int dataIndex) {
       final entry = timelineEntries[dataIndex];
       final needTopPadding =
-          dataIndex == timelineEntries.length - 1 && !entry.isUserMessage;
+          (dataIndex == timelineEntries.length - 1 ||
+              dataIndex == anchorIndex) &&
+          !entry.isUserMessage;
       return KeyedSubtree(
         key: _listKeyForEntry(entry.key),
         child: KeyedSubtree(
@@ -842,7 +970,12 @@ class _ChatMessageListState extends State<ChatMessageList> {
         ),
         SliverPadding(
           key: _forwardSliverKey,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.fromLTRB(
+            16,
+            0,
+            16,
+            _latestBottomContentPadding,
+          ),
           sliver: SliverList(delegate: delegate(history: false)),
         ),
       ],

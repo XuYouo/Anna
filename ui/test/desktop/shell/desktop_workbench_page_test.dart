@@ -473,7 +473,12 @@ void main() {
     await pumpFrames(tester, frames: 20);
     expect(find.byType(WorkspacePanel), findsOneWidget);
     expect(c.newChatCwd, project.path);
-    await tester.tap(find.byKey(const ValueKey('desktop-project-clear')));
+    expect(find.byKey(const ValueKey('desktop-project-clear')), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey('welcome-open-directory-button')),
+    );
+    await pumpFrames(tester);
+    await tester.tap(find.text('无项目'));
     await pumpFrames(tester, frames: 20);
     expect(find.byType(WorkspacePanel), findsNothing);
     expect(c.newChatCwd, isNull);
@@ -551,7 +556,7 @@ void main() {
     expect(c.newChatCwd, old.cwd);
     expect(c.selectedConversationId, isNull);
     expect(input(), isEmpty);
-    expect(key('desktop-project-clear'), findsOneWidget);
+    expect(key('desktop-project-clear'), findsNothing);
     await tester.enterText(field, '检查这个项目');
     await tap('project-add-${old.cwd}');
     expect(input(), '检查这个项目');
@@ -616,7 +621,9 @@ void main() {
     await tap(find.text('/tmp/notes'));
     expect(c.newChatCwd, '/tmp/notes');
     expect(c.draftFor(c.newChatDraftKey), '保留草稿');
-    await tap(find.byKey(const ValueKey('desktop-project-clear')));
+    expect(find.byKey(const ValueKey('desktop-project-clear')), findsNothing);
+    await tap(find.byKey(const ValueKey('welcome-open-directory-button')));
+    await tap(find.text('无项目'));
     expect(c.newChatCwd, isNull);
     expect(c.draftFor(c.newChatDraftKey), '保留草稿');
     await tester.enterText(field, '/new 追加草稿');

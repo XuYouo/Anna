@@ -18,8 +18,9 @@ class DesktopAcpConnection {
   DesktopAcpConnection._(
     this.process,
     Map<String, String> environment,
-    this._codex,
-  ) {
+    this._codex, {
+    DesktopBridgeLaunch? bridge,
+  }) {
     _secrets = environment.entries
         .where(
           (e) => RegExp(
@@ -30,20 +31,23 @@ class DesktopAcpConnection {
         .map((e) => e.value)
         .where((v) => v.isNotEmpty)
         .toList();
-    _transport = acp.ndJsonStream(process.stdout, process.stdin);
+    _transport = acp.ndJsonStream(
+      bridge?._output.stream ?? process!.stdout,
+      bridge == null ? process!.stdin : IOSink(bridge._input),
+    );
     _rpc = acp.Connection(
       (method, params) => _dispatch(method, params, null),
       (method, params) async {
         if (method == 'auth/status_update' && params is Map) {
           _acceptStatus(params);
-        } else if (method == 'session/update' && params is Map) {
-          onNotification?.call({'method': method, 'params': params});
+        } else if (params is Map) {
+          _receiveUpdate(method, params);
         }
       },
       _transport,
       requestContextHandler: _dispatch,
     );
-    process.stderr
+    (bridge?._error.stream ?? process!.stderr)
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
@@ -59,11 +63,12 @@ class DesktopAcpConnection {
         _endInput();
         onClosed?.call(_exitError());
         // A broken stdout is a transport failure even if the CLI is still alive.
-        process.kill();
+        process?.kill();
+        unawaited(bridge?.close());
       }),
     );
     unawaited(
-      process.exitCode.then((code) async {
+      (bridge?._exit.future ?? process!.exitCode).then((code) async {
         _exitCode = code;
         // Drain trailing output (a final response may already be in the pipe).
         if (!_rpc.isClosed) {
@@ -94,7 +99,19 @@ class DesktopAcpConnection {
     isCodexAdapter(executable, args),
   );
 
-  final Process process;
+  static Future<DesktopAcpConnection> _linked(
+    DesktopBridgeLaunch bridge,
+  ) async {
+    await bridge._connect();
+    return DesktopAcpConnection._(
+      null,
+      const {},
+      isCodexAdapter(bridge.endpoint.executable),
+      bridge: bridge,
+    );
+  }
+
+  final Process? process;
   final bool _codex;
   DesktopAuthStatus? _status;
   final _knownStatus = Completer<void>();
@@ -130,7 +147,139 @@ class DesktopAcpConnection {
   int? _exitCode;
   bool _disposed = false;
   bool get exited => _disposed || _rpc.isClosed;
-  void Function(Map<String, dynamic> message)? onNotification;
+
+  // External releases may negotiate the older child notifications when
+  // per-model metadata is enabled. Normalize them only at the adapter edge.
+  static Map _normalizeCodexChild(Map params) {
+    final value = params['update'];
+    if (value is! Map || value['subagentSessionId'] is! String) return params;
+    final spawn = value['sessionUpdate'] == 'subagent_spawned';
+    if (!spawn && value['sessionUpdate'] != 'subagent_state_update') {
+      return params;
+    }
+    final reason = switch (value['state']) {
+      'completed' => 'end_turn',
+      'cancelled' => 'cancelled',
+      'failed' => 'error',
+      _ => null,
+    };
+    return {
+      ...params,
+      'update': {
+        'sessionUpdate': 'subagent_update',
+        'sessionId': value['subagentSessionId'],
+        if (spawn) ...{
+          'title': value['name'],
+          'description': value['task'],
+          'capabilities': value['capabilities'],
+          'state': {'state': 'running'},
+        } else if (reason != null)
+          'state': {'state': 'idle', 'stopReason': reason},
+      },
+    };
+  }
+
+  DesktopSession? _session;
+  static const _childUpdates = 'opencode/child-session-updates';
+  static const _childMetadata = 'opencode/child-session';
+
+  static bool _supportsChildUpdates(DesktopSession session) =>
+      _normalizeStringKeyMap(
+        session._agentCapabilities['_meta'],
+      )?[_childUpdates] ==
+      true;
+
+  // The negotiated extension wraps an ordinary SessionUpdate, or names
+  // the association and reports its status. Unwrap it before the runtime
+  // sees the notification. Never infer a status from the spawning tool.
+  void _receiveUpdate(String method, Map params) {
+    final session = _session;
+    if (session == null) return;
+    final Map? update = switch (method) {
+      'session/update' => _codex ? _normalizeCodexChild(params) : params,
+      'opencode/session/child_update' when _supportsChildUpdates(session) =>
+        _normalizeChildEnvelope(session, params),
+      _ => null,
+    };
+    if (update != null) {
+      session._owner._handleAgentNotification(session, {
+        'method': 'session/update',
+        'params': update,
+      });
+    }
+  }
+
+  Map? _normalizeChildEnvelope(DesktopSession session, Map data) {
+    final root = session.sessionId;
+    final child = data['childSessionId'];
+    final parent = data['parentSessionId'];
+    if (root == null ||
+        data['rootSessionId'] != root ||
+        child is! String ||
+        child.isEmpty ||
+        child == root ||
+        parent is! String ||
+        parent == child ||
+        parent != root && session.subagents[parent]?.rootSessionId != root) {
+      return null;
+    }
+    final known = session.subagents[child];
+    if (known != null && known.parentSessionId != parent) return null;
+    if (data['type'] == 'update') {
+      final item = data['update'];
+      if (known == null || item is! Map) return null;
+      return {'sessionId': child, 'update': item};
+    }
+    if (data['type'] != 'status') return null;
+    final status = data['status'];
+    final stop = switch (status) {
+      'completed' => 'end_turn',
+      'failed' => 'error',
+      'interrupted' => 'interrupted',
+      _ => null,
+    };
+    if (stop == null && status != 'created' && status != 'running') return null;
+    final detail = _normalizeStringKeyMap(data['error'])?['message'];
+    return {
+      'sessionId': parent,
+      'update': {
+        'sessionUpdate': 'subagent_update',
+        'sessionId': child,
+        if (data['title'] is String) 'title': data['title'],
+        if (status == 'running') 'state': {'state': 'running'},
+        if (stop != null)
+          'state': {
+            'state': 'idle',
+            'stopReason': stop,
+            if (stop == 'error' && detail is String)
+              'error': {'message': _redact(detail)},
+          },
+      },
+    };
+  }
+
+  // Permission responses keep the original JSON-RPC request ID. Route
+  // their display only to the exact association already announced here.
+  Map<String, dynamic> _requestSource(Map<String, dynamic> params) {
+    final session = _session;
+    if (session == null || !_supportsChildUpdates(session)) return params;
+    final tool = _normalizeStringKeyMap(params['toolCall']);
+    final raw =
+        _normalizeStringKeyMap(tool?['_meta'])?[_childMetadata] ??
+        _normalizeStringKeyMap(params['_meta'])?[_childMetadata];
+    if (raw == null) return params;
+    final metadata = _normalizeStringKeyMap(raw);
+    final child = session.subagents[metadata?['id']];
+    if (child == null ||
+        child.rootSessionId != session.sessionId ||
+        child.parentSessionId != metadata?['parentID'] ||
+        (params['sessionId'] != session.sessionId &&
+            params['sessionId'] != child.sessionId)) {
+      throw acp.RequestError.invalidParams('Unknown ACP child session');
+    }
+    return {...params, 'sessionId': child.sessionId};
+  }
+
   Future<Object?> Function(
     String method,
     Map<String, dynamic> params,
@@ -160,7 +309,8 @@ class DesktopAcpConnection {
   ) async {
     final handler = onRequest;
     if (handler == null) throw acp.RequestError.methodNotFound(method);
-    return handler(method, _normalizeStringKeyMap(params) ?? {}, context);
+    final request = _normalizeStringKeyMap(params) ?? {};
+    return handler(method, _requestSource(request), context);
   }
 
   Future<Map<String, dynamic>> initialize({bool login = false}) async {
@@ -175,15 +325,16 @@ class DesktopAcpConnection {
             version: '1.0.0',
           ),
           clientCapabilities: acp.ClientCapabilities(
+            subagents: login ? null : const acp.SubagentCapabilities(),
             // Versioned metadata for per-model effort and prompt suggestions.
             // All messages and configuration changes still use standard ACP.
-            meta: _codex
-                ? const {
-                    'jetbrains': {
-                      'air': {'version': 1},
-                    },
-                  }
-                : null,
+            meta: {
+              if (!login) _childUpdates: true,
+              if (_codex)
+                'jetbrains': {
+                  'air': {'version': 1},
+                },
+            },
             auth: login ? acp.AuthCapabilities(terminal: true) : null,
             elicitation: login
                 ? acp.ElicitationCapabilities(
@@ -209,6 +360,8 @@ class DesktopAcpConnection {
 
   Future<void> _terminate() async {
     dispose();
+    final process = this.process;
+    if (process == null) return;
     // EOF lets a launcher stop its own child and finish writing account state.
     // Codex supervises the app server for two seconds before signalling it.
     if (await _waitForExit(_codex ? 2500 : 300)) return;
@@ -220,7 +373,7 @@ class DesktopAcpConnection {
 
   Future<bool> _waitForExit(int milliseconds) async {
     try {
-      await process.exitCode.timeout(Duration(milliseconds: milliseconds));
+      await process!.exitCode.timeout(Duration(milliseconds: milliseconds));
       return true;
     } on TimeoutException {
       return false;
@@ -278,7 +431,7 @@ class DesktopAcpConnection {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    onNotification = null;
+    _session = null;
     onRequest = null;
     onClosed = null;
     _rpc.close();

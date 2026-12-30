@@ -66,6 +66,7 @@ check_macos_binary "$main"
 for framework in "$contents"/Frameworks/*.framework; do
   check_macos_binary "$framework/$(basename "$framework" .framework)"
 done
+check_macos_binary "$contents/Helpers/omni-mcp-stdio"
 if [ -e "$contents/Helpers/omni-tailnet" ]; then
   check_macos_binary "$contents/Helpers/omni-tailnet"
 fi

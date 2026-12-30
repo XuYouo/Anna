@@ -75,12 +75,12 @@ class DesktopComposer extends StatefulWidget {
   final VoidCallback? onDismissSuggestion;
   final Widget? contextControl;
   final bool queueEnabled;
-  final String? activity;
   final List<Map<String, dynamic>> commands;
   final List<HomeQuickPrompt> phrases;
   final FocusNode? externalFocusNode;
   final String cwd;
   final ValueChanged<String>? onMention;
+  final List<DesktopModelMention> Function(String query)? modelMentions;
   final ValueChanged<List<DesktopAttachment>>? onPasteImages;
 
   const DesktopComposer({
@@ -115,6 +115,7 @@ class DesktopComposer extends StatefulWidget {
     this.permissionControl,
     this.onProviders,
     this.onMention,
+    this.modelMentions,
     this.onPasteImages,
     this.modelControl,
     this.suggestion,
@@ -124,7 +125,6 @@ class DesktopComposer extends StatefulWidget {
     this.preferSteer = false,
     this.onStash,
     this.onBrowseStash,
-    this.activity,
     this.commands = const [],
     this.phrases = const [],
     this.externalFocusNode,
@@ -381,7 +381,6 @@ class DesktopComposerState extends State<DesktopComposer>
       widget.conversationId != null &&
           !widget.busy &&
           !widget.sending &&
-          widget.activity == null &&
           _controller.text.isEmpty &&
           _controller.value.composing.isCollapsed &&
           widget.attachments.isEmpty &&
@@ -495,7 +494,7 @@ class DesktopComposerState extends State<DesktopComposer>
         : palette.borderSubtle;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -524,6 +523,7 @@ class DesktopComposerState extends State<DesktopComposer>
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 color: palette.surfaceSecondary,
+                                border: Border.all(color: palette.borderSubtle),
                                 borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(15),
                                 ),
@@ -697,7 +697,6 @@ class DesktopComposerState extends State<DesktopComposer>
                   hintMaxLines: 1,
                   hintText:
                       _suggestion ??
-                      widget.activity ??
                       (widget.busy && widget.queueEnabled
                           ? widget.preferSteer &&
                                     widget.onSteer != null &&

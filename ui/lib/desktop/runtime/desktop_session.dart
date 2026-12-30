@@ -63,6 +63,9 @@ class DesktopSession {
   final List<Map<String, dynamic>> _setupUpdates = [];
   DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask;
   int get pendingPermissionCount => _permissions.length;
+  Map<String, AcpSubagentSession> get subagents =>
+      Map.unmodifiable(_runtime.acpSubagents);
+  int get subagentRevision => _runtime.acpSubagentRevision;
   List<Map<String, dynamic>> get commands =>
       List.unmodifiable(_runtime.availableAcpCommands);
   int? get contextUsed =>
@@ -165,6 +168,8 @@ class DesktopSession {
   /// ACP `optionId`, display `name`, `kind` hint, and best-effort
   /// `description`.
   DesktopPermissionRequest? get permission => _pendingPermission?.request;
+  List<DesktopPermissionRequest> get pendingPermissions =>
+      List.unmodifiable(_permissions.map((entry) => entry.request));
 
   /// Session modes the Agent advertised (structured `modes` field and/or the
   /// `mode` config option category).
@@ -202,21 +207,23 @@ class DesktopSession {
     required List<Map<String, dynamic>> mcpServers,
   }) async {
     try {
-      final connection = await DesktopAcpConnection.start(
-        canStart: () => !_closed && !_failed,
-        executable: executable,
-        environment: environment,
-        args: args,
-        cwd: cwd,
-      );
+      final resources = _resources;
+      final connection = resources is DesktopBridgeLaunch
+          ? await DesktopAcpConnection._linked(resources)
+          : await DesktopAcpConnection.start(
+              canStart: () => !_closed && !_failed,
+              executable: executable,
+              environment: environment,
+              args: args,
+              cwd: cwd,
+            );
       _connection = connection;
       // The owning window can close before Process.start completes.
       if (_closed) {
         await _kill();
         return;
       }
-      connection.onNotification = (message) =>
-          _owner._handleAgentNotification(this, message);
+      connection._session = this;
       connection.onRequest = (method, params, request) =>
           _owner._handleAgentRequest(this, method, params, request);
       connection.onClosed = (error) =>
@@ -251,10 +258,23 @@ class DesktopSession {
           )?['http'] ==
           true;
       final tools = _tools;
-      final localTools = httpMcp && tools != null ? await tools.open() : null;
+      final bridge = httpMcp ? null : DesktopMcpHost.bundledStdioCommand;
+      final localTools = tools != null && (httpMcp || bridge != null)
+          ? await tools.open(
+              stdioCommand: bridge,
+              redact: connection._secrets.add,
+            )
+          : null;
       if (_closed || _failed) return;
       final setupParams = <String, dynamic>{
         'cwd': cwd,
+        if (localTools != null && supports('systemPrompt'))
+          'systemPrompt': acp.SystemPrompt(
+            mode: 'append',
+            content: [
+              acp.TextContentBlock(text: DesktopMcpHost.delegationInstructions),
+            ],
+          ).toJson(),
         if (_owner._inspect && ephemeral)
           '_meta': {
             'codex': {'ephemeral': true},
@@ -343,7 +363,7 @@ class DesktopSession {
     // merge); items without a confirmed identity are dropped by the runtime
     // router, and the local message list is never cleared or rewritten by
     // text heuristics.
-    _replaying = true;
+    _replaying = method == 'session/load';
     try {
       final result = await connection.request(method, <String, dynamic>{
         ...setupParams,
@@ -667,7 +687,8 @@ class DesktopSession {
           messages[index] = messages[index].copyWith(turnUsage: counters);
         }
       }
-      _cancelPermissions();
+      // Background child requests can outlive the enclosing prompt.
+      _cancelPermissions(parentOnly: true);
       if (failure != null) {
         _error = _desktopProblem(failure);
       }
@@ -758,11 +779,11 @@ class DesktopSession {
 
   Future<void> _cancel() async {
     _readingAttachments = null;
-    if (!_busy) return;
+    if (!_busy && !subagents.values.any((child) => child.active)) return;
     // Official cancellation contract: answer every pending
     // session/request_permission with the cancelled outcome, then notify
     // session/cancel. The terminal remains the official prompt response.
-    _cancelPermissions();
+    _cancelPermissions(parentOnly: true);
     final connection = _connection;
     final sessionId = _sessionId;
     if (connection != null && sessionId != null && !connection.exited) {
@@ -774,15 +795,18 @@ class DesktopSession {
     _owner._notifyDesktopChanged();
   }
 
-  Future<void> _reply(String optionId) async {
-    final pending = _pendingPermission;
-    if (pending == null) {
+  Future<void> _reply(
+    String optionId,
+    DesktopPermissionRequest? request,
+  ) async {
+    final pending = request ?? permission;
+    if (pending == null || pending.question != null) {
       throw StateError(
         'Conversation "$conversationId" has no pending permission request.',
       );
     }
     final normalized = optionId.trim();
-    final match = pending.request.options
+    final match = pending.options
         .where((option) => option.optionId == normalized)
         .firstOrNull;
     if (match == null) {
@@ -792,7 +816,7 @@ class DesktopSession {
         'Not one of the pending permission options.',
       );
     }
-    _resolvePermission(<String, dynamic>{
+    _resolvePermission(pending, <String, dynamic>{
       'outcome': <String, dynamic>{
         'outcome': 'selected',
         'optionId': normalized,
@@ -894,6 +918,11 @@ class DesktopSession {
         if (item != null &&
             item['cwd'] == cwd &&
             item['sessionId'] is String &&
+            _normalizeStringKeyMap(
+                  item['_meta'],
+                )?[DesktopAcpConnection._childMetadata] ==
+                null &&
+            !subagents.containsKey(item['sessionId']) &&
             item['sessionId'] != _sessionId) {
           items.add(item);
         }
@@ -909,6 +938,7 @@ class DesktopSession {
   Future<void> _deleteRemoteSession(String target) async {
     if (!isReady ||
         !supports('delete') ||
+        subagents.containsKey(target) ||
         target == _sessionId ||
         target.isEmpty) {
       throw StateError('当前不能删除此原生会话');
@@ -940,6 +970,7 @@ class DesktopSession {
       _DesktopPendingPermission(
         request: DesktopPermissionRequest(
           options: const [],
+          childSessionId: _childId(params),
           requestId: context.requestId.toString(),
           question: question,
           toolTitle: question.message,
@@ -984,14 +1015,16 @@ class DesktopSession {
     final toolCall = _normalizeStringKeyMap(params['toolCall']);
     final once = options.where((o) => o.kind == 'allow_once').firstOrNull;
     final requestedTurn = _activeTaskId;
+    final childId = _childId(params);
     final allow =
         permissionPolicy == DesktopPermissionPolicy.allow ||
         (permissionPolicy == DesktopPermissionPolicy.edits &&
             await _isWorkspaceEdit(toolCall));
     if (_closed ||
         _failed ||
-        !_busy ||
-        _activeTaskId != requestedTurn ||
+        (childId == null
+            ? !_busy || _activeTaskId != requestedTurn
+            : !subagents.containsKey(childId)) ||
         context?.isCancelled == true ||
         options.isEmpty) {
       return _cancelled;
@@ -1005,6 +1038,7 @@ class DesktopSession {
     final pending = _DesktopPendingPermission(
       request: DesktopPermissionRequest(
         options: options,
+        childSessionId: childId,
         requestId: context?.requestId?.toString(),
         toolCallId: toolCall?['toolCallId']?.toString(),
         toolTitle: toolCall?['title']?.toString(),
@@ -1057,17 +1091,29 @@ class DesktopSession {
     'outcome': {'outcome': 'cancelled'},
   };
 
-  void _resolvePermission(Map<String, dynamic> outcome) {
-    if (_permissions.isEmpty) return;
-    _permissions.removeAt(0).completer.complete(outcome);
+  void _resolvePermission(
+    DesktopPermissionRequest request,
+    Map<String, dynamic> outcome,
+  ) {
+    final index = _permissions.indexWhere(
+      (entry) => identical(entry.request, request),
+    );
+    if (index < 0) throw StateError('该请求已失效');
+    _permissions.removeAt(index).completer.complete(outcome);
     _owner._notifyDesktopChanged();
   }
 
-  void _cancelPermissions() {
-    for (final pending in _permissions) {
+  String? _childId(Map<String, dynamic> params) =>
+      params['sessionId'] == _sessionId ? null : params['sessionId'] as String?;
+
+  void _cancelPermissions({String? child, bool parentOnly = false}) {
+    _permissions.removeWhere((pending) {
+      final id = pending.request.childSessionId;
+      if (parentOnly && id != null) return false;
+      if (child != null && child != id) return false;
       pending.cancel();
-    }
-    _permissions.clear();
+      return true;
+    });
   }
 
   /// Terminal path for setup failures and an unexpected process exit.
@@ -1079,6 +1125,9 @@ class DesktopSession {
   void _fail(Object error) {
     if (_closed || _failed) return;
     _failed = true;
+    for (final child in subagents.values) {
+      child.disconnect();
+    }
     unawaited(_tools?.close());
     unawaited(_resources?.close());
     _error = _desktopProblem(error);
@@ -1101,11 +1150,13 @@ class DesktopSession {
   Future<void> _teardown() async {
     if (_closed) return;
     _closed = true;
+    for (final child in subagents.values) {
+      child.disconnect();
+    }
     if (identical(_owner._sessions[conversationId], this)) {
       _owner._sessions.remove(conversationId);
     }
     await _tools?.close();
-    await _resources?.close();
     _cancelPermissions();
     final connection = _connection;
     final sessionId = _sessionId;
@@ -1127,6 +1178,7 @@ class DesktopSession {
       }
     }
     await _kill();
+    await _resources?.close();
     final activeTaskId = _activeTaskId;
     if (activeTaskId != null) {
       _owner._coordinator.unregisterTask(

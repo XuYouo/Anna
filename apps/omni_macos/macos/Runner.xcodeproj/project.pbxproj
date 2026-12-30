@@ -361,6 +361,7 @@
 			inputPaths = (
 				"$(SRCROOT)/../scripts/embed_omni_tailnet.sh",
 				"$(SRCROOT)/../scripts/embed_agents.sh",
+				"$(SRCROOT)/../agents/mcp_stdio.go",
 			);
 			name = "Embed omni-tailnet Sidecar";
 			outputFileListPaths = (

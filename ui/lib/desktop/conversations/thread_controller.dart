@@ -55,6 +55,7 @@ extension DesktopThreads on DesktopWorkbenchController {
   Future<void> moveThread(String id, String directory) async {
     final previous = recordById(id);
     if (previous == null) return;
+    if (previous.thread.linked) throw StateError('远端任务使用配对时授权的项目');
     final path = normalizeDesktopPath(directory);
     if (path == previous.cwd) return;
     if (_isScratchPath(path)) throw StateError('请选择其他项目目录');
@@ -64,6 +65,7 @@ extension DesktopThreads on DesktopWorkbenchController {
     if (_disposed ||
         recordById(id) != previous ||
         isThreadOccupied(id) ||
+        hasActiveSubagents(id) ||
         queuedFor(id).isNotEmpty) {
       throw StateError('请先结束当前任务并处理队列');
     }
@@ -158,7 +160,10 @@ extension DesktopThreads on DesktopWorkbenchController {
     final main = selectedConversationId;
     if (main == null) return null;
     final child = recordById(_sidePanes[main]);
-    if (child == null || child.archived || child.thread.parentId != main) {
+    if (child == null ||
+        child.archived ||
+        child.thread.parentId != main &&
+            !delegatedDescendants(main).any((c) => c.id == child.id)) {
       return null;
     }
     return child;
@@ -167,7 +172,12 @@ extension DesktopThreads on DesktopWorkbenchController {
   void showRelated(String id) {
     final child = recordById(id);
     if (child == null || child.archived) return;
-    final parent = recordById(child.thread.parentId);
+    final selected = selectedConversationId;
+    final parent =
+        selected != null &&
+            delegatedDescendants(selected).any((c) => c.id == id)
+        ? selectedConversation
+        : recordById(child.thread.parentId);
     if (parent == null || parent.archived) {
       selectConversation(id);
       return;
@@ -225,9 +235,24 @@ extension DesktopThreads on DesktopWorkbenchController {
     bool reveal = true,
     String? throughMessageId,
     String? beforeMessageId,
+    String? clientRequestId,
+    String? role,
+    String? parentTurn,
+    String? originSession,
+    String? childMode,
+    Map<String, Object>? childConfig,
+    DesktopPermissionPolicy? childPolicy,
+    DesktopLinkedAgent? linkedAgent,
   }) async {
     final parent = recordById(id);
-    if (parent == null) return null;
+    if (parent == null || parent.thread.linked) return null;
+    if (linkedAgent != null &&
+        (kind != DesktopThreadKind.delegated ||
+            preset?.id != linkedAgent.id ||
+            !identical(_linkedAgents[linkedAgent.id], linkedAgent) ||
+            linkedAgent.endpoint.localProject != parent.cwd)) {
+      throw StateError('配对或授权目录已变化');
+    }
     if (throughMessageId != null && beforeMessageId != null) {
       throw ArgumentError('请选择一个分支起点');
     }
@@ -276,31 +301,47 @@ extension DesktopThreads on DesktopWorkbenchController {
       title: title ?? '$label · ${parent.title}',
       select: reveal && kind == DesktopThreadKind.fork,
       initialDraft: initialDraft,
+      permissionPolicy:
+          kind == DesktopThreadKind.delegated &&
+              childPolicy != null &&
+              childPolicy.index <= parent.permissionPolicy.index
+          ? childPolicy
+          : DesktopPermissionPolicy.ask,
       modelId:
           model ?? (parent.presetId == childPreset.id ? parent.modelId : null),
-      modeId:
-          kind != DesktopThreadKind.delegated &&
-              parent.presetId == childPreset.id
+      modeId: kind == DesktopThreadKind.delegated
+          ? childMode
+          : kind != DesktopThreadKind.delegated &&
+                parent.presetId == childPreset.id
           ? parent.modeId
           : null,
       thread: DesktopThreadContext(
         parentId: id,
+        parentTurns: [?parentTurn],
+        clientRequestId: clientRequestId,
+        originSession: originSession,
+        role: role,
+        environmentId: linkedAgent?.id,
+        remoteLabel: linkedAgent?.name,
+        remoteCwd: linkedAgent?.endpoint.cwd,
         kind: kind,
         branch: branch,
         inherited: inherited,
         pendingContext: inherited,
-        config: parent.presetId == childPreset.id
-            ? {
-                for (final e in inheritedConfig.entries)
-                  if (kind != DesktopThreadKind.delegated ||
-                      const {
-                        'thought_level',
-                        'reasoning_effort',
-                        'effort',
-                      }.contains(e.key))
-                    e.key: e.value,
-              }
-            : const {},
+        config:
+            childConfig ??
+            (parent.presetId == childPreset.id
+                ? {
+                    for (final e in inheritedConfig.entries)
+                      if (kind != DesktopThreadKind.delegated ||
+                          const {
+                            'thought_level',
+                            'reasoning_effort',
+                            'effort',
+                          }.contains(e.key))
+                        e.key: e.value,
+                  }
+                : const {}),
       ),
     );
     if (child != null && reveal && kind != DesktopThreadKind.fork) {
@@ -347,6 +388,7 @@ extension DesktopThreads on DesktopWorkbenchController {
   /// new visible assistant item exist. Local history is never shortened.
   Future<bool> compactContext(String id) async {
     if (isThreadOccupied(id) ||
+        hasActiveSubagents(id) ||
         queuedFor(id).isNotEmpty ||
         messagesFor(id).isEmpty) {
       return false;
@@ -404,7 +446,9 @@ extension DesktopThreads on DesktopWorkbenchController {
   }
 
   Future<void> resetContext(String id, {required bool carryHistory}) async {
-    if (isThreadOccupied(id) || queuedFor(id).isNotEmpty) {
+    if (isThreadOccupied(id) ||
+        hasActiveSubagents(id) ||
+        queuedFor(id).isNotEmpty) {
       throw StateError('请先结束当前任务并处理队列');
     }
     final record = recordById(id);

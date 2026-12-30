@@ -117,15 +117,6 @@ class DesktopProjectBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
             ),
-            if (path != null && onSelect != null)
-              DesktopToolbarIconButton(
-                key: const ValueKey('desktop-project-clear'),
-                tooltip: '取消选择，切换到无项目',
-                icon: LucideIcons.x,
-                size: 23,
-                iconSize: 13,
-                onPressed: pick == null ? null : () => onSelect!(null),
-              ),
           ],
         );
       },

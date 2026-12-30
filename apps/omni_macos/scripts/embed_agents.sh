@@ -9,7 +9,7 @@ cache="$host/build/agent-cache"
 mkdir -p "$cache"
 bundle="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$host/build/macos/Build/Products/Release}/${FULL_PRODUCT_NAME:-Anna.app}}"
 
-key="$(cat "$host"/agents/{package.json,package-lock.json} "$pi"/{package.json,package-lock.json,tsconfig.json,LICENSE,src/*.ts} "$0" | shasum -a 256 | cut -c1-24)"
+key="$(cat "$host"/agents/{package.json,package-lock.json,mcp_stdio.go} "$pi"/{package.json,package-lock.json,tsconfig.json,LICENSE,src/*.ts} "$0" | shasum -a 256 | cut -c1-24)"
 root="$cache/$key"
 if [ ! -f "$root/ready" ]; then
   tmp="$(mktemp -d "$cache/stage.XXXXXXXX")"
@@ -33,6 +33,15 @@ if [ ! -f "$root/ready" ]; then
   (
     cd "$tmp/agents"
     npm ci --ignore-scripts --no-audit --no-fund --omit=dev --omit=optional --prefer-offline
+    # The locked Codex adapter otherwise selects its legacy child protocol
+    # whenever model metadata is enabled. Prefer standard ACP child sessions
+    # unless the client explicitly requests the legacy extension.
+    codex_entry=node_modules/@agentclientprotocol/codex-acp/dist/index.js
+    if [ "$(grep -Fc ' || version2 === 1 && air && standard) return "air";' "$codex_entry")" != 1 ]; then
+      echo 'error: Recheck Codex ACP subagent negotiation after the adapter upgrade.' >&2
+      exit 1
+    fi
+    sed -i '' 's/ || version2 === 1 \&\& air \&\& standard) return "air";/) return "air"; if (standard) return "standard";/' "$codex_entry"
     # The ACP client is headless. TUI clipboard/input addons and other
     # platforms' binaries are never loaded by these agents.
     find . -type f \( -name '*.map' -o -name '*.node' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete
@@ -64,13 +73,25 @@ LAUNCH
     done
   )
   mkdir -p "$root"
+  # ACP guarantees stdio for MCP. This helper must also work for clients
+  # with no Node runtime and no HTTP transport support.
+  for arch in arm64 amd64; do
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
+      -o "$tmp/mcp-$arch" "$host/agents/mcp_stdio.go"
+  done
+  lipo -create "$tmp/mcp-arm64" "$tmp/mcp-amd64" -output "$root/omni-mcp-stdio"
   mv "$tmp/agents" "$root/"
   touch "$root/ready"
 fi
 dest="$bundle/Contents/Resources/agents"
 # Clean obsolete files in incremental builds.
 rm -f "$bundle/Contents/Helpers/node"
-mkdir -p "$dest"
+mkdir -p "$dest" "$bundle/Contents/Helpers"
+bridge="$bundle/Contents/Helpers/omni-mcp-stdio"
+install -m 755 "$root/omni-mcp-stdio" "$bridge"
+identity="${OMNI_CODE_SIGN_IDENTITY:-${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}}"
+codesign --force --sign "$identity" --timestamp=none "$bridge"
+codesign --verify --strict "$bridge"
 if [ ! -f "$dest/build-id" ] || [ "$(cat "$dest/build-id")" != "$key" ]; then
   rsync -a --delete "$root/agents/" "$dest/"
   echo "$key" > "$dest/build-id"

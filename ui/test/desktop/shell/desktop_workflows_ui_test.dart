@@ -458,8 +458,13 @@ void main() {
 
   workbenchTest('目录支持搜索、确认前取消和添加固定版本，不改变正在使用的提供商', (tester) async {
     await boot(tester, size: const Size(960, 640));
+    expect(key('open-providers'), findsNothing);
+    await tap(key('chat-app-bar-more-button'));
+    expect(find.text('模型提供商'), findsNothing);
+    await ui.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
     final before = c.recordById(id)!.presetId;
-    final context = ui.element(key('open-providers'));
+    final context = ui.element(key('chat-app-bar-more-button'));
     final result = showWorkbenchSheet<String>(
       context,
       (ctx) => AgentRegistryPage(
@@ -638,7 +643,9 @@ void main() {
   workbenchTest('设置只在提供商内打开 ACP 目录，隐藏、显示与添加 ID 会同步到聊天', (tester) async {
     await boot(tester, size: const Size(960, 640));
     final p = c.recordById(id)!.presetId;
-    await tap(key('open-providers'));
+    expect(key('open-providers'), findsNothing);
+    await tap(key('sidebar-settings-button'));
+    await tap(key('settings-providers'));
     expect(key('settings-registry'), findsNothing);
     expect(key('open-registry'), findsOneWidget);
     expect(key('refresh-all-agents'), findsOneWidget);
@@ -677,7 +684,9 @@ void main() {
       await settle();
     }
 
-    await tap(key('open-providers'));
+    expect(key('open-providers'), findsNothing);
+    await tap(key('sidebar-settings-button'));
+    await tap(key('settings-providers'));
     await tap(key('provider-add'));
     await tap(key('add-api-provider'));
     expect(key('provider-preset-chip-gemini_interactions'), findsNothing);
@@ -750,7 +759,9 @@ void main() {
 
   workbenchTest('提供商编辑器在最小窗口可保存并分开保管密钥，新增时不会发送聊天', (tester) async {
     await boot(tester, size: const Size(960, 640));
-    await tap(key('open-providers'));
+    expect(key('open-providers'), findsNothing);
+    await tap(key('sidebar-settings-button'));
+    await tap(key('settings-providers'));
     expect(key('settings-runtime'), findsOneWidget);
     expect(key('desktop-settings-page'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
@@ -1035,13 +1046,20 @@ void main() {
     await tap(key('desktop-enqueue-button'));
     final prompt = c.queuedFor(id).single;
     final strip = key('queue-bar-$id');
-    expect(ui.getSize(strip).height, 32);
+    expect(ui.getSize(strip).height, 36);
     expect(
       ui.getRect(strip).bottom,
       closeTo(ui.getRect(key('chat-minimal-composer')).top, 3),
     );
+    expect(key('steer-queued-${prompt.id}'), findsOneWidget);
+    expect(key('remove-queued-${prompt.id}'), findsOneWidget);
+    expect(key('more-queued-${prompt.id}'), findsOneWidget);
     expect(key('desktop-stop-button'), findsOneWidget);
     await enter(field, '临时想法');
+    await tap(key('more-queued-${prompt.id}'));
+    expect(find.text('编辑消息'), findsOneWidget);
+    expect(find.text('在侧聊中打开'), findsOneWidget);
+    expect(find.text('关闭排队模式'), findsOneWidget);
     await tap(key('edit-queued-${prompt.id}'));
     expect(strip, findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
@@ -1054,10 +1072,35 @@ void main() {
     await tap(key('desktop-enqueue-button'));
     expect(runtime.sentPrompts, hasLength(1));
     expect(c.queuedFor(id).single.text, '已改好');
+    final queuedId = c.queuedFor(id).single.id;
+    await tap(key('more-queued-$queuedId'));
+    await tap(key('toggle-queue-mode-$queuedId'));
+    expect(c.preferSteer, isTrue);
+    await tap(key('more-queued-$queuedId'));
+    expect(find.text('开启排队模式'), findsOneWidget);
+    await tap(key('toggle-queue-mode-$queuedId'));
+    expect(c.preferSteer, isFalse);
+    await tap(key('more-queued-$queuedId'));
+    await tap(key('side-chat-queued-$queuedId'));
+    expect(c.queuedFor(id), isEmpty);
+    expect(c.sideConversation, isNotNull);
+    expect(
+      runtime.sentPrompts.any((entry) => entry.$2.contains('已改好')),
+      isTrue,
+    );
+    await enter(field.first, '删除测试');
+    await tap(key('desktop-enqueue-button').first);
+    final removable = c.queuedFor(id).single;
+    await tap(key('remove-queued-${removable.id}'));
+    expect(c.queuedFor(id), isEmpty);
+    await enter(field.first, '最后排队');
+    await tap(key('desktop-enqueue-button').first);
     runtime.finishTurn(id, assistantText: '收到');
     await settle();
-    expect(runtime.sentPrompts, hasLength(2));
-    expect(runtime.sentPrompts.last.$2, contains('已改好'));
+    expect(
+      runtime.sentPrompts.any((entry) => entry.$2.contains('最后排队')),
+      isTrue,
+    );
     runtime.finishTurn(id, assistantText: '完成');
     await settle();
     await close();
@@ -1243,6 +1286,31 @@ void main() {
     expect(c.draftFor(id), '暂存一个想法');
     expect(c.stashedDrafts(id).single.text, '下一项工作');
     expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
+  workbenchTest('手动压缩的状态行独立于输入框，保留草稿并在压缩结束后消失', (tester) async {
+    await boot(tester);
+    await c.sendMessage(id, '确认项目目录');
+    await settle();
+    runtime.autoRespond = false;
+    final field = key('desktop-composer-field');
+    await enter(field, '下一步修改');
+    final result = c.compactContext(id);
+    await settle();
+    expect(c.isCompacting(id), isTrue);
+    expect(find.text('compacting'), findsOneWidget);
+    expect(key('compacting-motion'), findsOneWidget);
+    expect(
+      ui.getCenter(find.text('compacting')).dy,
+      lessThan(ui.getTopLeft(field).dy),
+    );
+    runtime.finishTurn(id, assistantText: '已确认项目目录');
+    await settle();
+    expect(await result, isTrue);
+    expect(key('compacting-motion'), findsNothing);
+    expect(find.text('compacting'), findsNothing);
+    expect(ui.widget<TextField>(field).controller!.text, '下一步修改');
     await close();
   });
 

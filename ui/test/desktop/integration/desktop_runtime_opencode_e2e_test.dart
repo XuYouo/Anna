@@ -602,6 +602,65 @@ void main() {
               '$_optInEnvironmentVariable=1 and the local opencode acp.',
   );
 
+  test('OpenCode 原生助手跨越父轮完成，独立显示子会话的回复和状态', () async {
+    final provider = await MockOpenCodeProvider.start();
+    final environment = await IsolatedOpenCodeEnvironment.create(
+      providerBaseUri: provider.baseUri,
+    );
+    final runtime = DesktopRuntime();
+    addTearDown(() async {
+      await runtime.disposeAll();
+      await provider.close();
+      await environment.dispose();
+    });
+    var requested = false;
+    provider.toolRequest = (request) {
+      if (requested) return null;
+      requested = true;
+      return (
+        name: 'subagent',
+        input: {
+          'agent': 'explore',
+          'description': 'Read a note',
+          'prompt': 'Native worker only',
+        },
+      );
+    };
+    const id = 'opencode-parent';
+    await runtime.open(
+      conversationId: id,
+      cwd: environment.cwd,
+      executable: environment.wrapperPath,
+      args: const ['acp'],
+    );
+    final session = runtime.lookup(id)!;
+    expect(session.isReady, isTrue, reason: session.error);
+    await runtime.send(id, 'Native parent only');
+    await _waitForMessages(
+      runtime,
+      id,
+      (_) => session.subagents.values.any((s) => s.state == 'idle'),
+    );
+    final child = session.subagents.values.single;
+    expect(child.title, 'Read a note');
+    expect(child.parentSessionId, session.sessionId);
+    expect(child.stopReason, 'end_turn');
+    expect(child.canCancel, isFalse);
+    expect(child.parentTurns, hasLength(1));
+    expect(
+      child.transcript.messages
+          .where((m) => m.user == 2)
+          .map((m) => m.text)
+          .join(),
+      contains('Native worker only'),
+    );
+    expect(session.messages.where((m) => m.user == 1), hasLength(1));
+    expect(session.lastStopReason, 'end_turn');
+    expect(session.busy, isFalse);
+    expect(runtime.sessions.keys, [id]);
+    expect(provider.handlerError, isNull);
+  }, skip: !_enabled);
+
   test(
     'DesktopWorkbenchController cold-restores saved conversation and messages',
     () async {

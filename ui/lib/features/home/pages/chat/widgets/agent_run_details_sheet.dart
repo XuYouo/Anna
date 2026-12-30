@@ -6,6 +6,7 @@ import 'package:ui/widgets/flclash/liquid_glass.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/features/home/pages/chat/tool_activity_utils.dart';
 import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
+import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/history_payload_attachments.dart';
 import 'package:ui/models/chat_message_model.dart';
@@ -406,7 +407,7 @@ String _messageTitle(ChatMessageModel message, bool isEnglish) {
   return isEnglish ? 'Progress update' : '过程说明';
 }
 
-class _AgentRunTimelineRow extends StatelessWidget {
+class _AgentRunTimelineRow extends StatefulWidget {
   const _AgentRunTimelineRow({
     required this.message,
     required this.title,
@@ -420,11 +421,19 @@ class _AgentRunTimelineRow extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_AgentRunTimelineRow> createState() => _AgentRunTimelineRowState();
+}
+
+class _AgentRunTimelineRowState extends State<_AgentRunTimelineRow> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    final card = message.cardData;
+    final card = widget.message.cardData;
     final status = card?['status']?.toString().toLowerCase();
-    final isTool = isAgentToolSummaryMessage(message);
+    final isTool = isAgentToolSummaryMessage(widget.message);
     final isThinking = card?['type'] == 'deep_thinking';
     final icon = !isTool
         ? (isThinking ? LucideIcons.brain : LucideIcons.messageSquare)
@@ -452,49 +461,64 @@ class _AgentRunTimelineRow extends StatelessWidget {
       children: [
         Semantics(
           button: true,
-          label: title,
+          label: widget.title,
           value: isTool ? resolveAgentToolStatusLabel(card!) : null,
           child: InkWell(
-            key: ValueKey('agent-run-details-row-${message.id}'),
+            key: ValueKey('agent-run-details-row-${widget.message.id}'),
             borderRadius: BorderRadius.circular(10),
-            onTap: onTap,
+            onTap: widget.onTap,
+            onHover: (value) {
+              if (_hovered != value) setState(() => _hovered = value);
+            },
+            onFocusChange: (value) {
+              if (_focused != value) setState(() => _focused = value);
+            },
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
-              child: Row(
-                children: [
-                  Icon(
-                    icon,
-                    key: ValueKey('agent-run-details-status-${message.id}'),
-                    color: color,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: 15,
-                        height: 1.4,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      icon,
+                      key: ValueKey(
+                        'agent-run-details-status-${widget.message.id}',
+                      ),
+                      color: color,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        widget.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 15,
+                          height: 1.4,
+                          leadingDistribution: TextLeadingDistribution.even,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(
-                    LucideIcons.chevronRight,
-                    size: 18,
-                    color: palette.textTertiary,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    HoverRevealChevron(
+                      visible: _hovered || _focused,
+                      child: Icon(
+                        LucideIcons.chevronRight,
+                        size: 18,
+                        color: palette.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-        if (hasNext)
+        if (widget.hasNext)
           Padding(
-            padding: const EdgeInsets.only(left: 8),
+            padding: const EdgeInsets.only(left: 14),
             child: CustomPaint(
               size: const Size(2, 14),
               painter: _TimelineConnectorPainter(palette.borderStrong),

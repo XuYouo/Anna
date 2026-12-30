@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:ui/features/home/pages/command_overlay/services/tool_card_detail_gesture_gate.dart';
+import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -92,7 +94,12 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
   bool _gradientUpdateScheduled = false;
   bool? _pendingGradientVisibility;
   bool _isCollapsed = false;
+  bool _headerHovered = false;
+  bool _headerFocused = false;
   bool _autoScrollToLatest = true;
+  bool _innerScrollWasUserDriven = false;
+  ScrollDirection _lastInnerUserScrollDirection = ScrollDirection.idle;
+  bool _isProgrammaticInnerScroll = false;
   bool _hasAutoCollapsedForCurrentCompletion = false;
   bool _followParentDuringCollapseAnimation = false;
   late final AnimationController _collapseController;
@@ -284,7 +291,12 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
     final current = position.pixels.clamp(0.0, maxExtent);
     if ((maxExtent - current).abs() <= _bottomTolerance) return;
 
-    _scrollController.jumpTo(maxExtent);
+    _isProgrammaticInnerScroll = true;
+    try {
+      _scrollController.jumpTo(maxExtent);
+    } finally {
+      _isProgrammaticInnerScroll = false;
+    }
   }
 
   void _toggleCollapsed() {
@@ -333,7 +345,12 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
         final position = _scrollController.position;
         final top = position.minScrollExtent;
         if ((position.pixels - top).abs() > _bottomTolerance) {
-          _scrollController.jumpTo(top);
+          _isProgrammaticInnerScroll = true;
+          try {
+            _scrollController.jumpTo(top);
+          } finally {
+            _isProgrammaticInnerScroll = false;
+          }
         }
         _checkOverflow();
       });
@@ -514,15 +531,26 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
     }
 
     final header = canCollapse && hasContent
-        ? InkWell(
-            onTap: _toggleCollapsed,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Align(
-                alignment: Alignment.centerLeft,
+        ? Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              onTap: _toggleCollapsed,
+              onHover: (value) {
+                if (_headerHovered != value) {
+                  setState(() => _headerHovered = value);
+                }
+              },
+              onFocusChange: (value) {
+                if (_headerFocused != value) {
+                  setState(() => _headerFocused = value);
+                }
+              },
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     BotStatus(
                       status: (widget.stage == 4 || widget.stage == 5)
@@ -545,21 +573,25 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
                         fontWeight: FontWeight.w400,
                         height: 1.50,
                         letterSpacing: 0.33,
+                        leadingDistribution: TextLeadingDistribution.even,
                       ),
                     ),
                     const SizedBox(width: 2),
-                    AnimatedBuilder(
-                      animation: _collapseController,
-                      builder: (context, child) {
-                        return Transform.rotate(
-                          angle: (1 - _collapseController.value) * math.pi,
-                          child: child,
-                        );
-                      },
-                      child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 16,
-                        color: secondaryTextColor,
+                    HoverRevealChevron(
+                      visible: _headerHovered || _headerFocused,
+                      child: AnimatedBuilder(
+                        animation: _collapseController,
+                        builder: (context, child) {
+                          return Transform.rotate(
+                            angle: (1 - _collapseController.value) * math.pi,
+                            child: child,
+                          );
+                        },
+                        child: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 16,
+                          color: secondaryTextColor,
+                        ),
                       ),
                     ),
                   ],
@@ -776,16 +808,54 @@ class _DeepThinkingCardState extends State<DeepThinkingCard>
     ScrollPosition? parentPosition,
   ) {
     _checkOverflow();
-    final isUserDrivenUpdate =
+    if (_isProgrammaticInnerScroll) {
+      return false;
+    }
+    if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle) {
+        _innerScrollWasUserDriven = true;
+        _lastInnerUserScrollDirection = notification.direction;
+        if (notification.direction == ScrollDirection.forward) {
+          _autoScrollToLatest = false;
+        }
+      }
+      return false;
+    }
+    final hasDragDetails =
         (notification is ScrollUpdateNotification &&
             notification.dragDetails != null) ||
         (notification is OverscrollNotification &&
             notification.dragDetails != null);
-    if (isUserDrivenUpdate) {
-      _autoScrollToLatest = _isInnerNearLatest(notification.metrics);
-    } else if (notification is ScrollEndNotification &&
-        _isInnerNearLatest(notification.metrics)) {
-      _autoScrollToLatest = true;
+    if (hasDragDetails) {
+      _innerScrollWasUserDriven = true;
+      if (notification is ScrollUpdateNotification &&
+          (notification.scrollDelta ?? 0.0) < 0.0) {
+        _autoScrollToLatest = false;
+      } else {
+        _autoScrollToLatest = _isInnerNearLatest(notification.metrics);
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      if (delta < 0.0 ||
+          (_innerScrollWasUserDriven &&
+              !_isInnerNearLatest(notification.metrics))) {
+        _autoScrollToLatest = false;
+      } else if (delta > 0.0 && _isInnerNearLatest(notification.metrics)) {
+        _autoScrollToLatest = true;
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (_innerScrollWasUserDriven) {
+        final nearLatest = _isInnerNearLatest(notification.metrics);
+        if (!nearLatest) {
+          _autoScrollToLatest = false;
+        } else if (_lastInnerUserScrollDirection != ScrollDirection.forward) {
+          _autoScrollToLatest = true;
+        }
+      } else if (_isInnerNearLatest(notification.metrics)) {
+        _autoScrollToLatest = true;
+      }
+      _innerScrollWasUserDriven = false;
+      _lastInnerUserScrollDirection = ScrollDirection.idle;
     }
     return _forwardOverscrollToParent(notification, parentPosition);
   }

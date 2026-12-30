@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
@@ -17,7 +19,7 @@ void main() {
   final dir = Platform.environment['OMNI_DESKTOP_ADAPTERS_DIR'];
   for (final name in ['codex-acp', 'claude-agent-acp']) {
     test(
-      '$name · 真实 CLI 通过应用内适配器发送、恢复、追加',
+      '$name · 真实 CLI 通过应用内适配器发送、恢复、追加、原生子智能体与跨提供商委派',
       () async {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -426,9 +428,264 @@ stream_max_retries = 0
             isTrue,
           );
         }
+        await runtime.close(imported.conversationId);
+        final root = await open();
+        final history = root.messages
+            .where((m) => m.user == 1)
+            .map((m) => m.text)
+            .toList();
+        root.permissionPolicy = DesktopPermissionPolicy.allow;
+        endpoint.beforeResponse = null;
+        var spawned = false;
+        endpoint.toolCall = (body) {
+          final tools = body['tools'];
+          if (tools is! List ||
+              !jsonEncode(body).contains('test-native-subagent')) {
+            return null;
+          }
+          if (spawned) {
+            if (tools.any((t) => t['name'] == 'SubagentHandback')) {
+              return (
+                name: 'SubagentHandback',
+                arguments: {'message': LocalSseProvider.answer},
+              );
+            }
+            return null;
+          }
+          final namespace = tools
+              .where(
+                (t) =>
+                    t['type'] == 'namespace' &&
+                    (t['tools'] as List).any((a) => a['name'] == 'spawn_agent'),
+              )
+              .firstOrNull;
+          if (namespace == null &&
+              !tools.any(
+                (t) => t['name'] == 'spawn_agent' || t['name'] == 'Agent',
+              )) {
+            return null;
+          }
+          spawned = true;
+          return name == 'codex-acp'
+              ? (
+                  name: namespace == null
+                      ? 'spawn_agent'
+                      : '${namespace['name']}.spawn_agent',
+                  arguments: {'message': 'test-child-Lotus'},
+                )
+              : (
+                  name: 'Agent',
+                  arguments: {
+                    'description': 'Find Lotus',
+                    'prompt': 'test-child-Lotus',
+                    'subagent_type': 'general-purpose',
+                  },
+                );
+        };
+        await runtime
+            .send(root.conversationId, 'test-native-subagent')
+            .timeout(const Duration(seconds: 30));
+        final timeout = Stopwatch()..start();
+        while ((root.subagents.isEmpty ||
+                root.subagents.values.any((s) => s.state != 'idle')) &&
+            timeout.elapsed < const Duration(seconds: 18)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(spawned, isTrue);
+        expect(root.error, isNull);
+        expect(root.lastStopReason, 'end_turn');
+        final child = root.subagents.values.single;
+        expect(child.rootSessionId, root.sessionId);
+        expect(
+          child.stopReason,
+          'end_turn',
+          reason:
+              '${child.state} ${child.error} ${child.transcript.messages.map((m) => m.text)}',
+        );
+        expect(child.model, isNotEmpty);
+        expect(child.parentTurns, hasLength(1));
+        expect(child.canCancel, isFalse);
+        expect(root.messages.where((m) => m.user == 1).map((m) => m.text), [
+          'test-native-subagent',
+          ...history,
+        ]);
+        if (name == 'codex-acp') {
+          expect(
+            child.transcript.messages
+                .where((m) => m.user == 1)
+                .map((m) => m.text),
+            ['test-child-Lotus'],
+          );
+        } else {
+          expect(child.title, 'Find Lotus');
+        }
+        expect(
+          child.transcript.messages.any(
+            (m) => m.user == 2 && m.text == LocalSseProvider.answer,
+          ),
+          isTrue,
+        );
+        await runtime.close(root.conversationId);
+        await _crossDelegate(runtime, endpoint, repo.path, args, name, dir!);
       },
       skip: dir == null,
       timeout: const Timeout(Duration(minutes: 3)),
     );
+  }
+}
+
+Future<void> _crossDelegate(
+  DesktopRuntime runtime,
+  LocalSseProvider endpoint,
+  String cwd,
+  List<String> args,
+  String name,
+  String dir,
+) async {
+  final c = DesktopWorkbenchController(
+    store: DesktopLocalStore(
+      MemoryDesktopKeyValueBackend(),
+      historyStore: InMemoryConversationHistoryStore(),
+    ),
+    runtime: runtime,
+    scheduleTimers: false,
+  );
+  try {
+    await c.init(restoreSelectedSession: false);
+    final peer = name == 'codex-acp' ? 'claude-agent-acp' : 'codex-acp';
+    AgentCliPreset preset(String adapter) => AgentCliPreset(
+      id: 'isolated-$adapter',
+      name: adapter,
+      executable: '/usr/bin/env',
+      args: [...args.take(args.length - 1), '$dir/$adapter'],
+    );
+    final parent = preset(name);
+    final worker = preset(peer);
+    await c.saveAgentLauncher(parent);
+    await c.saveAgentLauncher(worker);
+    final id = (await c.createConversation(
+      cwd: cwd,
+      preset: parent,
+      title: 'cross-provider',
+      modeId: name == 'codex-acp' ? 'read-only' : null,
+    ))!;
+    // Exercise the CLI's user-review path with a single fixture-only MCP call.
+    final requests = <DesktopPermissionRequest>{};
+    void review() {
+      final p = runtime.lookup(id)?.permission;
+      if (p == null || !requests.add(p)) return;
+      final option = p.options.firstWhere((o) => o.kind == 'allow_once');
+      unawaited(c.replyPermission(id, option.optionId, request: p));
+    }
+
+    c.addListener(review);
+    final approvals = <String>[];
+    c.confirmAgentAction = (owner, title, description) async {
+      approvals.add(description);
+      return owner == id && description.contains(peer);
+    };
+    const prompt = 'cross-provider-Lotus-check';
+    var called = false;
+    var searched = false;
+    final seen = <String>{};
+    endpoint.toolCall = (body) {
+      if (called || !jsonEncode(body).contains(prompt)) return null;
+      final tools = body['tools'];
+      if (tools is! List) return null;
+      for (final tool in tools) {
+        if (tool['type'] == 'namespace') {
+          for (final t in tool['tools'] as List) {
+            seen.add('${tool['name']}.${t['name']}');
+          }
+        } else {
+          seen.add(tool['name'].toString());
+        }
+      }
+      final selected = seen
+          .where((name) => name.endsWith('delegate_task'))
+          .firstOrNull;
+      if (selected == null && seen.contains('ToolSearch') && !searched) {
+        searched = true;
+        return (
+          name: 'ToolSearch',
+          arguments: {'query': 'select:mcp__omni__delegate_task'},
+        );
+      }
+      if (selected == null) return null;
+      called = true;
+      return (
+        name: selected,
+        arguments: {
+          'task': 'other-adapter-input',
+          'mode': 'wait',
+          'target': {'providerInstanceId': worker.id},
+        },
+      );
+    };
+    final start = endpoint.requests.length;
+    final notices = <String>[];
+    c.onNotice = notices.add;
+    final sent = await c
+        .submitComposer(id, prompt)
+        .timeout(const Duration(seconds: 55));
+    c.removeListener(review);
+    final session = runtime.lookup(id);
+    expect(sent, isTrue, reason: '$notices ${c.openErrors}');
+    final actions = [
+      for (final r in endpoint.requests.skip(start))
+        for (final element
+            in (r.body['input'] ?? r.body['messages'] ?? const []) as List)
+          if (element is Map &&
+              (element['type'] == 'function_call_output' ||
+                  element['type'] == 'function_call' ||
+                  element['role'] == 'user' &&
+                      element['content'].toString().contains('tool_result')))
+            element,
+    ];
+    expect(
+      called,
+      isTrue,
+      reason:
+          '$name $seen ${session?.error} ${DesktopHandoff.clipped(actions.toString(), 900)}',
+    );
+    expect(
+      approvals,
+      hasLength(1),
+      reason:
+          '$name $notices ${session?.error} ${DesktopHandoff.clipped(actions.toString(), 900)}',
+    );
+    final task = c.childrenOf(id).single;
+    expect(task.presetId, worker.id);
+    expect(
+      c.resultFor(task.id),
+      contains(LocalSseProvider.answer),
+      reason: '$notices ${c.openErrors}',
+    );
+    expect(session!.lastStopReason, 'end_turn');
+    expect(c.messagesFor(id).where((m) => m.user == 1), hasLength(1));
+    expect(
+      endpoint.requests
+          .skip(start)
+          .any(
+            (r) =>
+                jsonEncode(r.body).contains('other-adapter-input') &&
+                !jsonEncode(r.body).contains(prompt),
+          ),
+      isTrue,
+    );
+    expect(
+      endpoint.requests
+          .skip(start)
+          .any(
+            (r) =>
+                jsonEncode(r.body).contains('result_available') &&
+                jsonEncode(r.body).contains(task.id),
+          ),
+      isTrue,
+    );
+    await c.drainBackgroundTasks();
+  } finally {
+    c.dispose();
+    await c.drainBackgroundWrites();
   }
 }

@@ -176,10 +176,12 @@ class ShimmeringStatusText extends StatefulWidget {
     super.key,
     required this.child,
     required this.baseColor,
+    this.highlightColor,
   });
 
   final Widget child;
   final Color baseColor;
+  final Color? highlightColor;
 
   @override
   State<ShimmeringStatusText> createState() => _ShimmeringStatusTextState();
@@ -203,9 +205,11 @@ class _ShimmeringStatusTextState extends State<ShimmeringStatusText>
     if (MediaQuery.disableAnimationsOf(context)) {
       return widget.child;
     }
-    final highlightColor = context.isDarkTheme
-        ? Colors.white.withValues(alpha: 0.92)
-        : Colors.white.withValues(alpha: 0.96);
+    final highlightColor =
+        widget.highlightColor ??
+        (context.isDarkTheme
+            ? Colors.white.withValues(alpha: 0.92)
+            : Colors.white.withValues(alpha: 0.96));
     return AnimatedBuilder(
       animation: _controller,
       child: widget.child,

@@ -38,7 +38,10 @@ import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_tablet_layout.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
+import 'package:ui/features/home/pages/command_overlay/widgets/cards/desktop_compaction_status.dart';
+import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart';
 import 'package:ui/models/chat_message_model.dart';
+import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
@@ -46,6 +49,9 @@ import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/omni_header_body.dart';
 
 part 'workbench_actions.dart';
+part 'subagent_views.dart';
+part 'subagent_panel.dart';
+part 'linked_agents_sheet.dart';
 
 typedef ShowDispatchDialogFn = Future<List<DispatchTarget>?> Function(
   BuildContext context, {
@@ -79,6 +85,13 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   final _sideFocus = FocusNode();
   final _terminals = DesktopTerminalPool();
   final _workspaceTab = ValueNotifier<int>(0);
+  final _subagentPanels = <String, _AgentRef>{};
+  final _agentTabs = <String, List<_AgentRef>>{};
+  _AgentRef? _mainNative;
+  String? _nativeRoot;
+  final _requestSelection = <String, DesktopPermissionRequest>{};
+
+  void _updateAgentPanel(VoidCallback change) => setState(change);
 
   void _showPaneIndex(int index) {
     if (mounted && !_isWorkspaceViewport()) {
@@ -111,6 +124,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       return;
     }
     setState(() {
+      _mainNative = null;
+      _nativeRoot = null;
       _schedulesOpen = false;
       _narrowPaneIndex = 1;
     });
@@ -152,6 +167,27 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   Widget _mainDestination(Widget chat, {required bool leftHidden}) {
+    final agent = _mainNative;
+    final native = agent == null || agent.nativeKey == null
+        ? null
+        : controller.nativeThread(agent.owner, agent.nativeKey!);
+    if (native != null &&
+        agent != null &&
+        controller.selectedConversationId == _nativeRoot) {
+      chat = _readOnlyAgentView(
+        agent,
+        native,
+        main: true,
+        leftHidden: leftHidden,
+      );
+    } else if (controller.selectedConversation?.thread.linked == true) {
+      chat = _readOnlyAgentView(
+        (owner: controller.selectedConversationId!, nativeKey: null),
+        null,
+        main: true,
+        leftHidden: leftHidden,
+      );
+    }
     return IndexedStack(
       index: _schedulesOpen ? 1 : 0,
       sizing: StackFit.expand,
@@ -267,6 +303,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
 
   void _handleControllerChanged() {
     if (!mounted) return;
+    _requestSelection.removeWhere(
+      (_, request) => !controller.runtime.sessions.values.any(
+        (session) => session.pendingPermissions.contains(request),
+      ),
+    );
+    if (_nativeRoot != controller.selectedConversationId) {
+      _nativeRoot = null;
+      _mainNative = null;
+    }
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncPanesFromController();
@@ -428,6 +473,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         event.logicalKey == LogicalKeyboardKey.escape) {
       if (_schedulesOpen) {
         _scheduleKey.currentState?.back();
+        return KeyEventResult.handled;
+      }
+      if (_mainNative != null) {
+        _showChatPane();
         return KeyEventResult.handled;
       }
       final selected = _sideFocus.hasFocus
@@ -735,9 +784,17 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (confirmed && mounted) await bridge.stop();
   }
 
-  Future<void> _replyPermission(String conversationId, String optionId) async {
+  Future<void> _replyPermission(
+    String conversationId,
+    String optionId,
+    DesktopPermissionRequest request,
+  ) async {
     try {
-      await controller.replyPermission(conversationId, optionId);
+      await controller.replyPermission(
+        conversationId,
+        optionId,
+        request: request,
+      );
     } catch (error) {
       _showSnack('审批回复未送达：$error');
       rethrow;
@@ -807,7 +864,11 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('移除项目分组？', style: TextStyle(fontSize: 15)),
-        content: Text('将从侧栏移除项目 $cwd 及其本地会话记录，并断开相关 Agent 连接。磁盘上的文件不会被删除。'),
+        content: Text(
+          '将从侧栏移除项目 $cwd 及其本地会话记录，并断开相关 Agent 连接。'
+          '${controller.linkedAgentsFor(cwd).isEmpty ? '' : '此项目保存的其他电脑配对也会移除。'}'
+          '磁盘上的文件不会被删除。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -824,10 +885,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         ],
       ),
     );
-    if (confirmed == true && mounted) {
-      _terminals.closeProject(cwd);
-      await controller.removeProject(cwd);
-    }
+    if (confirmed != true || !mounted) return;
+    final removed = await controller.removeProject(cwd);
+    if (removed && mounted) _terminals.closeProject(cwd);
   }
 
   Future<void> _showRenameConversationDialog(String id) async {
@@ -1008,7 +1068,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       onMenuTap: _toggleLeftPaneUser,
       onConversationPaneTap: padHeader ? _toggleLeftPaneUser : null,
       onWorkspacePaneTap: _hasWorkspace ? _toggleFiles : null,
-      onProviders: () => unawaited(_openProviders(record?.id)),
       onSideChat: record == null
           ? null
           : () => unawaited(_newRelated(record.id)),
@@ -1031,6 +1090,23 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             icon: LucideIcons.panelsTopLeft,
             onSelected: (_) => _showThreadTools(record),
           ),
+          ChatAppBarAction(
+            label: '连接其他电脑…',
+            icon: LucideIcons.monitor,
+            onSelected: (_) => showWorkbenchSheet<void>(
+              context,
+              (_) => _LinkedAgentsSheet(
+                controller: controller,
+                project: record.cwd,
+              ),
+            ),
+          ),
+          if (record.thread.kind == DesktopThreadKind.delegated)
+            ChatAppBarAction(
+              label: '删除子智能体',
+              icon: LucideIcons.trash2,
+              onSelected: (_) => _confirmDeleteConversation(record.id),
+            ),
         ] else ...[
           ChatAppBarAction(
             label: '打开目录',
@@ -1043,11 +1119,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             onSelected: (_) => _createConversationFlow(),
           ),
         ],
-        ChatAppBarAction(
-          label: '模型提供商',
-          icon: LucideIcons.boxes,
-          onSelected: (_) => _openProviders(record?.id),
-        ),
         ChatAppBarAction(
           label: '手机桥接配对',
           icon: LucideIcons.smartphone,
@@ -1164,14 +1235,44 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final usageByTurn = desktopUsageByTurn(messages);
     final busy = session?.busy ?? false;
     final compacting = record != null && controller.isCompacting(record.id);
+    final activeTurns = _resolveActiveTurnIds(session);
+    // A provider can compact during a workbench summary. In that case its
+    // own timeline entry already shows progress for this conversation.
+    final showSummaryProgress =
+        compacting &&
+        !messages.any((message) {
+          final card = message.cardData;
+          return card != null &&
+              activeTurns.contains(message.runId) &&
+              isAgentCompactionTool(card) &&
+              normalizeAgentToolStatus(card) == 'running';
+        });
     final queued = record != null && controller.queuedFor(record.id).isNotEmpty;
     final modeInConfig =
         session?.configOptions.any(
           (item) => (item['category'] ?? item['id']) == 'mode',
         ) ==
         true;
-    final decision = session?.permission;
-    final approval = record == null ? null : controller.approvalFor(record.id);
+    final agents = record == null
+        ? const <_AgentRowData>[]
+        : _AgentRowData.collect(controller, record.id);
+    final byTurn = <String, List<_AgentRowData>>{};
+    for (final agent in agents) {
+      for (final turn in agent.turns) {
+        byTurn.putIfAbsent(turn, () => []).add(agent.inTurn(turn));
+      }
+    }
+    final workDurations = <String, Duration>{};
+    if (byTurn.isNotEmpty) {
+      for (final message in messages) {
+        final ms = message.turnUsage?['durationMs'];
+        if (message.user != 2 || ms is! int || ms < 0) continue;
+        final turn = message.runId;
+        if (turn != null && byTurn.containsKey(turn)) {
+          workDurations.putIfAbsent(turn, () => Duration(milliseconds: ms));
+        }
+      }
+    }
     final homeGreeting = HomeGreetingSettingsService.notifier.value;
 
     return DesktopFileDropTarget(
@@ -1186,8 +1287,14 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             RelatedThreadBar(
               controller: controller,
               record: record,
-              reveal: _revealSide,
+              reveal: (id) => _openAgent(
+                (owner: id, nativeKey: null),
+                main: _openInAlternatePane
+                    ? !controller.openRelatedInMain
+                    : null,
+              ),
               select: _selectMain,
+              agents: agents.isEmpty ? null : _agentCount(record.id, agents),
             ),
           if (record?.archived == true)
             _InfoBanner(
@@ -1258,43 +1365,81 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                   : (message) => _recallMessage(record.id, message),
               messageDecorator: record == null
                   ? null
-                  : (message, row) => OmniContentWidth(
-                      maxWidth: DesktopComposer.maxContentWidth,
-                      child: DesktopMessageActions(
-                        message: message,
-                        pending: pending != null && message?.id == pending.id,
-                        promptUsage: usageByTurn[message?.runId],
-                        onQuote: (selected) => _quote(record.id, selected),
-                        onReview: message == null
-                            ? null
-                            : () => _reviewTurn(record, message),
-                        onRecall: () {
-                          if (message != null) {
-                            _recallMessage(record.id, message);
-                          }
-                        },
-                        onSide: (selected) => _newRelated(
-                          record.id,
-                          throughMessageId: message?.id,
-                          prompt: selected == null
-                              ? null
-                              : _quotedText(selected),
-                        ),
-                        onFork: () {
-                          if (message != null) {
-                            unawaited(_forkAt(record.id, message));
-                          }
-                        },
-                        child: ChatLinkScope(
-                          onOpen: (context, href) => openDesktopChatLink(
-                            context,
-                            href,
-                            cwd: record.cwd,
+                  : (message, row) {
+                      final id = message?.id;
+                      final turn =
+                          message?.user == 1 &&
+                              id != null &&
+                              id.endsWith('-user')
+                          ? '${id.substring(0, id.length - 5)}-ai'
+                          : null;
+                      final children = byTurn[turn];
+                      final reports = message == null
+                          ? const <Map<String, dynamic>>[]
+                          : desktopChildReports(message);
+                      final decorated = OmniContentWidth(
+                        maxWidth: DesktopComposer.maxContentWidth,
+                        child: reports.isNotEmpty
+                            ? _returnNotice(record, reports)
+                            : DesktopMessageActions(
+                                message: message,
+                                pending:
+                                    pending != null &&
+                                    message?.id == pending.id,
+                                promptUsage: usageByTurn[message?.runId],
+                                onQuote: (selected) =>
+                                    _quote(record.id, selected),
+                                onReview: message == null
+                                    ? null
+                                    : () => _reviewTurn(record, message),
+                                onRecall: () {
+                                  if (message != null) {
+                                    _recallMessage(record.id, message);
+                                  }
+                                },
+                                onSide: (selected) => _newRelated(
+                                  record.id,
+                                  throughMessageId: message?.id,
+                                  prompt: selected == null
+                                      ? null
+                                      : _quotedText(selected),
+                                ),
+                                onFork: () {
+                                  if (message != null) {
+                                    unawaited(_forkAt(record.id, message));
+                                  }
+                                },
+                                child: ChatLinkScope(
+                                  onOpen: (context, href) =>
+                                      openDesktopChatLink(
+                                        context,
+                                        href,
+                                        cwd: record.cwd,
+                                      ),
+                                  child: row,
+                                ),
+                              ),
+                      );
+                      if (children == null) return decorated;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          decorated,
+                          OmniContentWidth(
+                            maxWidth: DesktopComposer.maxContentWidth,
+                            child: _AgentGroup(
+                              key: ValueKey('agent-turn-$id'),
+                              rows: children,
+                              duration: workDurations[turn],
+                              started: activeTurns.contains(turn)
+                                  ? message?.createAt
+                                  : null,
+                              open: _openAgent,
+                            ),
                           ),
-                          child: row,
-                        ),
-                      ),
-                    ),
+                        ],
+                      );
+                    },
               onUserMessageLongPressStart: record == null
                   ? null
                   : (message, details) {
@@ -1303,7 +1448,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       }
                     },
               useAcpPresentation: true,
-              activeAgentTurnIds: _resolveActiveTurnIds(session),
+              activeAgentTurnIds: activeTurns,
               activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
               showEmptyGreeting: homeGreeting.greetingEnabled,
               emptyGreetingQuickPrompts: homeGreeting.quickPrompts,
@@ -1323,34 +1468,20 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                   : () => unawaited(_moveToProject(record.id)),
             ),
           ),
-          if (decision?.question != null && record != null)
-            DesktopQuestionBar(
-              key: ObjectKey(decision!),
-              runtime: controller.runtime,
-              conversationId: record.id,
-              request: decision,
-            ),
-          if (approval != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
-              child: DesktopApprovalCard(
-                key: ObjectKey(decision),
-                request: approval,
-                onReply: (optionId) async {
-                  if (!identical(
-                    controller.runtime.lookup(record!.id)?.permission,
-                    decision,
-                  )) {
-                    _showSnack('该审批请求已失效');
-                    return;
-                  }
-                  await _replyPermission(record.id, optionId);
-                },
+          if (record != null) _agentRequestBar(record, agents),
+          if (showSummaryProgress)
+            const OmniContentWidth(
+              maxWidth: DesktopComposer.maxContentWidth,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: DesktopCompactionStatus(status: 'running'),
               ),
             ),
           DesktopComposer(
             key: side ? _sideKey : _composerKey,
             commands: session?.commands ?? const [],
+            modelMentions: (query) =>
+                controller.modelMentions(query, conversationId: record?.id),
             phrases: homeGreeting.quickPrompts,
             onMention: cwd == null
                 ? null
@@ -1359,7 +1490,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 ? null
                 : (images) => controller.addAttachmentList(inputId, images),
             queueEnabled: record != null,
-            activity: compacting ? 'compacting' : null,
             contextControl: record == null
                 ? null
                 : DesktopContextButton(
@@ -1409,7 +1539,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                 ? null
                 : () {
                     final previous = messages
-                        .where((m) => m.user == 1)
+                        .where(
+                          (m) =>
+                              m.user == 1 && !m.id.startsWith('agent-result-'),
+                        )
                         .firstOrNull;
                     if (previous != null) _recallMessage(record.id, previous);
                   },
@@ -1458,6 +1591,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                     id: inputId,
                     onEdit: (promptId) =>
                         unawaited(_editQueued(inputId, promptId)),
+                    onOpenInSideChat: side
+                        ? null
+                        : (promptId) =>
+                              unawaited(_openQueuedInSideChat(inputId, promptId)),
                   )
                 : side || visibleMessages.isNotEmpty
                 ? null

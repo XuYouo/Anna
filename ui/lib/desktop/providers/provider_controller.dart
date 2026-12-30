@@ -149,7 +149,7 @@ extension DesktopProviders on DesktopWorkbenchController {
     final using = conversations
         .where((record) => record.presetId == profile.id)
         .toList();
-    if (using.any((r) => isThreadOccupied(r.id))) {
+    if (using.any((r) => isThreadOccupied(r.id) || hasActiveSubagents(r.id))) {
       throw StateError('该提供商有会话正在运行，请等本轮结束再修改');
     }
     if (using.any((r) => queuedFor(r.id).isNotEmpty)) {
@@ -225,7 +225,7 @@ extension DesktopProviders on DesktopWorkbenchController {
     final item = providerFor(id);
     if (item == null) return;
     final using = conversations.where((r) => r.presetId == id).toList();
-    if (using.any((r) => isThreadOccupied(r.id))) {
+    if (using.any((r) => isThreadOccupied(r.id) || hasActiveSubagents(r.id))) {
       throw StateError('请先停止该提供商正在运行的会话');
     }
     if (using.any((r) => queuedFor(r.id).isNotEmpty)) {
@@ -479,7 +479,7 @@ extension DesktopProviders on DesktopWorkbenchController {
     String? model,
   }) async {
     final record = recordById(id);
-    if (record == null) return false;
+    if (record == null || record.thread.linked) return false;
     if (record.presetId == preset.id &&
         record.executable == preset.executable &&
         DesktopWorkbenchController._stringListEquals(
@@ -488,7 +488,9 @@ extension DesktopProviders on DesktopWorkbenchController {
         )) {
       return model == null ? true : setModel(id, model);
     }
-    if (isThreadOccupied(id) || queuedFor(id).isNotEmpty) {
+    if (isThreadOccupied(id) ||
+        hasActiveSubagents(id) ||
+        queuedFor(id).isNotEmpty) {
       onNotice?.call('请先结束当前任务并处理队列，再切换提供商');
       return false;
     }
@@ -565,6 +567,10 @@ extension DesktopProviders on DesktopWorkbenchController {
   void setPermissionPolicy(String id, DesktopPermissionPolicy policy) {
     final record = recordById(id);
     if (record == null) return;
+    if (record.thread.linked && policy != DesktopPermissionPolicy.ask) {
+      onNotice?.call('远端工具请求需要逐次确认');
+      return;
+    }
     if (record.thread.kind == DesktopThreadKind.delegated) {
       final parent = recordById(record.thread.parentId);
       if (policy.index > (parent?.permissionPolicy.index ?? 0)) {
@@ -573,14 +579,7 @@ extension DesktopProviders on DesktopWorkbenchController {
       }
     }
     _updateRecord(id, (r) => r.copyWith(permissionPolicy: policy));
-    runtime.lookup(id)?.permissionPolicy = policy;
-    for (final child in childrenOf(
-      id,
-    ).where((c) => c.thread.kind == DesktopThreadKind.delegated)) {
-      if (child.permissionPolicy.index > policy.index) {
-        setPermissionPolicy(child.id, policy);
-      }
-    }
+    runtime.lookup(id)?.permissionPolicy = recordById(id)!.permissionPolicy;
     _persistConversations();
     _changed();
   }
@@ -608,7 +607,8 @@ extension DesktopProviders on DesktopWorkbenchController {
     Object value,
   ) async {
     final session = runtime.lookup(id);
-    if (session == null ||
+    if (recordById(id)?.thread.linked == true ||
+        session == null ||
         session.sessionId != sessionId ||
         isThreadOccupied(id)) {
       throw StateError('会话正在运行或已切换');

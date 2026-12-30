@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/features/home/pages/command_overlay/services/tool_card_detail_gesture_gate.dart';
@@ -685,6 +686,76 @@ void main() {
     expect(find.text('任务已取消'), findsOneWidget);
     expect(find.text('思考完成'), findsOneWidget);
   });
+
+  testWidgets(
+    'pointer wheel scroll up inside streaming thinking card pauses inner auto-scroll',
+    (tester) async {
+      var thinkingText = List.generate(
+        40,
+        (index) => '第 ${index + 1} 行流式思考内容，用于验证滚轮向上翻看时不再跳回底部。',
+      ).join('\n');
+      late StateSetter setState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, stateSetter) {
+                setState = stateSetter;
+                return DeepThinkingCard(
+                  thinkingText: thinkingText,
+                  stage: 1,
+                  isLoading: true,
+                  isCollapsible: false,
+                  maxHeight: 120,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final innerScrollable = find.descendant(
+        of: find.byType(DeepThinkingCard),
+        matching: find.byType(Scrollable),
+      );
+      final innerState = tester.state<ScrollableState>(innerScrollable);
+      expect(innerState.position.maxScrollExtent, greaterThan(60));
+      expect(
+        innerState.position.pixels,
+        closeTo(innerState.position.maxScrollExtent, 2),
+      );
+
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(
+          position: tester.getCenter(innerScrollable),
+          scrollDelta: const Offset(0, -100),
+        ),
+      );
+      await tester.pump();
+      final offsetAfterWheel = innerState.position.pixels;
+      expect(
+        offsetAfterWheel,
+        lessThan(innerState.position.maxScrollExtent - 40),
+      );
+
+      setState(() {
+        thinkingText =
+            '$thinkingText\n追加新的思考行 1\n追加新的思考行 2\n追加新的思考行 3\n追加新的思考行 4';
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(innerState.position.pixels, closeTo(offsetAfterWheel, 2));
+      expect(
+        innerState.position.pixels,
+        lessThan(innerState.position.maxScrollExtent - 40),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
 
 Widget _buildNestedThinkingHarness({

@@ -204,6 +204,193 @@ bool isAgentCompactionTool(Map<String, dynamic> card) {
       title.trim().toLowerCase() == 'compact conversation';
 }
 
+/// Canonical plan/steps extraction shared across ACP reducer, card normalizer,
+/// and chat UI. Handles official ACP `plan`/`plan_update` entries as well as
+/// structured `agent.tool --steps` / `update_plan` / `TodoWrite` arguments.
+List<Map<String, dynamic>> extractAgentPlanEntries(Map<String, dynamic> card) {
+  if (isAgentCompactionTool(card)) return const <Map<String, dynamic>>[];
+
+  final explicitToolType = (card['toolType'] ?? '').toString().trim().toLowerCase();
+  const nonPlanToolTypes = <String>{
+    'terminal',
+    'file',
+    'image',
+    'browser',
+    'calendar',
+    'alarm',
+    'schedule',
+    'memory',
+    'subagent',
+    'compaction',
+  };
+
+  List<Map<String, dynamic>> fromRawList(dynamic value, {required bool strict}) {
+    final decoded = value is String ? _decodeJson(value) : value;
+    if (decoded is! List || decoded.isEmpty) return const <Map<String, dynamic>>[];
+    final parsed = <Map<String, dynamic>>[];
+    for (final rawItem in decoded) {
+      if (rawItem is String) {
+        final text = rawItem.trim();
+        if (text.isNotEmpty) {
+          parsed.add(<String, dynamic>{'content': text, 'status': 'pending'});
+        }
+        continue;
+      }
+      final map = _asStringMap(rawItem);
+      if (map == null) continue;
+      // Ignore UI/workflow automation action objects with selectors/action_type.
+      if (strict &&
+          (map.containsKey('action_type') || map.containsKey('selector'))) {
+        return const <Map<String, dynamic>>[];
+      }
+      final text = _firstString([
+        map['content'],
+        map['step'],
+        map['title'],
+        map['text'],
+        map['description'],
+        map['task'],
+        map['label'],
+        if (!strict) map['name'],
+      ]);
+      if (text == null || text.isEmpty) continue;
+      final status = _normalizePlanStepStatus(map);
+      parsed.add(<String, dynamic>{
+        'content': text,
+        'status': status,
+        if (_firstString([map['activeForm'], map['active_form']]) != null)
+          'activeForm': _firstString([map['activeForm'], map['active_form']])!,
+        if (_firstString([map['priority']]) != null)
+          'priority': _firstString([map['priority']])!,
+        if (_firstString([map['detail'], map['note']]) != null)
+          'detail': _firstString([map['detail'], map['note']])!,
+      });
+    }
+    return parsed;
+  }
+
+  for (final direct in [
+    card['planEntries'],
+    card['entries'],
+    card['steps'],
+    card['todos'],
+  ]) {
+    final entries = fromRawList(direct, strict: false);
+    if (entries.isNotEmpty) return entries;
+  }
+
+  for (final container in [card['plan'], card['planData']]) {
+    final direct = fromRawList(container, strict: true);
+    if (direct.isNotEmpty) return direct;
+    final map = _asStringMap(container);
+    if (map != null) {
+      for (final key in const ['entries', 'steps', 'items', 'todos']) {
+        final entries = fromRawList(map[key], strict: false);
+        if (entries.isNotEmpty) return entries;
+      }
+    }
+  }
+
+  if (nonPlanToolTypes.contains(explicitToolType)) {
+    return const <Map<String, dynamic>>[];
+  }
+
+  final rawArgs = <Map<String, dynamic>>[];
+  for (final candidate in [
+    card['rawInput'],
+    card['arguments'],
+    card['args'],
+    card['input'],
+    card['argsJson'],
+  ]) {
+    final map = _asStringMap(candidate);
+    if (map != null && map.isNotEmpty) rawArgs.add(map);
+  }
+  for (final args in rawArgs) {
+    for (final key in const ['steps', 'planEntries', 'entries', 'todos', 'plan']) {
+      final value = args[key];
+      final entries = fromRawList(value, strict: true);
+      if (entries.isNotEmpty) return entries;
+      final nested = _asStringMap(value);
+      if (nested != null) {
+        for (final nestedKey in const ['entries', 'steps', 'items', 'todos']) {
+          final nestedEntries = fromRawList(nested[nestedKey], strict: true);
+          if (nestedEntries.isNotEmpty) return nestedEntries;
+        }
+      }
+    }
+  }
+
+  return const <Map<String, dynamic>>[];
+}
+
+String _normalizePlanStepStatus(Map<String, dynamic> entry) {
+  final raw = _firstString([entry['status'], entry['state']])?.toLowerCase();
+  if (raw != null && raw.isNotEmpty) {
+    switch (raw) {
+      case 'completed':
+      case 'complete':
+      case 'done':
+      case 'finished':
+      case 'success':
+      case 'succeeded':
+        return 'completed';
+      case 'in_progress':
+      case 'in-progress':
+      case 'inprogress':
+      case 'running':
+      case 'active':
+      case 'working':
+      case 'doing':
+      case 'started':
+        return 'in_progress';
+      case 'failed':
+      case 'error':
+        return 'failed';
+      case 'cancelled':
+      case 'canceled':
+      case 'skipped':
+      case 'interrupted':
+        return 'cancelled';
+      case 'pending':
+      case 'todo':
+      case 'queued':
+      case 'not_started':
+      case 'open':
+        return 'pending';
+    }
+  }
+  if (entry['completed'] == true || entry['done'] == true) return 'completed';
+  if (entry['active'] == true || entry['running'] == true) return 'in_progress';
+  return 'pending';
+}
+
+/// Optional explanation/summary note carried by plan tools (e.g., `update_plan`
+/// or `agent.tool --steps --explanation ...`).
+String? extractAgentPlanExplanation(Map<String, dynamic> card) {
+  final direct = _firstString([card['explanation'], card['planExplanation']]);
+  if (direct != null) return direct;
+  for (final candidate in [
+    card['planData'],
+    card['rawInput'],
+    card['arguments'],
+    card['args'],
+    card['argsJson'],
+  ]) {
+    final map = _asStringMap(candidate);
+    final value = _firstString([map?['explanation'], map?['planExplanation']]);
+    if (value != null) return value;
+  }
+  return null;
+}
+
+/// Whether a tool card represents a structured `steps` / `plan` payload
+/// (including `agent.tool --steps`, `update_plan`, `TodoWrite`, and ACP plans).
+bool isAgentStepsPlanCard(Map<String, dynamic> card) {
+  if (isAgentCompactionTool(card)) return false;
+  return extractAgentPlanEntries(card).isNotEmpty;
+}
+
 String normalizeAgentToolStatus(
   Map<String, dynamic> raw, {
   String fallbackStatus = 'running',
@@ -654,6 +841,15 @@ String _inferToolType({
   if (_containsAny(name, const ['subagent', 'sub_agent', 'delegate_agent'])) {
     return 'subagent';
   }
+  if (_containsAny(shortName, const [
+    'update_plan',
+    'write_plan',
+    'todo_write',
+    'todowrite',
+    'manage_plan',
+  ])) {
+    return 'plan';
+  }
   final commandToolType = _inferToolTypeFromCommand(arguments);
   if (commandToolType != null && _looksLikeCommandToolName(name)) {
     return commandToolType;
@@ -715,6 +911,9 @@ String _inferToolType({
   }
   if (_containsAny(name, const ['calendar', 'calendar_event'])) {
     return 'calendar';
+  }
+  if (extractAgentPlanEntries(arguments).isNotEmpty) {
+    return 'plan';
   }
   if (canonicalItemType == 'mcpToolCall') {
     return 'mcp';

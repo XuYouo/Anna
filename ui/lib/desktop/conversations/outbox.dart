@@ -4,6 +4,22 @@ part of '../desktop_controller.dart';
 /// Only the ACP runtime admits a turn. Restored, stopped and failed queues
 /// require explicit resume, including after an unclean application exit.
 extension DesktopOutbox on DesktopWorkbenchController {
+  bool _agentQueueItem(String item) =>
+      item.startsWith('delegated-') || item.startsWith('agent-result-');
+
+  void _stopQueuedDelegations(String id) {
+    final list = _outbox[id];
+    if (_dequeueing.contains(id) || list?.isNotEmpty == true) pauseOutbox(id);
+    if (list == null || !list.any((e) => _agentQueueItem(e.id))) return;
+    list.removeWhere((item) => _agentQueueItem(item.id));
+    if (list.isEmpty && !_dequeueing.contains(id)) _pausedQueues.remove(id);
+    _trackBackground(
+      _saveQueue(id).catchError((Object _) {
+        onNotice?.call('已停止派发，未能更新本地队列');
+      }),
+    );
+  }
+
   List<ChatQueuedPrompt> queuedFor(String id) =>
       List.unmodifiable(_outbox[id] ?? const <ChatQueuedPrompt>[]);
   Set<String> get queuedConversationIds => {
@@ -55,6 +71,12 @@ extension DesktopOutbox on DesktopWorkbenchController {
     if (record == null || _closing.contains(id) || _switching.contains(id)) {
       return false;
     }
+    if (record.thread.linked &&
+        (fromComposer ||
+            attachments?.isNotEmpty == true ||
+            submissionId?.startsWith('delegated-') != true)) {
+      return false;
+    }
     final files =
         attachments ??
         (fromComposer ? attachmentsFor(id) : const <DesktopAttachment>[]);
@@ -94,6 +116,7 @@ extension DesktopOutbox on DesktopWorkbenchController {
   bool isSteering(String id) => _steeringIds.contains(id);
 
   Future<bool> steerDraft(String id) async {
+    if (recordById(id)?.thread.linked == true) return false;
     final session = runtime.lookup(id);
     final turn = session?.activePromptId;
     final text = draftFor(id);
@@ -264,6 +287,64 @@ extension DesktopOutbox on DesktopWorkbenchController {
     }
   }
 
+  /// Steer a queued prompt directly into the active turn when supported;
+  /// otherwise fall back to stopping the current turn and sending it next.
+  Future<bool> steerQueued(String id, String promptId) async {
+    final item = queuedFor(id).where((p) => p.id == promptId).firstOrNull;
+    if (item == null) return false;
+    final session = runtime.lookup(id);
+    final turn = session?.activePromptId;
+    final canSteerInTurn =
+        recordById(id)?.thread.linked != true &&
+        session != null &&
+        turn != null &&
+        session.busy &&
+        session.supportsSteering &&
+        item.text.trim().isNotEmpty &&
+        item.attachments.isEmpty &&
+        !_compacting.contains(id) &&
+        !item.text.trimLeft().startsWith('/');
+    if (!canSteerInTurn) {
+      await prioritizeQueued(id, promptId);
+      return true;
+    }
+    if (!_steeringIds.add(id)) return false;
+    final receipt = 'steer-${_generateConversationId()}';
+    _changed();
+    try {
+      if (_disposed ||
+          runtime.lookup(id) != session ||
+          session.activePromptId != turn) {
+        return false;
+      }
+      final accepted = await runtime.steer(
+        id,
+        expectedTurnId: turn,
+        requestId: receipt,
+        text: item.text,
+      );
+      if (!accepted) {
+        onNotice?.call('当前任务已结束，将按队列继续发送');
+        return false;
+      }
+      if (_disposed || recordById(id) == null) return true;
+      await _saveHistorySnapshotNow(id, session.messages);
+      await changeQueued(id, promptId, remove: true);
+      return true;
+    } catch (e) {
+      if (!_disposed) {
+        onNotice?.call(
+          '未能补充到当前任务，已保留在队列中。${DesktopWorkbenchController._cleanErrorMessage(e)}',
+        );
+      }
+      return false;
+    } finally {
+      _steeringIds.remove(id);
+      _changed();
+      _kickOutbox(id);
+    }
+  }
+
   /// Explicit "stop and send next" never replays or overlaps the running
   /// prompt. The official PromptResponse owns the release of its reservation.
   Future<void> prioritizeQueued(String id, String promptId) async {
@@ -349,6 +430,7 @@ extension DesktopOutbox on DesktopWorkbenchController {
       if (!submitted &&
           !_disposed &&
           recordById(id) != null &&
+          !(_agentQueueItem(item.id) && queuePaused(id)) &&
           (!item.id.startsWith('scheduled-') || _runPending(item.id))) {
         _pausedQueues.add(id);
         _outbox.putIfAbsent(id, () => []).insert(0, item);
@@ -362,6 +444,9 @@ extension DesktopOutbox on DesktopWorkbenchController {
         await _saveQueue(id).catchError((Object _) {
           onNotice?.call('队列写入失败，请先取回草稿');
         });
+      }
+      if (_agentQueueItem(item.id) && queuedFor(id).isEmpty) {
+        _pausedQueues.remove(id);
       }
       _changed();
       _kickOutbox(id);

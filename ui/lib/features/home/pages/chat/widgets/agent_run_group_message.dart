@@ -5,6 +5,7 @@ import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
 import 'package:ui/features/home/pages/chat/widgets/agent_run_details_sheet.dart';
 import 'package:ui/features/home/pages/chat/widgets/agent_run_header.dart';
 import 'package:ui/features/home/pages/chat/widgets/desktop_tool_call_group.dart';
+import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart'
     show InlineToolDiffScope;
 import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
@@ -14,6 +15,7 @@ import 'package:ui/features/home/pages/command_overlay/widgets/message_bubble.da
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_avatar_service.dart';
 import 'package:ui/services/agent_message_kinds.dart';
+import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_avatar.dart';
@@ -280,11 +282,13 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
   String? _activeToolLabel(BuildContext context) {
     final isEnglish =
         Localizations.maybeLocaleOf(context)?.languageCode == 'en';
+    final desktop = Theme.of(context).platform == TargetPlatform.macOS;
     for (final message in widget.group.processMessagesNewestFirst) {
       final cardData = message.cardData;
       if (cardData == null || cardData['type'] != kAgentToolSummaryCardType) {
         continue;
       }
+      if (desktop && isAgentCompactionTool(cardData)) continue;
       final status = (cardData['status'] ?? '').toString().trim().toLowerCase();
       if (status == 'running' || status == 'pending') {
         return resolveAgentToolProgressTitle(cardData, isEnglish: isEnglish);
@@ -443,6 +447,9 @@ class _AgentRunGroupMessageState extends State<AgentRunGroupMessage>
         return false;
       }
       if (!desktop) return true;
+      // Compaction marks a context boundary even after the call finishes.
+      // Keep the batches on either side independently expandable.
+      if (isAgentCompactionTool(message.cardData!)) return false;
       // Keep an inspected file in place when later calls form a batch.
       // Closing it must not change the identity of the following group.
       if (choices.containsKey(diffKey(message))) return false;
@@ -566,7 +573,7 @@ String _toolGroupKey(String taskId, List<ChatMessageModel> messages) {
 // counters live on individually rendered tool cards if anyone needs them
 // later.
 
-class _AgentToolCallGroup extends StatelessWidget {
+class _AgentToolCallGroup extends StatefulWidget {
   const _AgentToolCallGroup({
     super.key,
     required this.groupKey,
@@ -587,9 +594,17 @@ class _AgentToolCallGroup extends StatelessWidget {
   buildMessageBubble;
 
   @override
+  State<_AgentToolCallGroup> createState() => _AgentToolCallGroupState();
+}
+
+class _AgentToolCallGroupState extends State<_AgentToolCallGroup> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    final primaryCard = _primaryCardData(messages);
+    final primaryCard = _primaryCardData(widget.messages);
     final status = (primaryCard['status'] ?? 'running').toString();
     final toolType = (primaryCard['toolType'] ?? '').toString();
     final mutedColor = palette.textSecondary.withValues(
@@ -598,13 +613,16 @@ class _AgentToolCallGroup extends StatelessWidget {
     final titleColor = palette.textSecondary.withValues(
       alpha: context.isDarkTheme ? 0.94 : 0.88,
     );
+    final hoverColor = palette.textPrimary.withValues(
+      alpha: context.isDarkTheme ? 0.08 : 0.05,
+    );
     final overlayColor = palette.accentPrimary.withValues(
       alpha: context.isDarkTheme ? 0.10 : 0.06,
     );
     final isEnglish =
         Localizations.maybeLocaleOf(context)?.languageCode == 'en';
     final title = _toolGroupTitle(
-      messages,
+      widget.messages,
       isEnglish: isEnglish,
       primaryCard: primaryCard,
     );
@@ -620,63 +638,86 @@ class _AgentToolCallGroup extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Tooltip(
-              message: _toolGroupTooltip(messages),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: ValueKey('agent-tool-call-group-toggle-$groupKey'),
-                  onTap: onToggle,
-                  splashColor: overlayColor,
-                  highlightColor: overlayColor,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(2, 5, 5, 5),
-                    child: Row(
-                      children: [
-                        Icon(
-                          resolveAgentToolStatusIcon(status, toolType),
-                          size: 16,
-                          color: mutedColor,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: titleColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0,
-                              height: 1.18,
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: _toolGroupTooltip(widget.messages),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    key: ValueKey(
+                      'agent-tool-call-group-toggle-${widget.groupKey}',
+                    ),
+                    onTap: widget.onToggle,
+                    onHover: (value) {
+                      if (_hovered != value) setState(() => _hovered = value);
+                    },
+                    onFocusChange: (value) {
+                      if (_focused != value) setState(() => _focused = value);
+                    },
+                    hoverColor: hoverColor,
+                    splashColor: overlayColor,
+                    highlightColor: overlayColor,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Icon(
+                            resolveAgentToolStatusIcon(status, toolType),
+                            size: 16,
+                            color: mutedColor,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: titleColor,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0,
+                                height: 1.18,
+                                leadingDistribution:
+                                    TextLeadingDistribution.even,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${messages.length}',
-                          style: TextStyle(
-                            color: mutedColor,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            height: 1,
+                          const SizedBox(width: 8),
+                          Text(
+                            '${widget.messages.length}',
+                            style: TextStyle(
+                              color: mutedColor,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              height: 1,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        AnimatedRotation(
-                          turns: expanded ? 0.5 : 0,
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          child: Icon(
-                            LucideIcons.chevronDown,
-                            size: 18,
-                            color: mutedColor,
+                          const SizedBox(width: 4),
+                          HoverRevealChevron(
+                            visible: _hovered || _focused,
+                            child: AnimatedRotation(
+                              turns: widget.expanded ? 0.5 : 0,
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: Icon(
+                                LucideIcons.chevronDown,
+                                size: 18,
+                                color: mutedColor,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -686,13 +727,13 @@ class _AgentToolCallGroup extends StatelessWidget {
               duration: const Duration(milliseconds: 260),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topLeft,
-              child: expanded
+              child: widget.expanded
                   ? Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: messages
-                            .map((message) => buildMessageBubble(message))
+                        children: widget.messages
+                            .map((message) => widget.buildMessageBubble(message))
                             .toList(growable: false),
                       ),
                     )
@@ -745,7 +786,7 @@ class _AgentToolCallGroup extends StatelessWidget {
 ///
 /// ACP turns go through [AgentRunHeader] instead, which also covers the
 /// in-flight state.
-class _LegacyAgentRunSummaryHeader extends StatelessWidget {
+class _LegacyAgentRunSummaryHeader extends StatefulWidget {
   const _LegacyAgentRunSummaryHeader({
     super.key,
     required this.group,
@@ -760,10 +801,23 @@ class _LegacyAgentRunSummaryHeader extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_LegacyAgentRunSummaryHeader> createState() =>
+      _LegacyAgentRunSummaryHeaderState();
+}
+
+class _LegacyAgentRunSummaryHeaderState
+    extends State<_LegacyAgentRunSummaryHeader> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final isEnglish =
         Localizations.maybeLocaleOf(context)?.languageCode == 'en';
     final palette = context.omniPalette;
+    final group = widget.group;
+    final taskId = widget.taskId;
+    final expanded = widget.expanded;
     // Both collapsed AND expanded show the same "已处理 <elapsed>" label.
     // The per-tool count summary was deliberately retired — the user wants
     // the header noise-free in both states. The elapsed-time suffix is
@@ -786,7 +840,13 @@ class _LegacyAgentRunSummaryHeader extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onTap,
+          onTap: widget.onTap,
+          onHover: (value) {
+            if (_hovered != value) setState(() => _hovered = value);
+          },
+          onFocusChange: (value) {
+            if (_focused != value) setState(() => _focused = value);
+          },
           borderRadius: BorderRadius.circular(10),
           splashFactory: NoSplash.splashFactory,
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -826,15 +886,18 @@ class _LegacyAgentRunSummaryHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 2),
-                  AnimatedRotation(
-                    turns: expanded ? 0 : -0.25,
-                    duration: _AgentRunGroupMessageState._kToggleDuration,
-                    curve: Curves.easeInOutCubicEmphasized,
-                    child: Icon(
-                      LucideIcons.chevronDown,
-                      key: ValueKey('agent-run-summary-chevron-$taskId'),
-                      size: 18,
-                      color: labelColor,
+                  HoverRevealChevron(
+                    visible: _hovered || _focused,
+                    child: AnimatedRotation(
+                      turns: expanded ? 0 : -0.25,
+                      duration: _AgentRunGroupMessageState._kToggleDuration,
+                      curve: Curves.easeInOutCubicEmphasized,
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        key: ValueKey('agent-run-summary-chevron-$taskId'),
+                        size: 18,
+                        color: labelColor,
+                      ),
                     ),
                   ),
                 ],

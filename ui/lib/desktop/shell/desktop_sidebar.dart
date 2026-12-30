@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -334,15 +335,16 @@ class DesktopSidebarState extends State<DesktopSidebar> {
       for (final c in widget.conversations)
         if (!c.archived) c.id,
     };
-    // Side questions live on their parent's tab strip. Keep them reachable
-    // on search, manual pin, promotion and when they need attention.
+    // Children stay reachable through the parent, search, pinning, direct
+    // selection and alerts without crowding out top-level conversations.
     final activeConversations = widget.conversations
         .where(
           (c) =>
               !c.archived &&
               _inScope(_scope, c) &&
               (_filtering ||
-                  c.thread.kind != DesktopThreadKind.side ||
+                  (c.thread.kind != DesktopThreadKind.side &&
+                      c.thread.kind != DesktopThreadKind.delegated) ||
                   !primaryIds.contains(c.thread.parentId) ||
                   c.pinned ||
                   _query.trim().isNotEmpty ||
@@ -1322,8 +1324,12 @@ class _ConversationRowState extends State<_ConversationRow> {
               conversation: widget.conversation,
               avatarColorIndex: widget.avatarColorIndex,
               title: _title,
+              leading: _buildLeadingIcon(
+                dialogContext,
+                dialogContext.omniPalette,
+              ),
               compact: true,
-              isExecuting: widget.busy,
+              isExecuting: false,
             ),
           ),
           actions: [
@@ -1372,6 +1378,49 @@ class _ConversationRowState extends State<_ConversationRow> {
     widget.onMenuAction(selected, _startRename);
   }
 
+  Widget _buildLeadingIcon(BuildContext context, OmniThemePalette palette) {
+    final agentId = widget.conversation.agentId?.trim() ?? '';
+    if (widget.busy) {
+      return _SidebarRunningAgentIcon(
+        key: ValueKey('sidebar-running-${widget.record.id}'),
+        agentId: agentId,
+        fallbackColor: palette.textSecondary,
+      );
+    }
+    final baseIcon = AgentBrandIcon(
+      agentId: agentId,
+      size: 15,
+      fallbackColor: palette.textSecondary,
+    );
+    if (widget.attention && !widget.selected) {
+      return Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          baseIcon,
+          PositionedDirectional(
+            end: -2,
+            bottom: -2,
+            child: Semantics(
+              label: '有新回复',
+              child: Container(
+                key: ValueKey('sidebar-attention-${widget.record.id}'),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: palette.brandPrimary,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: desktopSidebarColor(context)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return baseIcon;
+  }
+
   Widget? _buildTrailingStatus(BuildContext context, OmniThemePalette palette) {
     final record = widget.record;
     Widget icon(IconData icon, Color color, Key key) {
@@ -1395,17 +1444,6 @@ class _ConversationRowState extends State<_ConversationRow> {
           LucideIcons.circleAlert,
           const Color(0xFFD9534F),
           ValueKey('sidebar-error-${record.id}'),
-        ),
-      );
-    }
-    if (widget.attention && !widget.selected) {
-      return Container(
-        key: ValueKey('sidebar-attention-${record.id}'),
-        width: 6,
-        height: 6,
-        decoration: BoxDecoration(
-          color: palette.brandPrimary,
-          shape: BoxShape.circle,
         ),
       );
     }
@@ -1523,6 +1561,7 @@ class _ConversationRowState extends State<_ConversationRow> {
                     compact: true,
                     conversation: widget.conversation,
                     avatarColorIndex: widget.avatarColorIndex,
+                    leading: _buildLeadingIcon(context, palette),
                     title: _title,
                     titleWidget: _renaming
                         ? _buildRenameField(context, palette)
@@ -1536,7 +1575,7 @@ class _ConversationRowState extends State<_ConversationRow> {
                                   : FontWeight.w400,
                             ),
                           ),
-                    isExecuting: widget.busy,
+                    isExecuting: false,
                     badge: status,
                     trailing: _renaming
                         ? null
@@ -1624,4 +1663,221 @@ class _ThemeMenu extends StatelessWidget {
       child: _menuRowContent(icon, label),
     );
   }
+}
+
+/// Graceful looping particle dissolve-and-reassemble breathing animation for
+/// the leading agent brand icon of an actively running sidebar conversation.
+class _SidebarRunningAgentIcon extends StatefulWidget {
+  const _SidebarRunningAgentIcon({
+    super.key,
+    required this.agentId,
+    required this.fallbackColor,
+  });
+
+  final String agentId;
+  final Color fallbackColor;
+
+  @override
+  State<_SidebarRunningAgentIcon> createState() =>
+      _SidebarRunningAgentIconState();
+}
+
+class _SidebarRunningAgentIconState extends State<_SidebarRunningAgentIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2800),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disable = MediaQuery.disableAnimationsOf(context);
+    if (disable) {
+      _controller.stop();
+      _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final icon = AgentBrandIcon(
+      agentId: widget.agentId,
+      size: 15,
+      fallbackColor: widget.fallbackColor,
+    );
+    if (disableAnimations) {
+      return Semantics(label: '进行中', child: icon);
+    }
+    return Semantics(
+      label: '进行中',
+      child: RepaintBoundary(
+        child: SizedBox.square(
+          dimension: 16,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedBuilder(
+                animation: _controller,
+                child: icon,
+                builder: (context, child) {
+                  final breath = _breathingEnvelope(_controller.value);
+                  final opacity = (1.0 - breath * 0.86).clamp(0.14, 1.0);
+                  final scale = 1.0 - breath * 0.14 +
+                      math.sin(_controller.value * 2 * math.pi) * 0.025;
+                  return Opacity(
+                    opacity: opacity,
+                    child: Transform.scale(scale: scale, child: child),
+                  );
+                },
+              ),
+              IgnorePointer(
+                child: OverflowBox(
+                  maxWidth: 28,
+                  maxHeight: 28,
+                  child: CustomPaint(
+                    size: const Size.square(28),
+                    painter: _SidebarIconParticlePainter(
+                      progress: _controller,
+                      primaryColor: palette.textPrimary,
+                      accentColor: palette.brandPrimary,
+                      isDark: context.isDarkTheme,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Smooth raised-cosine breathing envelope with a brief assembled rest at both
+/// ends of the loop so the agent mark stays clearly recognizable.
+double _breathingEnvelope(double t) {
+  const start = 0.10;
+  const end = 0.90;
+  if (t <= start || t >= end) return 0.0;
+  final u = (t - start) / (end - start);
+  final s = math.sin(math.pi * u);
+  return s * s;
+}
+
+class _ParticleSpec {
+  const _ParticleSpec({
+    required this.homeRadius,
+    required this.angle,
+    required this.drift,
+    required this.swirl,
+    required this.lift,
+    required this.stagger,
+    required this.radius,
+    required this.accent,
+  });
+
+  final double homeRadius;
+  final double angle;
+  final double drift;
+  final double swirl;
+  final double lift;
+  final double stagger;
+  final double radius;
+  final bool accent;
+}
+
+class _SidebarIconParticlePainter extends CustomPainter {
+  _SidebarIconParticlePainter({
+    required this.progress,
+    required this.primaryColor,
+    required this.accentColor,
+    required this.isDark,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
+  final Color primaryColor;
+  final Color accentColor;
+  final bool isDark;
+
+  static final List<_ParticleSpec> _particles = _buildParticles();
+
+  static List<_ParticleSpec> _buildParticles() {
+    const count = 18;
+    const goldenAngle = 2.399963229728653;
+    return List<_ParticleSpec>.generate(count, (i) {
+      final norm = (i + 0.5) / count;
+      final r = math.sqrt(norm) * 5.6;
+      final angle = i * goldenAngle;
+      // Outer rim particles detach slightly earlier and return last.
+      final stagger = (0.5 - math.sqrt(norm)) * 0.12;
+      return _ParticleSpec(
+        homeRadius: r,
+        angle: angle,
+        drift: 3.1 + (i % 4) * 0.72,
+        swirl: (i.isEven ? 1 : -1) * (0.42 + (i % 3) * 0.14),
+        lift: -0.6 - (i % 3) * 0.35,
+        stagger: stagger,
+        radius: 0.78 + (i % 3) * 0.24,
+        accent: i % 3 == 0,
+      );
+    }, growable: false);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress.value;
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final corePaint = Paint()..style = PaintingStyle.fill;
+    final haloPaint = Paint()..style = PaintingStyle.fill;
+
+    for (final p in _particles) {
+      final localT = (t + p.stagger).clamp(0.0, 1.0);
+      final disperse = _breathingEnvelope(localT);
+      if (disperse <= 0.004) continue;
+
+      final travel = Curves.easeInOutCubic.transform(disperse);
+      final theta = p.angle + p.swirl * travel;
+      final radiusFromCenter = p.homeRadius + p.drift * travel;
+      final x = cx + math.cos(theta) * radiusFromCenter;
+      final y = cy + math.sin(theta) * radiusFromCenter + p.lift * travel;
+
+      // Particles bloom in as the icon dissolves and gently fade out as they
+      // merge back into the crisp icon silhouette.
+      final alpha =
+          (math.sin(math.pi * disperse.clamp(0.0, 1.0)) * (isDark ? 0.92 : 0.85))
+              .clamp(0.0, 1.0);
+      if (alpha <= 0.01) continue;
+
+      final r = p.radius * (0.65 + 0.55 * math.sin(math.pi * travel));
+      final base = p.accent
+          ? Color.lerp(primaryColor, accentColor, isDark ? 0.72 : 0.82)!
+          : primaryColor;
+
+      haloPaint.color = base.withValues(alpha: alpha * 0.22);
+      canvas.drawCircle(Offset(x, y), r * 1.95, haloPaint);
+
+      corePaint.color = base.withValues(alpha: alpha);
+      canvas.drawCircle(Offset(x, y), r, corePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SidebarIconParticlePainter oldDelegate) =>
+      oldDelegate.primaryColor != primaryColor ||
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.progress != progress;
 }

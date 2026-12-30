@@ -167,12 +167,75 @@ void main() {
     expect(find.byTooltip('置顶忙碌会话\n正在重构侧栏'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('home-conversation-executing-dot')),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.byKey(const ValueKey('sidebar-running-c1')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar-pinned-c1')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar-permission-c2')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar-error-c3')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar-attention-c4')), findsOneWidget);
+    final attentionDot = find.byKey(const ValueKey('sidebar-attention-c4'));
+    expect(attentionDot, findsOneWidget);
+    final c4Row = find.byKey(const ValueKey('sidebar-conv-c4'));
+    final c4Icon = find.descendant(
+      of: c4Row,
+      matching: find.byType(AgentBrandIcon),
+    );
+    final dotRect = tester.getRect(attentionDot);
+    final iconRect = tester.getRect(c4Icon);
+    expect(dotRect.center.dx, greaterThan(iconRect.center.dx));
+    expect(dotRect.center.dy, greaterThan(iconRect.center.dy));
+    expect((dotRect.right - iconRect.right).abs(), lessThanOrEqualTo(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('运行中图标呼吸粒子动画循环绘制，已完成未读进入会话后清除右下角圆点', (tester) async {
+    String? selected = 'c1';
+    final attention = {'c2'};
+    await tester.pumpWidget(
+      _wrapSidebar(
+        StatefulBuilder(
+          builder: (context, setState) => DesktopSidebar(
+            projects: const [
+              DesktopProjectGroup(cwd: '/work/app', name: 'app', createdAt: 1),
+            ],
+            conversations: [
+              _conv('c1', title: '运行中会话', presetId: 'codex', updatedAt: 20),
+              _conv('c2', title: '已完成未读', presetId: 'claude-code', updatedAt: 19),
+            ],
+            presets: kDefaultAgentCliPresets,
+            selectedConversationId: selected,
+            busyIds: const {'c1'},
+            attentionIds: Set<String>.from(attention),
+            errorIds: const {},
+            permissionIds: const {},
+            activeSessionIds: const {'c1'},
+            themeMode: ThemeMode.dark,
+            runningCount: 1,
+            phoneBridgeRunning: false,
+            callbacks: _callbacks(
+              onSelectConversation: (id) => setState(() {
+                selected = id;
+                if (id != null) attention.remove(id);
+              }),
+            ),
+          ),
+        ),
+        themeMode: ThemeMode.dark,
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('sidebar-running-c1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-attention-c2')), findsOneWidget);
+    // Advance through the breathing particle cycle cleanly.
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 1400));
+    expect(tester.takeException(), isNull);
+
+    // Entering the unread conversation marks it read and hides the dot.
+    await tester.tap(find.byKey(const ValueKey('sidebar-conv-c2')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('sidebar-attention-c2')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -430,11 +493,11 @@ void main() {
             find.byKey(const ValueKey('sidebar-conv-c1')),
             buttons: kSecondaryButton,
           );
-          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 350));
           expect(find.byType(ConversationContextMenu), findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.tapAt(const Offset(4, 4));
-          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 350));
           expect(find.byType(ConversationContextMenu), findsNothing);
         }
       });

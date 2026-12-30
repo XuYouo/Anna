@@ -8,7 +8,12 @@ import 'package:ui/desktop/bridge/tailnet_sidecar.dart';
 import 'package:ui/desktop/bridge/bridge_server.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart'
     show buildPairingPayload, generateBridgeToken;
-import 'package:ui/desktop/runtime/desktop_runtime.dart' show startDesktopAgent;
+import 'package:ui/desktop/runtime/desktop_runtime.dart'
+    show
+        DesktopBridgeEndpoint,
+        DesktopBridgeLaunch,
+        DesktopRuntime,
+        startDesktopAgent;
 import 'package:ui/features/home/pages/agent/codex_bridge_qr_scanner_page.dart'
     show CodexBridgeQrScanResult;
 
@@ -623,6 +628,48 @@ void main() {
           const Duration(seconds: 10),
         );
         expect(agentExitCode, isA<int>());
+
+        // Use the same paired launcher through the two live tunnel nodes.
+        // The fixture rejects any attempt to forward a local MCP grant.
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final runtime = DesktopRuntime();
+          const id = 'paired-child';
+          try {
+            await DesktopBridgeEndpoint.verify(
+              buildPairingPayload(
+                bridgeUrl: tunnelWsUrl,
+                cwd: scan.cwd,
+                token: token,
+              ),
+              tempRoot.path,
+              save: (endpoint, grant) async {
+                await runtime.open(
+                  conversationId: id,
+                  cwd: endpoint.cwd,
+                  executable: endpoint.executable,
+                  args: const [],
+                  resources: DesktopBridgeLaunch(endpoint, grant),
+                );
+              },
+            );
+            final session = runtime.lookup(id)!;
+            expect(session.isReady, isTrue, reason: session.error);
+            await runtime.send(id, 'desktop-child');
+            expect(session.lastStopReason, 'end_turn', reason: session.error);
+            expect(
+              session.messages.first.text,
+              'fixture-chunk-1:fixture-chunk-2:desktop-child',
+            );
+          } finally {
+            await runtime.disposeAll();
+            runtime.dispose();
+          }
+        }, _TunnelClient());
+        await _waitUntil(
+          () => bridge.activeConnections == 0 && bridge.activeAgentCount == 0,
+          description: 'paired desktop releases its remote session',
+        );
+        expect(spawnedAgents, hasLength(2));
       } finally {
         // Tell Go the tunnel traffic is finished and release the control channel
         // so the Go test can stop the sidecars and wait for flutter exit.

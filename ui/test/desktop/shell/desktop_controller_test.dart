@@ -187,7 +187,10 @@ void main() {
     first.dispose();
     await first.drainBackgroundWrites();
     final next = openWorkbench();
-    addTearDown(next.dispose);
+    addTearDown(() async {
+      next.dispose();
+      await next.drainBackgroundWrites();
+    });
     await next.init(restoreSelectedSession: false);
     next.beginNewChat();
     expect(next.stashedDrafts(next.newChatDraftKey), isEmpty);
@@ -196,7 +199,6 @@ void main() {
     await next.takeStash(key, next.stashedDrafts(key).single.id);
     expect(next.draftFor(key), '**草稿**');
     expect(next.conversations, isEmpty);
-    await next.drainBackgroundWrites();
   });
 
   test('首条消息提交时即显示临时标题，后台元数据和手动标题按会话隔离', () async {

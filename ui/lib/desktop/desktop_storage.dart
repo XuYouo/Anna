@@ -448,6 +448,7 @@ class DesktopPreferences {
   final bool composerMarkdown;
   final bool generateApiTitles;
   final bool preferSteer;
+  final bool openRelatedInMain;
   final bool recordTurnChanges;
 
   const DesktopPreferences({
@@ -462,6 +463,7 @@ class DesktopPreferences {
     this.composerMarkdown = true,
     this.generateApiTitles = true,
     this.preferSteer = false,
+    this.openRelatedInMain = false,
     this.recordTurnChanges = true,
   });
 
@@ -478,6 +480,7 @@ class DesktopPreferences {
     bool? composerMarkdown,
     bool? generateApiTitles,
     bool? preferSteer,
+    bool? openRelatedInMain,
     bool? recordTurnChanges,
   }) {
     return DesktopPreferences(
@@ -498,6 +501,7 @@ class DesktopPreferences {
       composerMarkdown: composerMarkdown ?? this.composerMarkdown,
       generateApiTitles: generateApiTitles ?? this.generateApiTitles,
       preferSteer: preferSteer ?? this.preferSteer,
+      openRelatedInMain: openRelatedInMain ?? this.openRelatedInMain,
       recordTurnChanges: recordTurnChanges ?? this.recordTurnChanges,
     );
   }
@@ -514,6 +518,7 @@ class DesktopPreferences {
     'composerMarkdown': composerMarkdown,
     'generateApiTitles': generateApiTitles,
     'preferSteer': preferSteer,
+    'openRelatedInMain': openRelatedInMain,
     'recordTurnChanges': recordTurnChanges,
   };
 
@@ -535,6 +540,7 @@ class DesktopPreferences {
       composerMarkdown: json['composerMarkdown'] != false,
       generateApiTitles: json['generateApiTitles'] != false,
       preferSteer: json['preferSteer'] == true,
+      openRelatedInMain: json['openRelatedInMain'] == true,
       recordTurnChanges: json['recordTurnChanges'] != false,
     );
   }
@@ -896,6 +902,7 @@ class DesktopLocalStore {
 
   Future<void> clearMessages(String conversationId) async {
     await _historyStore.delete(conversationId);
+    await _historyStore.delete('subagents:$conversationId');
     try {
       await _backend.remove('$_legacyHistoryPrefix$conversationId');
     } catch (_) {}

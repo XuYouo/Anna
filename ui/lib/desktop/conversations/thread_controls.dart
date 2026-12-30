@@ -8,7 +8,9 @@ import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/theme/theme_context.dart';
-import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/flclash/popup.dart';
+import 'package:ui/widgets/glass_popup.dart';
+import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
 Future<bool> confirmDesktopToolPolicy(
@@ -63,14 +65,14 @@ class DesktopContextButton extends StatelessWidget {
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      icon: working || ratio != null
+      icon: ratio != null
           ? SizedBox.square(
               dimension: 17,
               child: CircularProgressIndicator(
-                value: working ? null : ratio,
+                value: ratio,
                 backgroundColor: palette.borderStrong,
                 strokeWidth: 2.5,
-                color: (ratio ?? 0) > .85
+                color: ratio > .85
                     ? Theme.of(context).colorScheme.error
                     : palette.accentPrimary,
               ),
@@ -319,132 +321,400 @@ class DesktopQueueStrip extends StatelessWidget implements PreferredSizeWidget {
     required this.controller,
     required this.id,
     required this.onEdit,
+    this.onOpenInSideChat,
   });
 
   final DesktopWorkbenchController controller;
   final String id;
   final ValueChanged<String> onEdit;
-  static const _rowHeight = 32.0;
+  final ValueChanged<String>? onOpenInSideChat;
+  static const _rowHeight = 36.0;
 
   @override
   Size get preferredSize =>
       Size.fromHeight(_rowHeight * controller.queuedFor(id).length.clamp(1, 3));
 
+  Future<void> _openRowMenu(
+    BuildContext anchorContext, {
+    required String promptId,
+    required int index,
+    required bool paused,
+  }) async {
+    final anchor = glassPopupAnchorFromContext(anchorContext);
+    if (anchor == null) return;
+    final preferSteer = controller.preferSteer;
+    final selected = await showOmniMenu<String>(
+      context: anchorContext,
+      sourceContext: anchorContext,
+      anchor: anchor,
+      width: 210,
+      preferBelow: false,
+      requestFocus: true,
+      items: [
+        OmniPopupMenuItem<String>(
+          key: ValueKey('edit-queued-$promptId'),
+          value: 'edit',
+          child: const _QueueMenuRow(
+            icon: LucideIcons.pencil,
+            label: '编辑消息',
+          ),
+        ),
+        if (onOpenInSideChat != null)
+          OmniPopupMenuItem<String>(
+            key: ValueKey('side-chat-queued-$promptId'),
+            value: 'side_chat',
+            child: const _QueueMenuRow(
+              icon: LucideIcons.messageCirclePlus,
+              label: '在侧聊中打开',
+            ),
+          ),
+        if (index > 0)
+          const OmniPopupMenuItem<String>(
+            value: 'up',
+            child: _QueueMenuRow(
+              icon: LucideIcons.arrowUp,
+              label: '上移一位',
+            ),
+          ),
+        OmniPopupMenuItem<String>(
+          key: ValueKey('toggle-queue-mode-$promptId'),
+          value: 'toggle_queueing',
+          child: _QueueMenuRow(
+            icon: LucideIcons.listEnd,
+            label: preferSteer ? '开启排队模式' : '关闭排队模式',
+          ),
+        ),
+        if (paused)
+          OmniPopupMenuItem<String>(
+            key: ValueKey('toggle-queue-$id'),
+            value: 'resume',
+            child: const _QueueMenuRow(
+              icon: LucideIcons.play,
+              label: '继续队列',
+            ),
+          )
+        else
+          OmniPopupMenuItem<String>(
+            key: ValueKey('toggle-queue-$id'),
+            value: 'pause',
+            child: const _QueueMenuRow(
+              icon: LucideIcons.pause,
+              label: '暂停队列',
+            ),
+          ),
+      ],
+    );
+    if (!anchorContext.mounted || selected == null) return;
+    switch (selected) {
+      case 'edit':
+        onEdit(promptId);
+      case 'side_chat':
+        onOpenInSideChat?.call(promptId);
+      case 'up':
+        unawaited(
+          controller.changeQueued(id, promptId, position: index - 1),
+        );
+      case 'toggle_queueing':
+        controller.setPreferSteer(!controller.preferSteer);
+      case 'resume':
+        controller.resumeOutbox(id);
+      case 'pause':
+        controller.pauseOutbox(id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final queue = controller.queuedFor(id);
     final paused = controller.queuePaused(id);
+    final session = controller.runtime.lookup(id);
     final palette = context.omniPalette;
+    final steeringBusy = controller.isSteering(id);
     return LayoutBuilder(
-      builder: (context, box) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: _rowHeight,
-            child: Row(
-              children: [
-                DesktopToolbarIconButton(
-                  key: ValueKey('toggle-queue-$id'),
-                  icon: paused ? LucideIcons.play : LucideIcons.pause,
-                  tooltip: paused ? '继续队列' : '暂停队列',
-                  size: 24,
-                  iconSize: 14,
-                  onPressed: () => paused
-                      ? controller.resumeOutbox(id)
-                      : controller.pauseOutbox(id),
-                ),
-                if (box.maxWidth >= 420)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 3, right: 10),
-                    child: Text(
-                      '${paused ? '已暂停' : '待发送'} · ${queue.length}',
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+      builder: (context, box) {
+        final compact = box.maxWidth < 360;
+        return ListView.builder(
+          primary: false,
+          padding: EdgeInsets.zero,
+          itemExtent: _rowHeight,
+          itemCount: queue.length,
+          itemBuilder: (context, i) {
+            final prompt = queue[i];
+            final label = prompt.text.trim().isEmpty
+                ? '${prompt.attachments.length} 个附件'
+                : prompt.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+            final canSteerInTurn =
+                session != null &&
+                session.busy &&
+                session.supportsSteering &&
+                prompt.text.trim().isNotEmpty &&
+                prompt.attachments.isEmpty &&
+                !prompt.text.trimLeft().startsWith('/');
+            void edit() => onEdit(prompt.id);
+            return Padding(
+              key: ValueKey(prompt.id),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(
+                    LucideIcons.listEnd,
+                    size: 15,
+                    color: palette.textTertiary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      onTap: edit,
+                      borderRadius: BorderRadius.circular(7),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 13.5,
+                                  height: 1.25,
+                                  leadingDistribution:
+                                      TextLeadingDistribution.even,
+                                ),
+                              ),
+                            ),
+                            if (prompt.attachments.isNotEmpty &&
+                                prompt.text.trim().isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Icon(
+                                LucideIcons.paperclip,
+                                size: 13,
+                                color: palette.textTertiary,
+                              ),
+                            ],
+                            if (paused && i == 0 && !compact) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.textPrimary.withValues(
+                                    alpha: context.isDarkTheme ? 0.08 : 0.06,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '已暂停',
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.1,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 6),
+                  _QueueSteerButton(
+                    key: ValueKey('steer-queued-${prompt.id}'),
+                    label: canSteerInTurn ? '引导' : '立即发送',
+                    compact: compact,
+                    tooltip: canSteerInTurn
+                        ? '立即补充到当前任务'
+                        : '停止当前任务并发送这条消息',
+                    onPressed: steeringBusy
+                        ? null
+                        : () => unawaited(controller.steerQueued(id, prompt.id)),
+                  ),
+                  const SizedBox(width: 2),
+                  DesktopToolbarIconButton(
+                    key: ValueKey('remove-queued-${prompt.id}'),
+                    icon: LucideIcons.trash2,
+                    tooltip: '删除待发消息',
+                    size: 28,
+                    iconSize: 15,
+                    borderRadius: 14,
+                    onPressed: () =>
+                        controller.changeQueued(id, prompt.id, remove: true),
+                  ),
+                  const SizedBox(width: 2),
+                  FlClashPopupSource(
+                    glass: false,
+                    color: Colors.transparent,
+                    shape: const CircleBorder(),
+                    builder: (anchorContext) => _QueueMoreButton(
+                      key: ValueKey('more-queued-${prompt.id}'),
+                      onPressed: () => unawaited(
+                        _openRowMenu(
+                          anchorContext,
+                          promptId: prompt.id,
+                          index: i,
+                          paused: paused,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _QueueMenuRow extends StatelessWidget {
+  const _QueueMenuRow({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 16),
+        const SizedBox(width: OmniMenuStyle.iconGap),
+        Expanded(child: Text(label)),
+      ],
+    );
+  }
+}
+
+class _QueueSteerButton extends StatefulWidget {
+  const _QueueSteerButton({
+    super.key,
+    required this.label,
+    required this.tooltip,
+    required this.compact,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String tooltip;
+  final bool compact;
+  final VoidCallback? onPressed;
+
+  @override
+  State<_QueueSteerButton> createState() => _QueueSteerButtonState();
+}
+
+class _QueueSteerButtonState extends State<_QueueSteerButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
+    final enabled = widget.onPressed != null;
+    final fg = !enabled
+        ? palette.textTertiary.withValues(alpha: 0.45)
+        : _hovered
+        ? palette.textPrimary
+        : palette.textSecondary;
+    final bg = _hovered && enabled
+        ? palette.textPrimary.withValues(alpha: isDark ? 0.08 : 0.055)
+        : Colors.transparent;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 28,
+            padding: EdgeInsets.symmetric(horizontal: widget.compact ? 6 : 8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(LucideIcons.cornerDownRight, size: 14, color: fg),
+                if (!widget.compact) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.15,
+                      leadingDistribution: TextLeadingDistribution.even,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          Expanded(
-            child: ListView.builder(
-              primary: false,
-              padding: EdgeInsets.zero,
-              itemExtent: _rowHeight,
-              itemCount: queue.length,
-              itemBuilder: (context, i) {
-                final prompt = queue[i];
-                final label = prompt.text.trim().isEmpty
-                    ? '${prompt.attachments.length} 个附件'
-                    : prompt.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-                void edit() => onEdit(prompt.id);
-                return Row(
-                  key: ValueKey(prompt.id),
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: edit,
-                        borderRadius: BorderRadius.circular(7),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 5,
-                          ),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (prompt.attachments.isNotEmpty &&
-                        prompt.text.trim().isNotEmpty)
-                      Icon(
-                        LucideIcons.paperclip,
-                        size: 13,
-                        color: palette.textSecondary,
-                      ),
-                    if (i != 0)
-                      DesktopToolbarIconButton(
-                        icon: LucideIcons.arrowUp,
-                        tooltip: '上移一位',
-                        size: 24,
-                        iconSize: 14,
-                        onPressed: () => controller.changeQueued(
-                          id,
-                          prompt.id,
-                          position: i - 1,
-                        ),
-                      ),
-                    DesktopToolbarIconButton(
-                      key: ValueKey('edit-queued-${prompt.id}'),
-                      icon: LucideIcons.pencil,
-                      tooltip: '取回到输入框编辑',
-                      size: 24,
-                      iconSize: 13,
-                      onPressed: edit,
-                    ),
-                    DesktopToolbarIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: '移除待发消息',
-                      size: 24,
-                      iconSize: 14,
-                      onPressed: () =>
-                          controller.changeQueued(id, prompt.id, remove: true),
-                    ),
-                  ],
-                );
-              },
+        ),
+      ),
+    );
+  }
+}
+
+class _QueueMoreButton extends StatefulWidget {
+  const _QueueMoreButton({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  State<_QueueMoreButton> createState() => _QueueMoreButtonState();
+}
+
+class _QueueMoreButtonState extends State<_QueueMoreButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
+    final bg = palette.textPrimary.withValues(
+      alpha: _hovered
+          ? (isDark ? 0.14 : 0.10)
+          : (isDark ? 0.07 : 0.05),
+    );
+    return Tooltip(
+      message: '更多操作',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+            child: Icon(
+              LucideIcons.ellipsis,
+              size: 15,
+              color: _hovered ? palette.textPrimary : palette.textSecondary,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -465,16 +735,22 @@ class RelatedThreadBar extends StatelessWidget {
     required this.record,
     required this.reveal,
     required this.select,
+    this.agents,
   });
   final DesktopWorkbenchController controller;
   final DesktopConversationRecord record;
   final ValueChanged<String> reveal;
   final ValueChanged<String> select;
+  final Widget? agents;
   @override
   Widget build(BuildContext context) {
     final parent = controller.recordById(record.thread.parentId);
-    final children = controller.childrenOf(record.id);
-    if (parent == null && children.isEmpty) return const SizedBox.shrink();
+    final children = controller
+        .childrenOf(record.id)
+        .where((c) => c.thread.kind != DesktopThreadKind.delegated);
+    if (parent == null && children.isEmpty && agents == null) {
+      return const SizedBox.shrink();
+    }
     final palette = context.omniPalette;
     return SizedBox(
       height: 34,
@@ -488,42 +764,44 @@ class RelatedThreadBar extends StatelessWidget {
               icon: const Icon(LucideIcons.cornerLeftUp, size: 13),
               label: const Text('回到父会话', style: TextStyle(fontSize: 12)),
             ),
+          ?agents,
           for (final child in children)
             Padding(
               padding: const EdgeInsets.only(right: 5),
-              child: TextButton.icon(
-                key: ValueKey('related-${child.id}'),
-                onPressed: () => reveal(child.id),
-                style: TextButton.styleFrom(
-                  backgroundColor:
-                      controller.sideConversation?.id == child.id &&
-                          controller.workspacePanelOpen
-                      ? palette.accentPrimary.withValues(alpha: .10)
-                      : palette.surfaceSecondary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9),
+              child: GestureDetector(
+                onTertiaryTapUp: (_) => select(child.id),
+                child: TextButton.icon(
+                  key: ValueKey('related-${child.id}'),
+                  onPressed: () => reveal(child.id),
+                  style: TextButton.styleFrom(
+                    backgroundColor:
+                        controller.sideConversation?.id == child.id &&
+                            controller.workspacePanelOpen
+                        ? palette.accentPrimary.withValues(alpha: .10)
+                        : palette.surfaceSecondary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: palette.textSecondary,
                   ),
-                  minimumSize: Size.zero,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  foregroundColor: palette.textSecondary,
-                ),
-                icon: controller.hasPendingPermission(child.id)
-                    ? const Icon(LucideIcons.shieldAlert, size: 14)
-                    : controller.isThreadOccupied(child.id)
-                    ? const SizedBox.square(
-                        dimension: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.5),
-                      )
-                    : child.thread.kind == DesktopThreadKind.delegated
-                    ? AgentBrandIcon(agentId: child.presetId, size: 14)
-                    : const Icon(LucideIcons.messagesSquare, size: 14),
-                label: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 158),
-                  child: Text(
-                    child.title,
-                    style: const TextStyle(fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  icon: controller.hasPendingPermission(child.id)
+                      ? const Icon(LucideIcons.shieldAlert, size: 14)
+                      : controller.isThreadOccupied(child.id)
+                      ? const SizedBox.square(
+                          dimension: 12,
+                          child: CircularProgressIndicator(strokeWidth: 1.5),
+                        )
+                      : const Icon(LucideIcons.messagesSquare, size: 14),
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 158),
+                    child: Text(
+                      child.title,
+                      style: const TextStyle(fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ),
