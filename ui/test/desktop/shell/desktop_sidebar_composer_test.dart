@@ -55,6 +55,7 @@ void main() {
       var newConversationTapped = 0;
       var openDirTapped = 0;
       var sidebarToggled = 0;
+      var searchTapped = 0;
       var selectedId = '';
       final projects = [
         const DesktopProjectGroup(cwd: '/work/app', name: '应用项目', createdAt: 1),
@@ -85,7 +86,7 @@ void main() {
                 onNewConversationWithPreset: (_) {},
                 onNewConversationInProject: (_) {},
                 onOpenDirectory: () => openDirTapped++,
-                onOpenSearch: () {},
+                onOpenSearch: () => searchTapped++,
                 onSelectConversation: (id) => setState(() => selectedId = id),
                 onRenameConversation: (_, _) {},
                 onTogglePin: (_) {},
@@ -124,19 +125,19 @@ void main() {
       expect(groupCollapsed, isTrue);
       expect(find.text('置顶会话'), findsNothing);
 
-      // Search still finds collapsed group items.
-      await tester.enterText(
-        find.byKey(const ValueKey('sidebar-search-field')),
-        '普通',
+      final search = find.byKey(const ValueKey('sidebar-search-button'));
+      final collapse = find.byKey(const ValueKey('sidebar-collapse-button'));
+      expect(find.byKey(const ValueKey('sidebar-search-field')), findsNothing);
+      expect(tester.getCenter(search).dy, tester.getCenter(collapse).dy);
+      expect(
+        tester.getRect(search).right,
+        lessThan(tester.getRect(collapse).left),
       );
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('普通会话'), findsOneWidget);
-      expect(find.text('置顶会话'), findsNothing);
-      await tester.enterText(
-        find.byKey(const ValueKey('sidebar-search-field')),
-        '',
-      );
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(search);
+      await tester.pump();
+      expect(searchTapped, 1);
+      expect(sidebarToggled, 0);
+      expect(groupCollapsed, isTrue);
 
       await tester.tap(find.byKey(const ValueKey('new-conversation-button')));
       await tester.tap(find.byKey(const ValueKey('open-directory-button')));

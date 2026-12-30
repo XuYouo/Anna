@@ -765,7 +765,42 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       conversations: controller.conversations,
       projects: controller.projects,
       busyIds: controller.busyConversationIds,
+      attentionIds: controller.attentionIds,
       transcript: controller.findTranscript,
+      quickActions: [
+        DesktopQuickSearchAction(
+          id: 'new-chat',
+          label: '新建会话',
+          icon: LucideIcons.squarePen,
+          shortcut: '⌘N',
+          keywords: 'new chat 新建 对话',
+          onSelected: () => _createConversationFlow(),
+        ),
+        DesktopQuickSearchAction(
+          id: 'open-folder',
+          label: '打开项目目录',
+          icon: LucideIcons.folderOpen,
+          shortcut: '⌘O',
+          keywords: 'open folder directory 打开 目录 项目',
+          onSelected: () => _openDirectoryFlow(),
+        ),
+        DesktopQuickSearchAction(
+          id: 'schedules',
+          label: '定时任务',
+          icon: LucideIcons.calendarClock,
+          keywords: 'schedule cron 定时 任务',
+          onSelected: _showSchedulePane,
+        ),
+        DesktopQuickSearchAction(
+          id: 'settings',
+          label: '工作台设置',
+          icon: LucideIcons.settings,
+          shortcut: '⌘,',
+          keywords: 'settings preferences 设置 外观 主题',
+          onSelected: () => _openSettings(),
+        ),
+      ],
+      onSelectProject: (cwd) => unawaited(_createConversationFlow(cwd: cwd)),
     );
     if (selected != null && mounted) {
       _showChatPane();

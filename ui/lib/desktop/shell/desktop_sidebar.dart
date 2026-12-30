@@ -12,7 +12,6 @@ import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/features/home/widgets/conversation_context_menu.dart';
 import 'package:ui/features/home/widgets/home_conversation_avatar_colors.dart';
 import 'package:ui/features/home/widgets/home_conversation_tile_content.dart';
-import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
 import 'package:ui/models/conversation_model.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -247,8 +246,6 @@ class DesktopSidebar extends StatefulWidget {
 }
 
 class DesktopSidebarState extends State<DesktopSidebar> {
-  final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode();
   bool _archivedExpanded = false;
   bool _projectlessCollapsed = false;
   _ConversationScope _scope = _ConversationScope.all;
@@ -301,32 +298,6 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     if (mounted && result != null) setState(() => _scope = result);
   }
 
-  String _query = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _searchController.addListener(_handleSearchChanged);
-  }
-
-  @override
-  void dispose() {
-    _searchController
-      ..removeListener(_handleSearchChanged)
-      ..dispose();
-    _searchFocusNode.dispose();
-    super.dispose();
-  }
-
-  void _handleSearchChanged() {
-    if (_searchController.text == _query) return;
-    setState(() => _query = _searchController.text);
-  }
-
-  void focusSearch() {
-    _searchFocusNode.requestFocus();
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
@@ -347,7 +318,6 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                       c.thread.kind != DesktopThreadKind.delegated) ||
                   !primaryIds.contains(c.thread.parentId) ||
                   c.pinned ||
-                  _query.trim().isNotEmpty ||
                   c.id == widget.selectedConversationId ||
                   widget.attentionIds.contains(c.id) ||
                   widget.permissionIds.contains(c.id) ||
@@ -391,30 +361,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(context, palette),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(listPadding, 3, listPadding, 9),
-                  child: HomeDrawerSearchField(
-                    key: const ValueKey('sidebar-search-field'),
-                    controller: _searchController,
-                    focusNode: _searchFocusNode,
-                    isSearching: false,
-                    textColor: palette.textPrimary,
-                    hintText: '搜索会话',
-                    compact: true,
-                    suffix: IconButton(
-                      tooltip: '搜索全部记录 (⌘K)',
-                      onPressed: cb.onOpenSearch,
-                      padding: EdgeInsets.zero,
-                      icon: Text(
-                        '⌘K',
-                        style: TextStyle(
-                          color: palette.textTertiary,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                const SizedBox(height: 4),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: listPadding),
                   child: Column(
@@ -491,9 +438,9 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                     ),
                     children: [
                       if (widget.conversations.isNotEmpty &&
-                          (_filtering || _query.trim().isNotEmpty) &&
-                          _filtered(activeConversations).isEmpty &&
-                          _filtered(archivedConversations).isEmpty)
+                          _filtering &&
+                          activeConversations.isEmpty &&
+                          archivedConversations.isEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -531,21 +478,17 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                               .toList(growable: false),
                           avatarColorIndices,
                         ),
-                      if (archivedConversations.isNotEmpty &&
-                          (_query.trim().isEmpty ||
-                              _filtered(archivedConversations).isNotEmpty)) ...[
+                      if (archivedConversations.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         _ArchivedHeader(
-                          count: _filtered(archivedConversations).length,
-                          total: archivedConversations.length,
-                          expanded:
-                              _archivedExpanded || _query.trim().isNotEmpty,
+                          count: archivedConversations.length,
+                          expanded: _archivedExpanded,
                           onTap: () => setState(
                             () => _archivedExpanded = !_archivedExpanded,
                           ),
                         ),
-                        if (_archivedExpanded || _query.trim().isNotEmpty)
-                          for (final record in _filtered(archivedConversations))
+                        if (_archivedExpanded)
+                          for (final record in archivedConversations)
                             _buildConversationRow(
                               record: record,
                               avatarColorIndices: avatarColorIndices,
@@ -601,6 +544,16 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                     ),
                   ),
                   const SizedBox(width: 4),
+                  DesktopToolbarIconButton(
+                    key: const ValueKey('sidebar-search-button'),
+                    icon: LucideIcons.search,
+                    tooltip: '搜索 (⌘K)',
+                    onPressed: widget.callbacks.onOpenSearch,
+                    size: 28,
+                    iconSize: 15,
+                    foregroundColor: palette.textSecondary,
+                  ),
+                  const SizedBox(width: 2),
                   DesktopToolbarIconButton(
                     key: const ValueKey('sidebar-collapse-button'),
                     icon: LucideIcons.panelLeft,
@@ -671,7 +624,6 @@ class DesktopSidebarState extends State<DesktopSidebar> {
               label: '${widget.runningCount} 个 Agent 运行中',
               selected: _scope == _ConversationScope.working,
               onTap: () {
-                _searchController.clear();
                 setState(() {
                   _scope = _scope == _ConversationScope.working
                       ? _ConversationScope.all
@@ -709,15 +661,13 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     Map<String, int> avatarColorIndices,
   ) {
     final cb = widget.callbacks;
-    final filtered = _filtered(groupConversations);
-    final queryActive = _filtering || _query.trim().isNotEmpty;
     final expanded =
-        !(project?.collapsed ?? _projectlessCollapsed) || queryActive;
-    if (queryActive && filtered.isEmpty) {
+        !(project?.collapsed ?? _projectlessCollapsed) || _filtering;
+    if (_filtering && groupConversations.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final sorted = [...filtered]
+    final sorted = [...groupConversations]
       ..sort((a, b) {
         if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
         return b.updatedAt.compareTo(a.updatedAt);
@@ -841,21 +791,6 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     if (result != null && result.trim().isNotEmpty) {
       widget.callbacks.onRenameProject(project.cwd, result.trim());
     }
-  }
-
-  List<DesktopConversationRecord> _filtered(
-    List<DesktopConversationRecord> source,
-  ) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return source;
-    return source
-        .where(
-          (c) =>
-              c.title.toLowerCase().contains(q) ||
-              c.lastPreview.toLowerCase().contains(q) ||
-              c.cwd.toLowerCase().contains(q),
-        )
-        .toList(growable: false);
   }
 }
 
@@ -1129,13 +1064,11 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
 
 class _ArchivedHeader extends StatelessWidget {
   final int count;
-  final int total;
   final bool expanded;
   final VoidCallback onTap;
 
   const _ArchivedHeader({
     required this.count,
-    required this.total,
     required this.expanded,
     required this.onTap,
   });
@@ -1177,7 +1110,7 @@ class _ArchivedHeader extends StatelessWidget {
                 ),
               ),
               Text(
-                expanded ? '$count' : '$total',
+                '$count',
                 style: TextStyle(fontSize: 11, color: palette.textTertiary),
               ),
             ],

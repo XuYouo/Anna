@@ -17,6 +17,8 @@ import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/widgets/omnibot_markdown_body.dart';
+import 'package:ui/widgets/omni_glass.dart';
+import 'package:ui/widgets/flclash/liquid_glass.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_message_model.dart';
 
@@ -372,6 +374,77 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('settings-close-button')));
       await tester.pumpAndSettle();
       expect(find.text('打开设置'), findsOneWidget);
+    });
+
+    testWidgets('深色玻璃搜索卡片支持键盘双向滚动、输入法组合与点击外部关闭', (tester) async {
+      final records = [
+        for (var i = 0; i < 25; i++)
+          DesktopConversationRecord(
+            id: 'c$i',
+            cwd: '/app',
+            title: '任务 $i',
+            presetId: 'codex',
+            executable: 'codex-acp',
+            createdAt: i,
+            updatedAt: i,
+          ),
+      ];
+      String? selected;
+      await tester.pumpWidget(
+        LiquidGlassScope(
+          enabled: true,
+          child: wrapDesktopTest(
+            Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () async {
+                    selected = await showDesktopQuickSearchDialog(
+                      context,
+                      conversations: records,
+                      projects: const [],
+                      busyIds: const {},
+                    );
+                  },
+                  child: const Text('打开搜索'),
+                ),
+              ),
+            ),
+            themeMode: ThemeMode.dark,
+          ),
+        ),
+      );
+      Finder key(String s) => find.byKey(ValueKey(s));
+      await tester.tap(find.text('打开搜索'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OmniGlassPanel), findsOneWidget);
+      expect(find.byType(LiquidGlassVeil), findsOneWidget);
+      expect(key('quick-search-tab-actions'), findsNothing);
+      expect(key('quick-search-tab-projects'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(key('quick-search-item-c24').hitTestable(), findsOneWidget);
+      expect(key('quick-search-item-c0').hitTestable(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(key('quick-search-item-c0').hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(key('quick-search-item-c24').hitTestable(), findsOneWidget);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '任务',
+          composing: TextRange(start: 0, end: 2),
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(key('desktop-quick-search-card'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(key('desktop-quick-search-card'), findsNothing);
+      expect(selected, isNull);
     });
 
     testWidgets('快速搜索支持过滤、键盘上下选择和回车确认', (tester) async {

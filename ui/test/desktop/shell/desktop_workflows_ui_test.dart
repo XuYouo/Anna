@@ -269,6 +269,54 @@ void main() {
     await close();
   });
 
+  workbenchTest('侧栏搜索覆盖折叠项目，支持内容、操作和项目筛选，保留会话草稿', (tester) async {
+    await boot(tester, size: const Size(960, 640));
+    await c.sendMessage(id, '只有正文包含的关键词');
+    final other = (await c.createConversation(cwd: cwd.path, title: '待切换会话'))!;
+    await settle();
+    await enter(key('desktop-composer-field'), '等我回来');
+    await tap(key('project-header-${cwd.path}'));
+    expect(key('sidebar-conv-$id'), findsNothing);
+    await tap(key('sidebar-search-button'));
+    final card = key('desktop-quick-search-card');
+    final field = key('quick-search-field');
+    expect(tester.getCenter(card), const Offset(480, 320));
+    expect(ui.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    expect(key('quick-search-action-new-chat'), findsOneWidget);
+    expect(key('quick-search-action-open-folder'), findsOneWidget);
+    expect(key('quick-search-item-$id'), findsOneWidget);
+    final original = tester.getRect(card);
+    final tabsTop = tester.getTopLeft(key('quick-search-tab-content')).dy;
+    await tap(key('quick-search-tab-content'));
+    await enter(field, '正文包含');
+    expect(key('quick-search-item-$id'), findsOneWidget);
+    expect(key('quick-search-item-$other'), findsNothing);
+    expect(key('quick-search-action-new-chat'), findsNothing);
+    expect(tester.getRect(card), original);
+    expect(tester.getTopLeft(key('quick-search-tab-content')).dy, tabsTop);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(c.selectedConversationId, id);
+    expect(c.draftFor(other), '等我回来');
+    expect(c.projects.single.collapsed, isTrue);
+    await tap(key('sidebar-search-button'));
+    await tap(key('quick-search-tab-projects'));
+    await tap(key('quick-search-project-${cwd.path}'));
+    expect(card, findsNothing);
+    expect(c.newChatCwd, cwd.path);
+    expect(c.selectedConversationId, isNull);
+    await tap(key('sidebar-search-button'));
+    await tap(key('quick-search-tab-actions'));
+    await enter(field, '工作台设置');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(key('settings-appearance'), findsOneWidget);
+    await tap(key('settings-close-button'));
+    expect(c.draftFor(other), '等我回来');
+    expect(runtime.sentPrompts, hasLength(1));
+    await close();
+  });
+
   workbenchTest('侧栏按运行和队列实时筛选，任务页保留筛选，空结果可以一键清除', (tester) async {
     await boot(tester, size: const Size(960, 640));
     final second = (await c.createConversation(
@@ -1058,6 +1106,154 @@ void main() {
     await close();
   });
 
+  workbenchTest('队列拖拽保留附件、草稿和暂停状态，恢复后按新顺序发送', (tester) async {
+    await boot(tester);
+    c.pauseOutbox(id);
+    await c.queueMessage(id, '先检查');
+    await settle();
+    final first = c.queuedFor(id).single;
+    expect(key('drag-queued-${first.id}'), findsNothing);
+    final file = File('${cwd.path}/report.txt')..writeAsStringSync('ok');
+    c.addAttachmentPath(id, file.path);
+    await c.queueMessage(id, '读附件');
+    await c.queueMessage(id, '运行测试');
+    await settle();
+    await enter(key('desktop-composer-field'), '还在写的草稿');
+    final prompts = c.queuedFor(id);
+    final last = prompts.last;
+    final handle = key('drag-queued-${last.id}');
+    expect(tester.getSize(key('queue-bar-$id')).height, 108);
+    await tester.drag(
+      handle,
+      const Offset(0, -72),
+      kind: PointerDeviceKind.mouse,
+    );
+    await settle();
+    expect(c.queuedFor(id), [last, first, prompts[1]]);
+    await tester.drag(
+      find.text('运行测试'),
+      const Offset(0, 36),
+      kind: PointerDeviceKind.mouse,
+    );
+    await settle();
+    expect(c.queuedFor(id), [first, last, prompts[1]]);
+    expect(c.queuePaused(id), isTrue);
+    expect(runtime.sentPrompts, isEmpty);
+    expect(c.draftFor(id), '还在写的草稿');
+    expect(c.store.loadWorkbenchItems('outbox.$id').map((e) => e['id']), [
+      first.id,
+      last.id,
+      prompts[1].id,
+    ]);
+    c.resumeOutbox(id);
+    await settle();
+    expect(runtime.sentPrompts.map((e) => e.$2), ['先检查', '运行测试', '读附件']);
+    expect(runtime.sentAttachments.last.$2.single.path, file.path);
+    expect(c.queuedFor(id), isEmpty);
+    expect(c.draftFor(id), '还在写的草稿');
+    await close();
+  });
+
+  workbenchTest('队列拖动时 Esc 只撤销排序，保持任务运行和草稿焦点', (tester) async {
+    await boot(tester);
+    runtime.autoRespond = false;
+    final run = c.sendMessage(id, '当前工作');
+    await settle();
+    await c.queueMessage(id, '下一条');
+    await c.queueMessage(id, '最后一条');
+    await settle();
+    final field = key('desktop-composer-field');
+    await enter(field, '保留草稿');
+    final queue = c.queuedFor(id);
+    final drag = await tester.startGesture(
+      tester.getCenter(key('drag-queued-${queue.last.id}')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveBy(const Offset(0, -36));
+    await settle(4);
+    expect(key('dragging-queued-${queue.last.id}'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    await drag.up();
+    await settle();
+    expect(key('dragging-queued-${queue.last.id}'), findsNothing);
+    expect(c.queuedFor(id), queue);
+    expect(runtime.lookup(id)?.busy, isTrue);
+    expect(ui.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    runtime.autoRespond = true;
+    runtime.finishTurn(id, assistantText: '收到');
+    await run;
+    await settle();
+    expect(runtime.sentPrompts.map((e) => e.$2), ['当前工作', '下一条', '最后一条']);
+    await close();
+  });
+
+  workbenchTest('前一轮在拖动时结束，松手后按新顺序发送且不中断原任务', (tester) async {
+    await boot(tester);
+    runtime.autoRespond = false;
+    final run = c.sendMessage(id, '当前任务');
+    await settle();
+    await c.queueMessage(id, '原第一条');
+    await c.queueMessage(id, '移到最前');
+    await settle();
+    final last = c.queuedFor(id).last;
+    final drag = await tester.startGesture(
+      tester.getCenter(key('drag-queued-${last.id}')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveBy(const Offset(0, -10));
+    await settle(2);
+    await drag.moveBy(const Offset(0, -26));
+    await settle(4);
+    expect(key('dragging-queued-${last.id}'), findsOneWidget);
+    runtime.autoRespond = true;
+    runtime.finishTurn(id, assistantText: '完成');
+    await run;
+    await settle();
+    expect(runtime.sentPrompts, hasLength(1));
+    await drag.up();
+    await settle();
+    expect(runtime.sentPrompts.map((e) => e.$2), ['当前任务', '移到最前', '原第一条']);
+    expect(c.queuedFor(id), isEmpty);
+    await close();
+  });
+
+  workbenchTest('队列拖到边缘自动滚动，取消拖动保留顺序且点击文字仍可编辑', (tester) async {
+    await boot(tester);
+    c.pauseOutbox(id);
+    for (var i = 0; i < 6; i++) {
+      await c.queueMessage(id, '排队第 $i 条');
+    }
+    await settle();
+    final original = c.queuedFor(id);
+    final drag = await tester.startGesture(
+      tester.getCenter(key('drag-queued-${original.first.id}')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveBy(const Offset(0, 12));
+    await settle(2);
+    await drag.moveBy(const Offset(0, 100));
+    await settle(18);
+    final scrollable = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: key('queue-bar-$id'),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(scrollable.position.maxScrollExtent, 108);
+    expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+    await drag.cancel();
+    await settle();
+    expect(c.queuedFor(id), original);
+    await tap(find.text('排队第 5 条'));
+    expect(c.queuedFor(id), original.take(5));
+    expect(c.draftFor(id), '排队第 5 条');
+    expect(runtime.sentPrompts, isEmpty);
+    await close();
+  });
+
   workbenchTest('队列贴在输入框顶部，取回编辑恢复附件并独立保留原草稿', (tester) async {
     await boot(tester);
     runtime.autoRespond = false;
@@ -1269,14 +1465,13 @@ void main() {
     expect(c.draftFor(id), parentDraft);
     expect(key('sidebar-conv-${side.id}'), findsNothing);
     expect(key('related-${side.id}'), findsOneWidget);
-    await enter(
-      find.descendant(
-        of: key('sidebar-search-field'),
-        matching: find.byType(TextField),
-      ),
-      '侧聊',
-    );
-    expect(key('sidebar-conv-${side.id}'), findsOneWidget);
+    await tap(key('sidebar-search-button'));
+    await enter(key('quick-search-field'), '侧聊');
+    expect(key('quick-search-item-${side.id}'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    expect(key('desktop-quick-search-card'), findsNothing);
+    expect(c.draftFor(id), parentDraft);
     c.hideRelated(revealWorkspace: false);
     await settle();
     await mouse.moveTo(tester.getCenter(key('reply-footer-${reply.id}')));

@@ -207,9 +207,24 @@ extension DesktopOutbox on DesktopWorkbenchController {
     _changed();
   }
 
+  /// Hold automatic delivery through an edit or drag without changing the
+  /// user's pause setting. Always release on completion or cancellation.
+  VoidCallback? beginQueueEdit(String id) {
+    if (!_editingQueues.add(id)) return null;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _editingQueues.remove(id);
+      _kickOutbox(id);
+    };
+  }
+
   Future<void> returnQueuedToDraft(String id, String promptId) async {
     final item = queuedFor(id).where((p) => p.id == promptId).firstOrNull;
-    if (item == null || !_editingQueues.add(id)) return;
+    if (item == null) return;
+    final release = beginQueueEdit(id);
+    if (release == null) return;
     try {
       // Hold delivery while an unrelated draft is being saved. Editing must
       // never append the user's other text or attachments to this prompt.
@@ -230,8 +245,7 @@ extension DesktopOutbox on DesktopWorkbenchController {
       );
       await changeQueued(id, promptId, remove: true);
     } finally {
-      _editingQueues.remove(id);
-      _kickOutbox(id);
+      release();
     }
   }
 

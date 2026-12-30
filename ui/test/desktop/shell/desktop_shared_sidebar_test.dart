@@ -103,7 +103,7 @@ void main() {
   });
   tearDown(() => LegacyTextLocalizer.clearResolvedLocale());
 
-  testWidgets('侧栏复用共享会话行、搜索框与圆形按钮，并呈现多 Agent 与状态', (tester) async {
+  testWidgets('侧栏复用共享会话行与圆形按钮，并呈现多 Agent 与状态', (tester) async {
     await tester.pumpWidget(
       _wrapSidebar(
         DesktopSidebar(
@@ -159,7 +159,7 @@ void main() {
     expect(find.text('Anna'), findsOneWidget);
     expect(find.text('桌面工作台'), findsNothing);
     expect(find.byType(Image), findsOneWidget);
-    expect(find.byType(HomeDrawerSearchField), findsOneWidget);
+    expect(find.byType(HomeDrawerSearchField), findsNothing);
     expect(find.byType(HomeConversationTileContent), findsNWidgets(4));
     expect(find.byType(AgentBrandIcon), findsNWidgets(4));
     expect(find.byType(OmniCircleButton), findsWidgets);
@@ -464,10 +464,10 @@ void main() {
           ),
         );
 
-        expect(find.byType(HomeDrawerSearchField), findsOneWidget);
+        expect(find.byType(HomeDrawerSearchField), findsNothing);
         expect(find.byType(HomeConversationTileContent), findsNWidgets(2));
         expect(
-          find.byKey(const ValueKey('sidebar-search-field')),
+          find.byKey(const ValueKey('sidebar-search-button')),
           findsOneWidget,
         );
         expect(find.text('2 个 Agent 运行中'), findsOneWidget);

@@ -6,7 +6,7 @@
 
 - Dart 入口：`lib/main.dart`，调用 `package:ui/desktop/desktop_app.dart` 的 `runOmniDesktop()`。
 - 应用名称：`Anna`（`PRODUCT_NAME`、`CFBundleName`、`CFBundleDisplayName`、窗口标题）。
-- [应用图标](../../docs/design/README.md)可在「设置 → 通用 → 外观」中选择，Dock 和应用内共用同一个选择。
+- [应用图标](../../docs/design/README.md)可在「设置 → 外观」中选择，Dock 和应用内共用同一个选择。
 - Bundle Identifier：`com.xuyouo.anna.macos`（`macos/Runner/Configs/AppInfo.xcconfig`）。
 - 最低系统版本为 macOS 13.0，和终端库、[Go 1.27 的最低要求](https://go.dev/doc/go1.27#darwin) 一致。
 - 窗口尺寸：最小内容尺寸 `960x640`，默认内容尺寸 `1280x800`（`macos/Runner/MainFlutterWindow.swift`，带 frame 持久化与屏幕边界保护）。
