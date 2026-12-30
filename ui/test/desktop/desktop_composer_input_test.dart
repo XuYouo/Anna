@@ -92,8 +92,6 @@ void main() {
     ValueChanged<String>? onModelChanged,
     VoidCallback? onCustomModel,
     ValueChanged<String>? onModeChanged,
-    VoidCallback? onOpenWorkspace,
-    VoidCallback? onDispatch,
     FocusNode? externalFocusNode,
     List<Map<String, dynamic>> commands = const [],
     String cwd = '/work/app',
@@ -125,9 +123,6 @@ void main() {
       modeOptions: modeOptions,
       selectedModeId: 'ask',
       onModeChanged: onModeChanged ?? (_) {},
-      onOpenWorkspace: onOpenWorkspace ?? () {},
-      workspaceOpen: false,
-      onDispatch: onDispatch,
       externalFocusNode: externalFocusNode,
       cwd: cwd,
       commands: commands,
@@ -266,8 +261,6 @@ void main() {
     ValueChanged<String>? onModelChanged,
     VoidCallback? onCustomModel,
     ValueChanged<String>? onModeChanged,
-    VoidCallback? onOpenWorkspace,
-    VoidCallback? onDispatch,
     FocusNode? externalFocusNode,
     double width = 680,
     bool glassEnabled = true,
@@ -293,8 +286,6 @@ void main() {
             onModelChanged: onModelChanged,
             onCustomModel: onCustomModel,
             onModeChanged: onModeChanged,
-            onOpenWorkspace: onOpenWorkspace,
-            onDispatch: onDispatch,
             externalFocusNode: externalFocusNode,
           ),
         ),
@@ -495,8 +486,6 @@ void main() {
           sendWithEnter: true,
           presets: kDefaultAgentCliPresets,
           presetId: 'claude-code',
-          onOpenWorkspace: () {},
-          workspaceOpen: false,
           externalFocusNode: externalFocus,
           cwd: '/work/app',
         ),
@@ -682,15 +671,13 @@ void main() {
     expect(sent, 0);
   });
 
-  testWidgets('附件入口、自定义模型、Agent 预设、模式、工作区与派发回调完整', (tester) async {
+  testWidgets('附件入口、自定义模型、Agent 预设与模式回调完整', (tester) async {
     var attachTaps = 0;
     String? removedPath;
     AgentCliPreset? pickedPreset;
     String? pickedModel;
     var customModelTaps = 0;
     String? pickedMode;
-    var workspaceTaps = 0;
-    var dispatchTaps = 0;
 
     await pumpComposer(
       tester,
@@ -707,8 +694,6 @@ void main() {
       onModelChanged: (id) => pickedModel = id,
       onCustomModel: () => customModelTaps++,
       onModeChanged: (id) => pickedMode = id,
-      onOpenWorkspace: () => workspaceTaps++,
-      onDispatch: () => dispatchTaps++,
     );
     await tester.pumpAndSettle();
 
@@ -751,11 +736,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(pickedMode, 'plan');
 
-    // Workspace toggle and dispatch.
-    await tester.tap(find.byTooltip('打开工作区面板'));
-    expect(workspaceTaps, 1);
-    await tester.tap(find.byKey(const ValueKey('desktop-dispatch-button')));
-    expect(dispatchTaps, 1);
     expect(tester.takeException(), isNull);
   });
 

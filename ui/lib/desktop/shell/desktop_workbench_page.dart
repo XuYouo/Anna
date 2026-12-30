@@ -15,7 +15,6 @@ import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/shell/desktop_message_actions.dart';
 import 'package:ui/desktop/shell/question_sheet.dart';
 import 'package:ui/desktop/workspace/interactive_terminal.dart';
-import 'package:ui/features/home/pages/chat/widgets/acp_config_button.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/settings_ui.dart';
 import 'package:ui/desktop/desktop_models.dart';
@@ -709,6 +708,18 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     );
   }
 
+  Future<void> _closePhoneBridge() async {
+    final bridge = controller.phoneBridge;
+    final confirmed = await confirmWorkbenchAction(
+      context,
+      title: '关闭手机互联？',
+      message: '手机连接和手机发起的任务将结束。下次连接需要重新扫码。',
+      action: '关闭',
+      destructive: true,
+    );
+    if (confirmed && mounted) await bridge.stop();
+  }
+
   Future<void> _replyPermission(String conversationId, String optionId) async {
     try {
       await controller.replyPermission(conversationId, optionId);
@@ -1030,6 +1041,13 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           icon: LucideIcons.smartphone,
           onSelected: (_) => _openPhoneBridgePage(),
         ),
+        if (controller.phoneBridge.running ||
+            controller.phoneBridge.status.phase == PhoneBridgePhase.starting)
+          ChatAppBarAction(
+            label: '关闭手机互联',
+            icon: LucideIcons.power,
+            onSelected: (_) => _closePhoneBridge(),
+          ),
         ChatAppBarAction(
           label: '工作台设置',
           icon: LucideIcons.settings,
@@ -1133,38 +1151,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final connecting = record != null && controller.isConnecting(record.id);
     final compacting = record != null && controller.isCompacting(record.id);
     final queued = record != null && controller.queuedFor(record.id).isNotEmpty;
-    bool otherOption(Map<String, dynamic> option) {
-      final category = option['category'] ?? option['id'];
-      if (category == 'model') return false;
-      if (const {
-            'speed',
-            'thought_level',
-            'fast-mode',
-            'reasoning_effort',
-          }.contains(category) &&
-          option['options'] is List &&
-          (option['options'] as List).isNotEmpty) {
-        return false;
-      }
-      if (category == 'mode' &&
-          controller.providerFor(record?.presetId ?? '') != null) {
-        return false;
-      }
-      return true;
-    }
-
-    Map<String, dynamic> remaining(Map<String, dynamic> data) => {
-      ...data,
-      'configOptions': (data['configOptions'] as List)
-          .whereType<Map<String, dynamic>>()
-          .where(otherOption)
-          .toList(),
-    };
-    final sharedConfig =
-        record != null &&
-        session != null &&
-        session.isReady &&
-        session.configOptions.any(otherOption);
     final modeInConfig =
         session?.configOptions.any(
           (item) => (item['category'] ?? item['id']) == 'mode',
@@ -1390,31 +1376,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                   ?.requestComposerFocus(),
               readOnly: busy || queued || connecting || compacting,
             ),
-            configControl: !sharedConfig
-                ? null
-                : AcpConfigButton(
-                    key: ValueKey('acp-config-${record.id}'),
-                    load: () async =>
-                        remaining(controller.configFor(record.id)),
-                    refresh: () async =>
-                        remaining(controller.configFor(record.id)),
-                    write: (sessionId, key, value) async => remaining(
-                      await controller.changeConfig(
-                        record.id,
-                        sessionId,
-                        key,
-                        value,
-                      ),
-                    ),
-                    isRunning: busy || connecting || compacting || queued,
-                    actionLabel: '参数',
-                    presentationIdentity: (
-                      record.id,
-                      session.sessionId,
-                      record.presetId,
-                    ),
-                    configureModel: (_) => _openProviders(record.id),
-                  ),
             conversationId: inputId,
             initialDraft: controller.draftFor(inputId),
             onDraftChanged: (value) =>
@@ -1479,13 +1440,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             onModeChanged: record == null
                 ? null
                 : (modeId) => unawaited(controller.setMode(record.id, modeId)),
-            onOpenWorkspace: _toggleFiles,
-            workspaceOpen:
-                cwd != null &&
-                (_isWorkspaceViewport()
-                    ? currentPadLayout().rightWidth > 0
-                    : _narrowPaneIndex == 2),
-            showWorkspaceButton: cwd != null && !side,
             projectBar: side || (record != null && !record.projectless)
                 ? null
                 : DesktopProjectBar(
@@ -1507,9 +1461,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               controller: controller,
               record: record,
             ),
-            onDispatch: record == null || side
-                ? null
-                : () => unawaited(_dispatchFromComposer()),
             externalFocusNode: side ? _sideFocus : _composerFocusNode,
             cwd: cwd ?? '',
           ),

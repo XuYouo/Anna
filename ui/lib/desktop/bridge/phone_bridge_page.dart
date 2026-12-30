@@ -7,12 +7,10 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:ui/desktop/bridge/phone_bridge.dart';
+import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
-import 'package:ui/utils/ui.dart';
-import 'package:ui/widgets/common_app_bar.dart';
 import 'package:ui/widgets/navigation/page_route.dart';
-import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/widgets/settings_section_title.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
@@ -44,11 +42,7 @@ Future<void> showPhoneBridge(
   );
 }
 
-/// 手机扫码配对页：复用移动端设置页组件（CommonAppBar / SettingsSectionTitle /
-/// OmniSettingsCard），浅深色随主题适配。
-///
-/// 页面打开时自动启动配对服务（若未运行）；服务本身归 [PhoneBridge] 持有，
-/// 离开页面不停止，只有"停止服务"或 dispose 会关停并清理 Agent 子进程。
+/// 手机扫码配对页。返回工作台只关闭页面，桥接服务由工作台持有。
 class PhoneBridgePage extends StatefulWidget {
   const PhoneBridgePage({
     super.key,
@@ -109,6 +103,11 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
     }
   }
 
+  void _back() {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    unawaited(Navigator.of(context, rootNavigator: true).maybePop());
+  }
+
   void _copyPayload(String payload) {
     Clipboard.setData(ClipboardData(text: payload));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -150,101 +149,89 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
     final palette = context.omniPalette;
     final status = widget.bridge.status;
 
-    return Scaffold(
-      backgroundColor: palette.pageBackground,
-      appBar: CommonAppBar(
-        title: _text('手机扫码配对', 'Phone Pairing'),
-        primary: true,
-        frostedBackdrop: true,
-        actions: [
-          IconButton(
-            tooltip: _text('停止服务', 'Stop service'),
-            icon: const Icon(LucideIcons.square),
-            onPressed:
-                widget.bridge.running ||
-                    status.phase == PhoneBridgePhase.starting
-                ? () => unawaited(widget.bridge.stop())
-                : null,
-          ),
-        ],
-      ),
-      body: OmniContentWidth(
-        child: SafeArea(
-          top: false,
-          bottom: false,
-          child: ListView(
-            padding: edgeToEdgeScrollPadding(
-              context,
-              const EdgeInsets.fromLTRB(22, 12, 22, 28),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _back,
+        const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true):
+            _back,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: DesktopDetailPane(
+            title: _text('手机扫码配对', 'Phone Pairing'),
+            insetTrafficLights: true,
+            leading: DesktopBackButton(
+              label: _text('返回工作台', 'Back to workspace'),
+              onTap: _back,
             ),
-            children: [
-              SettingsSectionTitle(
-                label: _text('配对服务', 'Pairing service'),
-                subtitle: _text(
-                  '通过 Tailscale 把本机 Agent 桥接到手机，扫码即可开始使用。',
-                  'Bridges the desktop Agent to the phone over Tailscale; scan the code to start.',
-                ),
-              ),
-              _StatusCard(status: status, text: _text, palette: palette),
-              const SizedBox(height: 12),
-              if (status.phase == PhoneBridgePhase.login &&
-                  (status.loginUrl?.isNotEmpty ?? false))
-                _LoginCard(
-                  url: status.loginUrl!,
-                  text: _text,
-                  palette: palette,
-                  onOpen: () => unawaited(_openLoginUrl(status.loginUrl!)),
-                ),
-              if (status.phase == PhoneBridgePhase.ready &&
-                  (status.qrPayload?.isNotEmpty ?? false))
-                _ReadyCard(
-                  status: status,
-                  text: _text,
-                  palette: palette,
-                  onCopy: () => _copyPayload(status.qrPayload!),
-                ),
-              if (status.phase == PhoneBridgePhase.error ||
-                  status.phase == PhoneBridgePhase.idle)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('phone-pairing-start'),
-                    onPressed: _start,
-                    icon: const Icon(LucideIcons.refreshCw, size: 16),
-                    label: Text(
-                      status.phase == PhoneBridgePhase.error
-                          ? _text('重试', 'Retry')
-                          : _text('启动配对', 'Start pairing'),
+            subtitle: _text(
+              '通过 Tailscale 把本机 Agent 桥接到手机，扫码即可开始使用。',
+              'Connect your phone to this Mac over Tailscale by scanning the QR code.',
+            ),
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 28),
+              children: [
+                _StatusCard(status: status, text: _text, palette: palette),
+                const SizedBox(height: 12),
+                if (status.phase == PhoneBridgePhase.login &&
+                    (status.loginUrl?.isNotEmpty ?? false))
+                  _LoginCard(
+                    url: status.loginUrl!,
+                    text: _text,
+                    palette: palette,
+                    onOpen: () => unawaited(_openLoginUrl(status.loginUrl!)),
+                  ),
+                if (status.phase == PhoneBridgePhase.ready &&
+                    (status.qrPayload?.isNotEmpty ?? false))
+                  _ReadyCard(
+                    status: status,
+                    text: _text,
+                    palette: palette,
+                    onCopy: () => _copyPayload(status.qrPayload!),
+                  ),
+                if (status.phase == PhoneBridgePhase.error ||
+                    status.phase == PhoneBridgePhase.idle)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('phone-pairing-start'),
+                      onPressed: _start,
+                      icon: const Icon(LucideIcons.refreshCw, size: 16),
+                      label: Text(
+                        status.phase == PhoneBridgePhase.error
+                            ? _text('重试', 'Retry')
+                            : _text('启动配对', 'Start pairing'),
+                      ),
                     ),
                   ),
+                SettingsSectionTitle(
+                  label: _text('权限与范围', 'Permissions and scope'),
+                  topPadding: 8,
+                  subtitle: _text(
+                    '配对仅限制 Agent 的启动目录与本机文件接口的访问范围，'
+                        'Agent 自身能做什么由其自身权限策略决定，'
+                        '请在手机端留意 Agent 的权限请求提示。',
+                    'Pairing only limits the Agent launch directory and the local file APIs. '
+                        'What the Agent itself may do is governed by its own permission policy; '
+                        'watch its permission prompts on the phone.',
+                  ),
                 ),
-              SettingsSectionTitle(
-                label: _text('权限与范围', 'Permissions and scope'),
-                topPadding: 8,
-                subtitle: _text(
-                  '配对仅限制 Agent 的启动目录与本机文件接口的访问范围，'
-                      'Agent 自身能做什么由其自身权限策略决定，'
-                      '请在手机端留意 Agent 的权限请求提示。',
-                  'Pairing only limits the Agent launch directory and the local file APIs. '
-                      'What the Agent itself may do is governed by its own permission policy; '
-                      'watch its permission prompts on the phone.',
-                ),
-              ),
-              Text(
-                _text(
-                  '请使用手机 App 的"扫描 PC Bridge"入口扫码配对。'
-                      '配对服务只监听本机回环地址，通过 Tailscale 网络转发给手机；'
-                      '停止配对时会同时关闭本机 Agent 子进程。',
-                  'Pair from the phone app via "Scan PC Bridge". The service only listens on loopback '
-                      'and reaches the phone through Tailscale; stopping pairing also closes the local Agent processes.',
-                ),
-                style: TextStyle(
-                  color: palette.textSecondary,
-                  fontSize: 12,
-                  height: 1.5,
-                ),
-              ),
-            ],
+                if (widget.bridge.running ||
+                    status.phase == PhoneBridgePhase.starting)
+                  Text(
+                    _text(
+                      '返回工作台后，手机互联会继续运行。可从对话右上角的「…」菜单关闭。',
+                      'Phone access stays on when you return to the workspace. You can turn it off from the conversation’s “…” menu.',
+                    ),
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

@@ -16,6 +16,7 @@ import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/shell/desktop_chat_header.dart';
+import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_workbench_page.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
@@ -270,7 +271,74 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  workbenchTest('未选择项目也能配对，标题不遮挡说明，停止和重试后可再次扫码', (tester) async {
+  workbenchTest('手机未连接时可以直接返回工作台，保留原会话和草稿', (tester) async {
+    useSurface(tester, 960, 640);
+    final bridge = _PairingBridge();
+    addTearDown(bridge.dispose);
+    final c = await makeController(bridge: bridge);
+    final id = c.selectedConversationId!;
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    await tester.enterText(field, '未发送的草稿');
+    await tester.tap(find.byKey(const ValueKey('sidebar-phone-bridge')));
+    await pumpFrames(tester);
+    expect(find.text('Tailscale 需要登录'), findsOneWidget);
+    final page = find.byType(PhoneBridgePage);
+    final back = find.text('返回工作台');
+    expect(find.byTooltip('停止服务'), findsNothing);
+    expect(
+      tester.getTopLeft(back).dx,
+      greaterThanOrEqualTo(kDesktopTrafficLightInset),
+    );
+    await tester.tap(back);
+    await pumpFrames(tester);
+    expect(page, findsNothing);
+    expect(c.selectedConversationId, id);
+    expect(tester.widget<TextField>(field).controller!.text, '未发送的草稿');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('配对启动中、出错和已停止时都能用快捷键或返回按钮离开', (tester) async {
+    useSurface(tester, 1100, 680);
+    final bridge = _PairingBridge();
+    addTearDown(bridge.dispose);
+    final c = await makeController(bridge: bridge);
+    await tester.pumpWidget(wrapPage(DesktopWorkbenchPage(controller: c)));
+    await pumpFrames(tester);
+    for (final phase in [
+      PhoneBridgePhase.starting,
+      PhoneBridgePhase.error,
+      PhoneBridgePhase.idle,
+    ]) {
+      await tester.tap(find.byKey(const ValueKey('sidebar-phone-bridge')));
+      await pumpFrames(tester);
+      bridge.advance(PhoneBridgeStatus(phase: phase));
+      await pumpFrames(tester);
+      expect(find.byType(PhoneBridgePage), findsOneWidget);
+      expect(find.byTooltip('停止服务'), findsNothing);
+      if (phase == PhoneBridgePhase.starting) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else if (phase == PhoneBridgePhase.error) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      } else {
+        await tester.tap(find.text('返回工作台'));
+      }
+      await pumpFrames(tester);
+      expect(find.byType(PhoneBridgePage), findsNothing);
+      expect(
+        find.byKey(const ValueKey('desktop-composer-field')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('无项目也能配对和重试，返回保留服务，可从对话选项关闭', (tester) async {
     useSurface(tester, 1100, 680);
     final bridge = _PairingBridge();
     addTearDown(bridge.dispose);
@@ -312,12 +380,30 @@ void main() {
     );
     await pumpFrames(tester);
     expect(find.byType(QrImageView), findsOneWidget);
-    await tester.tap(find.byTooltip('停止服务'));
+    expect(find.byTooltip('停止服务'), findsNothing);
+    await tester.tap(find.text('返回工作台'));
+    await pumpFrames(tester);
+    expect(find.byType(PhoneBridgePage), findsNothing);
+    expect(bridge.status.phase, PhoneBridgePhase.ready);
+    await tester.tap(find.byKey(const ValueKey('desktop-computer-button')));
+    await pumpFrames(tester);
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(bridge.directories, [cwd, cwd]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpFrames(tester);
+    expect(find.byType(PhoneBridgePage), findsNothing);
+    expect(bridge.running, isTrue);
+    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('关闭手机互联'));
+    await pumpFrames(tester);
+    expect(bridge.running, isTrue);
+    await tester.tap(find.text('关闭'));
+    await pumpFrames(tester);
+    expect(bridge.status.phase, PhoneBridgePhase.idle);
+    await tester.tap(find.byKey(const ValueKey('desktop-computer-button')));
     await pumpFrames(tester);
     expect(find.byType(QrImageView), findsNothing);
-    expect(find.text('启动配对'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('phone-pairing-start')));
-    await pumpFrames(tester);
     expect(find.text('Tailscale 需要登录'), findsOneWidget);
     expect(c.conversations, isEmpty);
     expect(tester.takeException(), isNull);
@@ -665,7 +751,9 @@ void main() {
       initialDraft: '公共要求',
     ))!;
     controller.selectConversation(originId, ensureOpen: false);
-    runtime.seedSession(originId, sessionId: 'sess-approval');
+    runtime.seedSession(originId, sessionId: 'sess-approval').configOptions = [
+      {'id': 'notifications', 'type': 'boolean', 'currentValue': true},
+    ];
 
     var bridgeTapped = 0;
     var dispatchCalls = 0;
@@ -697,6 +785,17 @@ void main() {
     );
     await pumpFrames(tester);
 
+    final composer = find.byType(DesktopComposer);
+    expect(composer, findsOneWidget);
+    for (final control in [
+      find.text('参数'),
+      find.byTooltip('打开工作区面板'),
+      find.byTooltip('收起工作区面板'),
+      find.text('并行派发'),
+    ]) {
+      expect(find.descendant(of: composer, matching: control), findsNothing);
+    }
+
     runtime.emitPendingPermission(
       originId,
       options: const [
@@ -721,10 +820,10 @@ void main() {
     expect(find.byKey(const ValueKey('desktop-permission-card')), findsNothing);
 
     runtime.autoRespond = true;
-    await tester.tap(find.byKey(const ValueKey('desktop-dispatch-button')));
-    for (var i = 0; i < 12; i++) {
-      await tester.pump(const Duration(milliseconds: 40));
-    }
+    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('并行派发'));
+    await pumpFrames(tester);
     await controller.drainBackgroundTasks();
     await pumpFrames(tester, frames: 8);
     expect(dispatchCalls, 1);

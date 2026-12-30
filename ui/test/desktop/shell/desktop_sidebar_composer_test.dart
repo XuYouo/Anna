@@ -302,7 +302,6 @@ void main() {
       bool sendWithEnter = true,
       VoidCallback? onSend,
       VoidCallback? onCancel,
-      VoidCallback? onDispatch,
       ValueChanged<String>? onModelChanged,
       void Function(String path)? onRemoveAttachment,
       FocusNode? focusNode,
@@ -336,9 +335,6 @@ void main() {
                 selectedModelId: 'm1',
                 onModelChanged: onModelChanged ?? (_) {},
                 onCustomModel: () {},
-                onOpenWorkspace: () {},
-                workspaceOpen: false,
-                onDispatch: onDispatch,
                 externalFocusNode: focusNode,
                 cwd: '/work/app',
               ),
@@ -429,10 +425,9 @@ void main() {
       expect(sent, 2);
     });
 
-    testWidgets('附件展示与移除、并行派发按钮、模型选择', (tester) async {
+    testWidgets('附件展示与移除、模型选择', (tester) async {
       final draft = ValueNotifier<String>('');
       String? removedPath;
-      var dispatched = 0;
       String? pickedModel;
       await pumpComposer(
         tester,
@@ -441,7 +436,6 @@ void main() {
           DesktopAttachment.fromPath('/work/app/lib/main.dart', size: 2048),
         ],
         onRemoveAttachment: (path) => removedPath = path,
-        onDispatch: () => dispatched++,
         onModelChanged: (id) => pickedModel = id,
       );
 
@@ -451,9 +445,6 @@ void main() {
         find.byKey(ValueKey('remove-attachment-/work/app/lib/main.dart')),
       );
       expect(removedPath, '/work/app/lib/main.dart');
-
-      await tester.tap(find.byKey(const ValueKey('desktop-dispatch-button')));
-      expect(dispatched, 1);
 
       await tester.tap(find.text('Sonnet 4'));
       await tester.pumpAndSettle();

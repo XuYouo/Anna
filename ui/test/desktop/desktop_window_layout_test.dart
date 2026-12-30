@@ -29,7 +29,6 @@ void main() {
     required String draft,
     required ValueChanged<String> onDraftChanged,
     required VoidCallback onSend,
-    bool workspaceOpen = true,
     VoidCallback? onCustomModel,
   }) {
     return DesktopComposer(
@@ -66,9 +65,6 @@ void main() {
       ],
       selectedModeId: 'mode',
       onModeChanged: (_) {},
-      onOpenWorkspace: () {},
-      workspaceOpen: workspaceOpen,
-      onDispatch: () {},
       cwd: '/tmp/project',
     );
   }
@@ -97,7 +93,6 @@ void main() {
                   draft: draft,
                   onDraftChanged: (value) => draft = value,
                   onSend: () => sends++,
-                  workspaceOpen: tools > 0,
                 ),
               ),
               SizedBox(width: tools),
@@ -120,7 +115,9 @@ void main() {
   });
 
   for (final width in <double>[420, 540, 610, 960]) {
-    testWidgets('宽度 ${width.toInt()} 下桌面紧凑输入卡复用玻璃表面且无溢出（含展开菜单）', (tester) async {
+    testWidgets('宽度 ${width.toInt()} 下桌面紧凑输入卡复用玻璃表面且无溢出（含展开菜单）', (
+      tester,
+    ) async {
       tester.view.physicalSize = Size(width, 700);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);

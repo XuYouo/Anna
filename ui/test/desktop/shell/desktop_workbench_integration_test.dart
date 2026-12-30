@@ -372,7 +372,7 @@ void main() {
     controller2.dispose();
   });
 
-  workbenchTest('并行派发按钮走真实回调契约：确认后并发创建会话并保留失败草稿', (tester) async {
+  workbenchTest('从对话选项并行派发，确认后并发创建会话并保留失败草稿', (tester) async {
     useLargeDesktopSurface(tester);
     final backend = MemoryDesktopKeyValueBackend();
     final store = DesktopLocalStore(backend);
@@ -431,10 +431,10 @@ void main() {
 
     expect(controller.selectedConversationId, originId);
     runtime.autoRespond = true;
-    await tester.tap(find.byKey(const ValueKey('desktop-dispatch-button')));
-    for (var i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 40));
-    }
+    await tester.tap(find.byKey(const ValueKey('chat-app-bar-more-button')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('并行派发'));
+    await pumpFrames(tester);
 
     expect(dialogCwd, '/tmp/origin-proj');
     expect(dialogAgents, isNotEmpty);

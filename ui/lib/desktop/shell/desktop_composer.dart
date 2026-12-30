@@ -60,15 +60,10 @@ class DesktopComposer extends StatefulWidget {
   final List<DesktopChoiceOption> modeOptions;
   final String? selectedModeId;
   final ValueChanged<String>? onModeChanged;
-  final VoidCallback onOpenWorkspace;
-  final bool workspaceOpen;
-  final bool showWorkspaceButton;
   final Widget? projectBar;
   final Widget? permissionControl;
-  final VoidCallback? onDispatch;
   final VoidCallback? onProviders;
   final Widget? modelControl;
-  final Widget? configControl;
   final String? suggestion;
   final VoidCallback? onDismissSuggestion;
   final Widget? contextControl;
@@ -107,16 +102,11 @@ class DesktopComposer extends StatefulWidget {
     this.modeOptions = const <DesktopChoiceOption>[],
     this.selectedModeId,
     this.onModeChanged,
-    required this.onOpenWorkspace,
-    required this.workspaceOpen,
-    this.showWorkspaceButton = true,
     this.projectBar,
     this.permissionControl,
-    this.onDispatch,
     this.onProviders,
     this.onMention,
     this.modelControl,
-    this.configControl,
     this.suggestion,
     this.onDismissSuggestion,
     this.contextControl,
@@ -815,7 +805,6 @@ class DesktopComposerState extends State<DesktopComposer>
             );
           },
         ),
-      ?widget.configControl,
       if (widget.modeOptions.isNotEmpty && widget.onModeChanged != null)
         _buildSelectorChip(
           context: context,
@@ -846,15 +835,6 @@ class DesktopComposerState extends State<DesktopComposer>
             );
           },
         ),
-      if (widget.showWorkspaceButton)
-        DesktopToolbarIconButton(
-          icon: LucideIcons.folderOpen,
-          tooltip: widget.workspaceOpen ? '收起工作区面板' : '打开工作区面板',
-          size: 28,
-          iconSize: 15,
-          active: widget.workspaceOpen,
-          onPressed: widget.onOpenWorkspace,
-        ),
       if (widget.onBrowseStash != null)
         DesktopToolbarIconButton(
           key: const ValueKey('desktop-stash'),
@@ -863,19 +843,6 @@ class DesktopComposerState extends State<DesktopComposer>
           size: 28,
           iconSize: 15,
           onPressed: widget.onBrowseStash,
-        ),
-      if (widget.onDispatch != null && enabled)
-        _DesktopCompactChipButton(
-          key: const ValueKey('desktop-dispatch-button'),
-          tooltip: '多智能体并行派发',
-          leading: Icon(
-            LucideIcons.layers2,
-            size: 13,
-            color: palette.textSecondary,
-          ),
-          label: '并行派发',
-          showChevron: false,
-          onTap: widget.onDispatch!,
         ),
     ];
 
