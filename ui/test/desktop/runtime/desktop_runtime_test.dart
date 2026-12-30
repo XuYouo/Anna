@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
@@ -24,8 +25,9 @@ String _testDartExecutable() {
   final override = Platform.environment['DESKTOP_TEST_DART_BIN']?.trim();
   if (override != null && override.isNotEmpty) return override;
   final resolved = Platform.resolvedExecutable;
-  if (resolved.endsWith('/dart') && File(resolved).existsSync())
+  if (resolved.endsWith('/dart') && File(resolved).existsSync()) {
     return resolved;
+  }
   var directory = File(resolved).parent;
   for (var depth = 0; depth < 8; depth++) {
     final candidate = '${directory.path}/bin/cache/dart-sdk/bin/dart';
@@ -200,6 +202,164 @@ void main() {
           (message) => message.user == 1 && (message.text ?? '') == 'stream it',
         ),
         isTrue,
+      );
+    },
+  );
+
+  test('authentication uses only advertised methods, URL consent and literal terminal args', () async {
+    final account = await DesktopAgentLogin.discover(
+      AgentCliPreset(
+        id: 'test-login',
+        name: 'Test',
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), 'login'],
+      ),
+      directory: workspace.path,
+    );
+    try {
+      expect(account.methods.map((e) => e.id), ['browser', 'terminal-id']);
+      final urls = <Uri>[];
+      final commands = <List<String>>[];
+      Future<bool> authenticate(String id) => account.authenticate(
+        id,
+        authorize: (url, title) async {
+          expect(title, 'Sign in');
+          urls.add(url);
+          return true;
+        },
+        terminal: (args, env) async {
+          commands.add(args);
+          expect(env, {'LOGIN': 'yes'});
+          return true;
+        },
+      );
+      await expectLater(authenticate('invalid'), throwsStateError);
+      expect(await authenticate('browser'), isTrue);
+      expect(urls.single.host, 'auth.example.test');
+      expect(commands, isEmpty);
+      expect(await authenticate('terminal-id'), isTrue);
+      expect(commands.single, [...account.command, '--login', 'one argument']);
+      expect(runtime.sessions, isEmpty);
+    } finally {
+      await account.close();
+    }
+  });
+
+  test('form decisions stay bound to the request and never inherit tool permission', () async {
+    final session = await openSession('rt-form', 'questions');
+    expect(session.isReady, isTrue, reason: session.error);
+    session.permissionPolicy = DesktopPermissionPolicy.allow;
+    final turn = runtime.send('rt-form', 'choose');
+    await _pumpUntil(() => session.pendingPermissionCount == 2);
+    final first = session.permission!;
+    expect(first.question!.message, '先选择方案');
+    expect(first.question!.fields.first.choices, {'lite': '轻量', 'full': '完整'});
+    expect(
+      () => runtime.answerQuestion('rt-form', first, content: {}),
+      throwsFormatException,
+    );
+    expect(
+      () => runtime.answerQuestion(
+        'rt-form',
+        first,
+        content: {
+          'plan': 'lite',
+          'dirs': ['a'],
+          'count': 100,
+        },
+      ),
+      throwsFormatException,
+    );
+    runtime.answerQuestion(
+      'rt-form',
+      first,
+      content: {
+        'plan': 'full',
+        'dirs': ['a', 'b'],
+        'count': '3',
+        'save': true,
+        'extra': 'ignored',
+      },
+    );
+    expect(
+      () => runtime.answerQuestion('rt-form', first, declined: true),
+      throwsStateError,
+    );
+    runtime.answerQuestion('rt-form', session.permission!, declined: true);
+    await turn;
+    expect(session.permission, isNull);
+    final replies = jsonDecode(_assistantText(session)) as List;
+    expect(replies, [
+      {'action': 'cancel'},
+      {
+        'action': 'accept',
+        'content': {
+          'plan': 'full',
+          'dirs': ['a', 'b'],
+          'count': 3,
+          'save': true,
+        },
+      },
+      {'action': 'decline'},
+    ]);
+  });
+
+  test('cancellation clears concurrent questions and late form submissions are rejected', () async {
+    final session = await openSession('rt-form-stop', 'questions');
+    final turn = runtime.send('rt-form-stop', 'choose');
+    await _pumpUntil(() => session.pendingPermissionCount == 2);
+    final first = session.permission!;
+    await runtime.cancel('rt-form-stop');
+    await turn;
+    expect(session.pendingPermissionCount, 0);
+    expect(
+      () => runtime.answerQuestion('rt-form-stop', first, declined: true),
+      throwsStateError,
+    );
+    expect(session.busy, isFalse);
+  });
+
+  test(
+    'withdraw while preparing an attachment never issues session/prompt',
+    () async {
+      final session = await openSession('rt-withdraw', 'load');
+      final file = await File('${workspace.path}/example')
+          .writeAsString('temporary attachment');
+      final result = expectLater(
+        runtime.send(
+          'rt-withdraw',
+          'hold',
+          attachments: [DesktopAttachment(path: file.path, name: 'example')],
+        ),
+        throwsStateError,
+      );
+      await runtime.cancel('rt-withdraw');
+      await result;
+      expect(session.messages, isEmpty);
+      expect(session.busy, isFalse);
+      await runtime.send('rt-withdraw', 'selected');
+      expect(_assistantText(session), contains('Echo: selected'));
+    },
+  );
+
+  test(
+    'only an explicit empty seed clears a previous local projection',
+    () async {
+      final session = await openSession('rt-reset', 'load');
+      await runtime.send('rt-reset', 'old');
+      expect(session.messages, isNotEmpty);
+      await runtime.open(
+        conversationId: 'rt-reset',
+        cwd: workspace.path,
+        executable: _testDartExecutable(),
+        initialMessages: const [],
+        args: [_fixturePath(), 'load'],
+      );
+      expect(runtime.lookup('rt-reset')!.messages, isEmpty);
+      await runtime.send('rt-reset', 'new');
+      expect(
+        _assistantText(runtime.lookup('rt-reset')!),
+        isNot(contains('old')),
       );
     },
   );

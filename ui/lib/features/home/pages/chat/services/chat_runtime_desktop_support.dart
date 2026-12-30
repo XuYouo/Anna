@@ -24,6 +24,23 @@ extension DesktopAcpRuntimeInjection on ChatConversationRuntimeCoordinator {
     );
   }
 
+  /// Import a successful session/load into a new local conversation only.
+  /// There is no host turn reservation while reading historical items.
+  void importDesktopAcpHistory({
+    required int conversationId,
+    required String sessionId,
+    required List<Map<String, dynamic>> updates,
+  }) {
+    final runtime = ensureDesktopAcpRuntime(conversationId: conversationId);
+    if (runtime.isAiResponding || runtime.messages.isNotEmpty) return;
+    _agentEventReducer.importAcpHistory(
+      runtime: runtime,
+      sessionId: sessionId,
+      updates: updates,
+    );
+    _notifyDesktopRuntimeListeners();
+  }
+
   /// Projects one official ACP notification through the shared reducer.
   ///
   /// [event] uses the same envelope shape as the native bridge: `method`,

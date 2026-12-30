@@ -1,7 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'workspace_fs.dart';
+import 'workspace_path.dart';
+
+part 'workspace_git_operations.dart';
+part 'workspace_review.dart';
+part 'workspace_turn.dart';
 
 /// Git 文件状态(按 porcelain XY 字符映射)。
 enum WorkspaceGitFileState {
@@ -158,33 +166,71 @@ class WorkspaceGit {
     return null;
   }
 
-  Future<ProcessResult> _run(List<String> args) async {
+  Future<ProcessResult> _run(
+    List<String> args, {
+    String? input,
+    Duration? timeout,
+    bool strictUtf8 = false,
+  }) async {
     final bin = binary ?? await resolveBinary();
-    if (bin == null) {
-      throw const WorkspaceGitException('未找到 git 命令');
-    }
-    final ProcessResult result;
+    if (bin == null) throw const WorkspaceGitException('未找到 git 命令');
+    final environment = {
+      ...?this.environment,
+      'LC_ALL': 'C',
+      'GIT_TERMINAL_PROMPT': '0',
+    };
+    final decoder = Utf8Decoder(allowMalformed: !strictUtf8);
+    Timer? deadline;
     try {
-      result = await Process.run(
+      final process = await Process.start(
         bin,
         args,
         workingDirectory: cwd,
         environment: environment,
-        stdoutEncoding: utf8,
-        stderrEncoding: utf8,
       );
-    } on ProcessException catch (error) {
-      throw WorkspaceGitException('git 执行失败: ${error.message}');
+      if (timeout != null) {
+        deadline = Timer(timeout, () => process.kill(ProcessSignal.sigkill));
+      }
+      final out = process.stdout.transform(decoder).join();
+      final err = process.stderr.transform(decoder).join();
+      final write = () async {
+        if (input != null) process.stdin.add(utf8.encode(input));
+        await process.stdin.close();
+      }();
+      final (code, output, error, _) = await (
+        process.exitCode,
+        out,
+        err,
+        write,
+      ).wait;
+      if (code != 0) {
+        final message = error.trim().isEmpty ? output.trim() : error.trim();
+        throw WorkspaceGitException(
+          message.isEmpty
+              ? 'git ${args.first} 失败（退出码 $code）'
+              : message.replaceAll(RegExp(r'(?<=://)[^/\s]+@'), '•••@'),
+        );
+      }
+      return ProcessResult(process.pid, code, output, error);
+    } on WorkspaceGitException {
+      rethrow;
+    } on Exception catch (error) {
+      throw WorkspaceGitException('git 执行失败，$error');
+    } finally {
+      deadline?.cancel();
     }
-    if (result.exitCode != 0) {
-      final stderr = (result.stderr as String).trim();
-      throw WorkspaceGitException(
-        stderr.isEmpty
-            ? 'git ${args.first} 失败(退出码 ${result.exitCode})'
-            : stderr,
-      );
+  }
+
+  String _file(String path) {
+    if (path.isEmpty ||
+        path.startsWith('/') ||
+        path
+            .split('/')
+            .any((part) => part.isEmpty || part == '..' || part == '.') ||
+        path.contains('\x00')) {
+      throw const WorkspaceGitException('请选择当前工作目录中的文件');
     }
-    return result;
+    return path;
   }
 
   /// cwd 是否位于某个 Git 工作树内。
@@ -267,12 +313,14 @@ class WorkspaceGit {
     required bool staged,
   }) async {
     final result = await _run([
+      '--literal-pathspecs',
       'diff',
+      '--no-textconv',
       '--no-color',
       '--no-ext-diff',
       if (staged) '--cached',
       '--',
-      relativePath,
+      _file(relativePath),
     ]);
     return result.stdout as String;
   }
@@ -325,7 +373,7 @@ class WorkspaceGit {
 
   /// 暂存单个文件(含未跟踪与删除)。
   Future<void> stage(String relativePath) async {
-    await _run(['add', '--', relativePath]);
+    await _run(['--literal-pathspecs', 'add', '--', _file(relativePath)]);
   }
 
   /// 暂存 cwd 范围内全部改动。
@@ -335,12 +383,25 @@ class WorkspaceGit {
 
   /// 取消暂存单个文件。
   Future<void> unstage(String relativePath) async {
-    await _run(['restore', '--staged', '--', relativePath]);
+    await _unstage(_file(relativePath));
   }
 
-  /// 取消暂存 cwd 范围内全部文件。
-  Future<void> unstageAll() async {
-    await _run(const ['restore', '--staged', '--', '.']);
+  Future<void> unstageAll() => _unstage('.');
+
+  Future<void> _unstage(String path) async {
+    if ((await status()).noCommitsYet) {
+      await _run([
+        '--literal-pathspecs',
+        'rm',
+        '-r',
+        '--cached',
+        '--ignore-unmatch',
+        '--',
+        path,
+      ]);
+    } else {
+      await _run(['--literal-pathspecs', 'restore', '--staged', '--', path]);
+    }
   }
 
   /// 提交**暂存区**内容。
@@ -373,7 +434,10 @@ class WorkspaceGit {
         : full.entries
               .where(
                 (entry) =>
-                    entry.hasStagedChange && !entry.path.startsWith(prefix),
+                    entry.hasStagedChange &&
+                    (!entry.path.startsWith(prefix) ||
+                        (entry.originPath != null &&
+                            !entry.originPath!.startsWith(prefix))),
               )
               .toList(growable: false);
     if (stagedOutside.isNotEmpty) {

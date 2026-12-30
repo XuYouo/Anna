@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/desktop/tools/desktop_mcp.dart';
+import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/models/chat_message_model.dart';
 
@@ -48,6 +50,38 @@ class FakeDesktopSession implements DesktopSession {
   String? currentModelId;
   @override
   bool isReady;
+  @override
+  DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask;
+  @override
+  List<Map<String, dynamic>> configOptions = [];
+  @override
+  List<Map<String, dynamic>> commands = [];
+  @override
+  String? lastStopReason = 'end_turn';
+  @override
+  String? activePromptId;
+  @override
+  String? lastPromptMessageId;
+  @override
+  bool get resumable => true;
+  @override
+  bool get supportsLoad => true;
+  @override
+  bool supportsSteering = false;
+  @override
+  bool steeringInputPending = false;
+  @override
+  bool supports(String name) => false;
+  @override
+  int get pendingPermissionCount => permission == null ? 0 : 1;
+  @override
+  int? contextUsed;
+  @override
+  int? contextLimit;
+  @override
+  Map<String, dynamic> agentCapabilities = {};
+  @override
+  Map<String, dynamic> lastUsage = {};
 
   FakeDesktopSession({
     required this.conversationId,
@@ -78,6 +112,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   final List<(String, String)> modeChanges = <(String, String)>[];
 
   bool autoRespond = true;
+  Completer<void>? openBarrier;
   String? openFailureForCwd;
   String? sendFailureTextFragment;
   bool throwOnOpen = false;
@@ -113,6 +148,14 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
       _sessions[conversationId]!;
 
   @override
+  Future<bool> steer(
+    String conversationId, {
+    required String expectedTurnId,
+    required String requestId,
+    required String text,
+  }) async => false;
+
+  @override
   Future<void> open({
     required String conversationId,
     required String cwd,
@@ -120,6 +163,12 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     required List<String> args,
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
+    bool importHistory = false,
+    DesktopToolHandler? toolHandler,
+    DesktopProcessResources? resources,
+    Map<String, String> environment = const {},
+    List<Map<String, dynamic>> mcpServers = const [],
+    DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
     openCalls.add(
       OpenSessionCall(
@@ -133,6 +182,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
             : List<ChatMessageModel>.of(initialMessages),
       ),
     );
+    if (openBarrier != null) await openBarrier!.future;
     if (throwOnOpen) {
       throw StateError('模拟 open 异常');
     }
@@ -168,7 +218,13 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   }
 
   @override
-  Future<void> send(String conversationId, String text) async {
+  Future<void> send(
+    String conversationId,
+    String text, {
+    String? context,
+    List<DesktopAttachment> attachments = const [],
+    String? promptId,
+  }) async {
     final session = _sessions[conversationId];
     if (session == null || !session.isReady) {
       throw StateError('会话未打开');
@@ -183,18 +239,27 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     // Match real DesktopSession._send microsecond base ids so a new process's
     // turns never collide with cold-recovery seeded history message ids.
     final baseId =
-        'desktop-${session.hostConversationId}-${DateTime.now().microsecondsSinceEpoch}-${_counter}';
+        promptId ??
+        'desktop-${session.hostConversationId}-${DateTime.now().microsecondsSinceEpoch}-$_counter';
     final taskId = '$baseId-ai';
-    sentPrompts.add((conversationId, text));
+    session.activePromptId = taskId;
+    session.lastPromptMessageId = '$baseId-user';
+    sentPrompts.add((conversationId, [?context, text].join('\n\n')));
     session.messages.insert(
       0,
       ChatMessageModel(
         id: '$baseId-user',
         type: 1,
         user: 1,
-        content: <String, dynamic>{'id': '$baseId-user', 'text': text},
+        content: <String, dynamic>{
+          'id': '$baseId-user',
+          'text': text,
+          if (attachments.isNotEmpty)
+            'attachments': attachments.map((a) => a.toJson()).toList(),
+        },
       ),
     );
+    session.lastStopReason = 'end_turn';
     session.busy = true;
     session.error = null;
     notifyListeners();
@@ -221,6 +286,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
       });
     }
     await completer.future;
+    if (session.activePromptId == taskId) session.activePromptId = null;
   }
 
   void finishTurn(
@@ -268,6 +334,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   @override
   Future<void> cancel(String conversationId) async {
     canceledIds.add(conversationId);
+    _sessions[conversationId]?.lastStopReason = 'cancelled';
     final session = _sessions[conversationId];
     if (session != null) {
       session.busy = false;

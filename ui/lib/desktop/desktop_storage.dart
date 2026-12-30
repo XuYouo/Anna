@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:ui/desktop/workspace/workspace_git.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ui/desktop/desktop_models.dart';
@@ -22,7 +24,9 @@ class SharedPreferencesDesktopBackend implements DesktopKeyValueBackend {
 
   @override
   Future<void> write(String key, String value) async {
-    await _prefs.setString(key, value);
+    if (!await _prefs.setString(key, value)) {
+      throw FileSystemException('保存本机配置失败', key);
+    }
   }
 
   @override
@@ -135,6 +139,8 @@ class MemoryDesktopKeyValueBackend implements DesktopKeyValueBackend {
 /// isolated. All operations complete as microtasks and never touch disk or
 /// path_provider (safe under WidgetTester fakeAsync).
 class InMemoryConversationHistoryStore implements ConversationHistoryStore {
+  final _turnFiles = <(String, String), WorkspaceTurnChanges>{};
+
   final Map<String, List<ChatMessageModel>> _snapshots =
       <String, List<ChatMessageModel>>{};
 
@@ -167,6 +173,7 @@ class InMemoryConversationHistoryStore implements ConversationHistoryStore {
   @override
   Future<void> delete(String conversationId) {
     _snapshots.remove(conversationId);
+    _turnFiles.removeWhere((key, _) => key.$1 == conversationId);
     return Future<void>.value();
   }
 
@@ -248,6 +255,13 @@ class ConversationHistoryFileStore implements ConversationHistoryStore {
     final dir = await _directoryPath();
     return File('$dir/${_safeFileToken(conversationId)}.json');
   }
+
+  Future<Directory> _turnDirectory(String id) async =>
+      Directory('${await _directoryPath()}/${_safeFileToken(id)}.turns');
+
+  Future<File> _turnFile(String id, String messageId) async => File(
+    '${(await _turnDirectory(id)).path}/${sha256.convert(utf8.encode(messageId))}.json',
+  );
 
   Future<File> _backupFile(String conversationId) async {
     final main = await _mainFile(conversationId);
@@ -391,6 +405,11 @@ class ConversationHistoryFileStore implements ConversationHistoryStore {
     return _enqueue(conversationId, () async {
       final main = await _mainFile(conversationId);
       final backup = await _backupFile(conversationId);
+      final turns = await _turnDirectory(conversationId);
+      if (await FileSystemEntity.type(turns.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await turns.delete(recursive: true);
+      }
       for (final file in <File>[main, backup]) {
         try {
           if (file.existsSync()) await file.delete();
@@ -422,6 +441,8 @@ class DesktopPreferences {
   final String? selectedConversationId;
   final String defaultPresetId;
   final bool sendWithEnter;
+  final bool preferSteer;
+  final bool recordTurnChanges;
 
   const DesktopPreferences({
     this.themeMode = 'system',
@@ -431,6 +452,8 @@ class DesktopPreferences {
     this.selectedConversationId,
     this.defaultPresetId = '',
     this.sendWithEnter = true,
+    this.preferSteer = false,
+    this.recordTurnChanges = true,
   });
 
   DesktopPreferences copyWith({
@@ -442,6 +465,8 @@ class DesktopPreferences {
     bool clearSelectedConversation = false,
     String? defaultPresetId,
     bool? sendWithEnter,
+    bool? preferSteer,
+    bool? recordTurnChanges,
   }) {
     return DesktopPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -453,6 +478,8 @@ class DesktopPreferences {
           : (selectedConversationId ?? this.selectedConversationId),
       defaultPresetId: defaultPresetId ?? this.defaultPresetId,
       sendWithEnter: sendWithEnter ?? this.sendWithEnter,
+      preferSteer: preferSteer ?? this.preferSteer,
+      recordTurnChanges: recordTurnChanges ?? this.recordTurnChanges,
     );
   }
 
@@ -464,6 +491,8 @@ class DesktopPreferences {
     'selectedConversationId': selectedConversationId,
     'defaultPresetId': defaultPresetId,
     'sendWithEnter': sendWithEnter,
+    'preferSteer': preferSteer,
+    'recordTurnChanges': recordTurnChanges,
   };
 
   factory DesktopPreferences.fromJson(Map<String, dynamic> json) {
@@ -480,6 +509,8 @@ class DesktopPreferences {
           : null,
       defaultPresetId: (json['defaultPresetId'] ?? '').toString(),
       sendWithEnter: json['sendWithEnter'] as bool? ?? true,
+      preferSteer: json['preferSteer'] == true,
+      recordTurnChanges: json['recordTurnChanges'] != false,
     );
   }
 }
@@ -613,6 +644,14 @@ class DesktopLocalStore {
         if (item is Map) item.map((k, v) => MapEntry(k.toString(), v)),
     ];
   }
+
+  List<Map<String, dynamic>> loadWorkbenchItems(String collection) =>
+      _readMapList('omni.desktop.$collection.v1');
+
+  Future<void> saveWorkbenchItems(
+    String collection,
+    List<Map<String, dynamic>> values,
+  ) => _writeJson('omni.desktop.$collection.v1', values);
 
   List<DesktopProjectGroup> loadProjects() {
     return <DesktopProjectGroup>[
@@ -776,6 +815,58 @@ class DesktopLocalStore {
       // Disk write failures must never break live chat lifecycles; the caller
       // keeps its in-memory cache and retries on subsequent ticks/flushes.
     }
+  }
+
+  /// Attach project changes to the local history by message identity. Raw
+  /// source is kept outside the conversation, handoff, search and ACP prompt.
+  Future<void> saveTurnChanges(
+    String id,
+    String message,
+    WorkspaceTurnChanges changes,
+  ) async {
+    final store = _historyStore;
+    if (store is InMemoryConversationHistoryStore) {
+      store._turnFiles[(id, message)] = changes;
+      return;
+    }
+    if (store is! ConversationHistoryFileStore) throw StateError('当前存储不支持文件历史');
+    await store._enqueue(id, () async {
+      final file = await store._turnFile(id, message);
+      final dir = file.parent;
+      await dir.create(recursive: true);
+      if (await FileSystemEntity.type(dir.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        throw const FileSystemException('无法写入改动记录目录');
+      }
+      final tmp = File('${file.path}.$pid.tmp');
+      await tmp.create(exclusive: true);
+      try {
+        await tmp.writeAsString(
+          jsonEncode({'message': message, 'changes': changes.toJson()}),
+          flush: true,
+        );
+        await tmp.rename(file.path);
+      } finally {
+        if (await tmp.exists()) await tmp.delete();
+      }
+    });
+  }
+
+  Future<WorkspaceTurnChanges?> turnChanges(String id, String message) async {
+    final store = _historyStore;
+    if (store is InMemoryConversationHistoryStore) {
+      return store._turnFiles[(id, message)];
+    }
+    if (store is! ConversationHistoryFileStore) return null;
+    final file = await store._turnFile(id, message);
+    if (!await file.exists() || await file.length() > 16 * 1024 * 1024) {
+      return null;
+    }
+    final raw = jsonDecode(await file.readAsString());
+    if (raw is! Map || raw['message'] != message) return null;
+    return WorkspaceTurnChanges.fromJson(
+      raw['changes'] as Map<String, dynamic>,
+    );
   }
 
   Future<void> clearMessages(String conversationId) async {

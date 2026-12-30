@@ -2,15 +2,30 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
+import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/workspace/workspace_git.dart';
+import 'package:ui/desktop/schedule/desktop_schedule.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/providers/desktop_provider.dart';
+import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart'
+    show ChatQueuedPrompt;
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/models/chat_message_model.dart';
+
+part 'providers/provider_controller.dart';
+part 'conversations/thread_controller.dart';
+part 'conversations/outbox.dart';
+part 'conversations/stash.dart';
+part 'schedule/schedule_controller.dart';
+part 'tools/tool_controller.dart';
 
 typedef DesktopPickDirectoryFn = Future<String?> Function();
 typedef DesktopPickFilesFn = Future<List<DesktopAttachment>> Function();
@@ -27,6 +42,43 @@ class DesktopDispatchSummary {
 
 class DesktopWorkbenchController extends ChangeNotifier {
   final DesktopLocalStore store;
+  final DateTime Function() now;
+  final bool scheduleTimers;
+  final _schedules = <String, DesktopSchedule>{};
+  final _claiming = <String>{};
+  final _stoppingRuns = <String>{};
+  Future<bool> Function(String parentId, String question, String details)?
+  confirmAgentAction;
+  Future<bool> Function(
+    String parentId,
+    String prompt,
+    DesktopTiming timing,
+    String? title,
+  )?
+  proposeSchedule;
+  final _childStarts = <String, int>{};
+  final _subagentWaits = <Completer<void>>{};
+  Future<void> _scheduleWrites = Future.value();
+  Timer? _scheduleTimer;
+  bool _backgroundSchedules = false;
+  final DesktopProviderService providerService;
+  final List<DesktopProvider> _providers = [];
+  final Set<String> _switching = {};
+  final Set<String> _configuring = {};
+  final Set<String> _compacting = {};
+  final Set<String> _closing = {};
+  final Map<String, List<ChatQueuedPrompt>> _outbox = {};
+  final Set<String> _pausedQueues = {};
+  final Set<String> _runNextAfterCancel = {};
+  final Set<String> _dequeueing = {};
+  final Set<String> _editingQueues = {};
+  final Set<String> _steeringIds = {};
+  final Map<String, Future<void>> _queueWrites = {};
+  final Map<String, String> _sidePanes = {};
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
   final DesktopRuntime runtime;
   final PhoneBridge phoneBridge;
   final DesktopPickDirectoryFn _pickDirectory;
@@ -40,6 +92,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   DesktopWorkbenchController({
     required this.store,
+    this.now = DateTime.now,
+    this.scheduleTimers = true,
+    DesktopProviderService? providerService,
     DesktopRuntime? runtime,
     PhoneBridge? phoneBridge,
     DesktopPickDirectoryFn? pickDirectory,
@@ -49,7 +104,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
     bool Function(String path)? isExecutableFile,
     this.historyQuietDebounce = const Duration(milliseconds: 900),
     this.historyMaxStreamingInterval = const Duration(seconds: 8),
-  }) : runtime = runtime ?? DesktopRuntime(),
+  }) : providerService = providerService ?? DesktopProviderService(),
+       runtime = runtime ?? DesktopRuntime(),
        phoneBridge = phoneBridge ?? PhoneBridge(),
        _ownsRuntime = runtime == null,
        _ownsPhoneBridge = phoneBridge == null,
@@ -106,6 +162,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool workspacePanelOpen = false;
   double workspacePanelWidth = 420;
   bool sendWithEnter = true;
+  bool preferSteer = false;
+  bool recordTurnChanges = true;
   String defaultPresetId = '';
 
   List<DesktopProjectGroup> _projects = const <DesktopProjectGroup>[];
@@ -125,10 +183,15 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   List<AgentCliPreset> get customPresets => List.unmodifiable(_customPresets);
 
-  List<AgentCliPreset> get effectivePresets {
+  List<AgentCliPreset> get effectivePresets =>
+      _presetsWith(_customPresets, _presetOverrides);
+  List<AgentCliPreset> _presetsWith(
+    List<AgentCliPreset> custom,
+    Map<String, Map<String, dynamic>> overrides,
+  ) {
     final result = <AgentCliPreset>[];
     for (final base in kDefaultAgentCliPresets) {
-      final override = _presetOverrides[base.id];
+      final override = overrides[base.id];
       if (override == null) {
         result.add(base);
         continue;
@@ -145,7 +208,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
         ),
       );
     }
-    result.addAll(_customPresets);
+    result.addAll(custom);
+    result.addAll(_providers.map((p) => p.preset));
     return List<AgentCliPreset>.unmodifiable(result);
   }
 
@@ -160,8 +224,16 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   final Map<String, String> openErrors = <String, String>{};
 
-  final Set<String> _sendingIds = <String>{};
-  bool isSending(String conversationId) => _sendingIds.contains(conversationId);
+  // A draft can be withdrawn while a process is starting. Once admitted,
+  // only the live ACP session can cancel the turn.
+  final _sends =
+      <String, ({String? submissionId, Completer<void> withdrawn})>{};
+  bool isSending(String conversationId) => _sends.containsKey(conversationId);
+
+  void _withdrawPendingSend(String id) {
+    final send = _sends[id]?.withdrawn;
+    if (send != null && !send.isCompleted) send.complete();
+  }
 
   final Set<String> _permissionReplyingIds = <String>{};
   bool isPermissionReplying(String conversationId) =>
@@ -222,6 +294,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _conversations = List<DesktopConversationRecord>.of(
       store.loadConversations(),
     );
+    _restoreProviders();
+    _restoreOutbox();
     _drafts.addAll(store.loadDrafts());
     _draftAttachments.addAll(store.loadDraftAttachments());
     _customPresets = List<AgentCliPreset>.of(store.loadCustomPresets());
@@ -239,6 +313,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
     workspacePanelOpen = prefs.workspacePanelOpen;
     workspacePanelWidth = prefs.workspacePanelWidth.clamp(370.0, 520.0);
     sendWithEnter = prefs.sendWithEnter;
+    preferSteer = prefs.preferSteer;
+    recordTurnChanges = prefs.recordTurnChanges;
     final savedDefaultPresetId = prefs.defaultPresetId.trim();
     _cliProbeResults
       ..clear()
@@ -271,14 +347,35 @@ class DesktopWorkbenchController extends ChangeNotifier {
     }
     _selectedConversationId ??= restored ?? _firstNonArchivedId();
     _initialized = true;
+    _restoreSchedules();
     _syncRuntimeObservations(notify: false);
     notifyListeners();
 
     if (restoreSelectedSession && _selectedConversationId != null) {
       final selected = selectedConversation;
-      if (selected != null && !selected.archived) {
-        unawaited(ensureSessionOpen(selected.id));
+      if (selected != null &&
+          !selected.archived &&
+          selected.sessionId != null) {
+        unawaited(_restoreOnLaunch(selected));
       }
+    }
+  }
+
+  Future<void> _restoreOnLaunch(DesktopConversationRecord selected) async {
+    // Offline history stays usable on first launch. Download a missing
+    // runtime only on a deliberate launch, an agent task, or bridge use.
+    final path = resolveCliExecutablePath(selected.executable);
+    if (path != null && desktopAgentNeedsNode(path)) {
+      try {
+        if (await DesktopNodeRuntime.shared.inspect() == null) return;
+      } catch (_) {
+        return;
+      }
+    }
+    if (!_disposed &&
+        selectedConversationId == selected.id &&
+        recordById(selected.id) == selected) {
+      await ensureSessionOpen(selected.id);
     }
   }
 
@@ -289,6 +386,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
     // runtime notification can enqueue more writes or timers after the final
     // flush is issued.
     _disposed = true;
+    _scheduleTimer?.cancel();
+    for (final waiter in _subagentWaits.toList()) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
     _draftSaveTimer?.cancel();
     _historySaveTimer?.cancel();
     for (final entry in _listenedMessageLists.entries) {
@@ -325,6 +426,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
       selectedConversationId: selectedConversationId,
       defaultPresetId: defaultPresetId,
       sendWithEnter: sendWithEnter,
+      preferSteer: preferSteer,
+      recordTurnChanges: recordTurnChanges,
     );
   }
 
@@ -430,6 +533,21 @@ class DesktopWorkbenchController extends ChangeNotifier {
     );
   }
 
+  final _updatingLaunchers = <String>{};
+  final _stashes = <String, List<DesktopStashedDraft>>{};
+  final _editingStashes = <String>{};
+
+  bool launcherMissing(DesktopConversationRecord record) {
+    final id = record.presetId;
+    if (record.executable.isEmpty) return true;
+    if (!DesktopProvider.isProviderId(id) &&
+        !id.startsWith('custom-') &&
+        !id.startsWith('registry-')) {
+      return false;
+    }
+    return !effectivePresets.any((p) => p.id == id);
+  }
+
   Future<void> applySettings({
     required String themeModeName,
     required bool sendWithEnterValue,
@@ -437,53 +555,95 @@ class DesktopWorkbenchController extends ChangeNotifier {
     required List<AgentCliPreset> customPresetsValue,
     required Map<String, Map<String, dynamic>> presetOverridesValue,
   }) async {
-    _resolvedExecutableCache.clear();
-    themeMode = switch (themeModeName) {
-      'light' => ThemeMode.light,
-      'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
+    final originalPresets = {for (final p in effectivePresets) p.id: p};
+    final updatedPresets = {
+      for (final p in _presetsWith(customPresetsValue, presetOverridesValue))
+        p.id: p,
     };
-    sendWithEnter = sendWithEnterValue;
-    if (defaultPresetIdValue.isNotEmpty) {
-      defaultPresetId = defaultPresetIdValue;
-    }
-    _customPresets = List<AgentCliPreset>.of(customPresetsValue);
-    _presetOverrides
-      ..clear()
-      ..addAll(presetOverridesValue);
-
-    // Apply updated executable/args to non-running conversations using these presets.
-    final updatedPresets = <String, AgentCliPreset>{
-      for (final preset in effectivePresets) preset.id: preset,
-    };
-    var changedConversations = false;
-    for (var i = 0; i < _conversations.length; i++) {
-      final record = _conversations[i];
-      final preset = updatedPresets[record.presetId];
-      if (preset == null || runtime.lookup(record.id) != null) continue;
-      if (record.executable != preset.executable ||
-          !_stringListEquals(record.args, preset.args)) {
-        _conversations[i] = record.copyWith(
-          executable: preset.executable,
-          args: preset.args,
-        );
-        changedConversations = true;
+    final changedIds = <String>{};
+    for (final original in originalPresets.values) {
+      final replacement = updatedPresets[original.id];
+      if (replacement == null ||
+          replacement.executable != original.executable ||
+          !_stringListEquals(original.args, replacement.args) ||
+          !mapEquals(original.registryFlags, replacement.registryFlags)) {
+        changedIds.add(original.id);
       }
     }
-
-    await _safeStoreWriteFuture(
-      () => store.savePreferences(currentPreferences()),
-    );
-    await _safeStoreWriteFuture(() => store.saveCustomPresets(_customPresets));
-    await _safeStoreWriteFuture(
-      () => store.savePresetOverrides(_presetOverrides),
-    );
-    if (changedConversations) {
-      await _safeStoreWriteFuture(
-        () => store.saveConversations(_conversations),
-      );
+    for (final record in _conversations) {
+      final preset = updatedPresets[record.presetId];
+      if (preset != null &&
+          (preset.executable != record.executable ||
+              !_stringListEquals(preset.args, record.args))) {
+        changedIds.add(preset.id);
+      }
     }
-    notifyListeners();
+    if (_updatingLaunchers.isNotEmpty ||
+        changedIds.contains(phoneBridge.providerId) ||
+        _conversations.any(
+          (r) =>
+              changedIds.contains(r.presetId) &&
+              (isThreadOccupied(r.id) || queuedFor(r.id).isNotEmpty),
+        )) {
+      throw StateError('请先结束改动所涉及的任务、队列和手机桥接，再保存本地命令');
+    }
+    _updatingLaunchers.addAll(changedIds);
+    try {
+      for (final id in changedIds) {
+        await _pauseProviderSchedules(id);
+      }
+      _resolvedExecutableCache.clear();
+      themeMode = switch (themeModeName) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+      sendWithEnter = sendWithEnterValue;
+      if (updatedPresets.containsKey(defaultPresetIdValue)) {
+        defaultPresetId = defaultPresetIdValue;
+      } else if (!updatedPresets.containsKey(defaultPresetId)) {
+        defaultPresetId = updatedPresets.keys.first;
+      }
+      _customPresets = List<AgentCliPreset>.of(customPresetsValue);
+      _presetOverrides
+        ..clear()
+        ..addAll(presetOverridesValue);
+
+      // A changed command cannot reuse a session or permissions from another launcher.
+      var changedConversations = false;
+      for (final id in changedIds) {
+        if (_forgetProviderBookmarks(id)) changedConversations = true;
+        _cliProbeResults.remove(id);
+      }
+      if (changedIds.isNotEmpty) {
+        await _safeStoreWriteFuture(
+          () => store.saveCliProbeCache(_cliProbeResults),
+        );
+      }
+      for (final record in _conversations.toList()) {
+        if (!changedIds.contains(record.presetId)) continue;
+        await _changeLauncher(record, updatedPresets[record.presetId]);
+        changedConversations = true;
+      }
+
+      await _safeStoreWriteFuture(
+        () => store.savePreferences(currentPreferences()),
+      );
+      await _safeStoreWriteFuture(
+        () => store.saveCustomPresets(_customPresets),
+      );
+      await _safeStoreWriteFuture(
+        () => store.savePresetOverrides(_presetOverrides),
+      );
+      if (changedConversations) {
+        await _safeStoreWriteFuture(
+          () => store.saveConversations(_conversations),
+        );
+      }
+    } finally {
+      _updatingLaunchers.removeAll(changedIds);
+      _changed();
+    }
   }
 
   void setThemeMode(ThemeMode mode) {
@@ -499,6 +659,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   Future<void> flushAll() async {
+    await Future.wait(_queueWrites.values.toList());
+    await _scheduleWrites;
     // Drain until quiescent: stream ticks arriving during the first await can
     // re-mark dirty snapshots and are picked up by the next bounded pass.
     for (var pass = 0; pass < 4; pass++) {
@@ -556,6 +718,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   bool isPresetInstalled(AgentCliPreset preset) {
+    if (providerFor(preset.id) != null) {
+      final launcher = providerService.bundledLauncher;
+      if (launcher != null) return _isExecutableFile(launcher);
+    }
     return resolveCliExecutablePath(preset.executable) != null;
   }
 
@@ -616,7 +782,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
         message.write('（基础 CLI $baseCommand 已安装在 $baseResolved）');
       }
       if (installCommand != null) {
-        message.write('可安装适配器：$installCommand');
+        if (baseCommand == null || baseResolved == null) {
+          message.write('可安装本机 CLI：$installCommand');
+        }
       }
       message.write(' 或在设置中填写可执行文件绝对路径。');
       result = DesktopCliProbeResult(
@@ -662,6 +830,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
       isProbingCli = false;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  void setRecordTurnChanges(bool value) {
+    recordTurnChanges = value;
+    _persistPreferences();
+    _changed();
+  }
+
+  void setPreferSteer(bool value) {
+    preferSteer = value;
+    _persistPreferences();
+    _changed();
   }
 
   void setSendWithEnter(bool value) {
@@ -772,6 +952,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     final cwd = normalizeDesktopPath(rawCwd);
     final toRemove = _conversations.where((c) => c.cwd == cwd).toList();
     for (final record in toRemove) {
+      _discardThreadLinks(record.id);
       _dirtyHistoryIds.remove(record.id);
       _dirtyHistorySince.remove(record.id);
       _lastSavedHistoryRevision.remove(record.id);
@@ -823,6 +1004,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
     String? initialDraft,
     bool select = true,
     bool startSession = false,
+    DesktopThreadContext thread = const DesktopThreadContext(),
+    String? modelId,
+    String? modeId,
+    String? nativeSessionId,
+    DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
     var resolvedCwd = normalizeDesktopPath(cwd ?? '');
     if (resolvedCwd.isEmpty) {
@@ -851,6 +1037,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
       cwd: group.cwd,
       title: (title == null || title.trim().isEmpty) ? '新会话' : title.trim(),
       presetId: chosenPreset.id,
+      thread: thread,
+      modelId: modelId ?? providerFor(chosenPreset.id)?.models.first,
+      modeId: providerFor(chosenPreset.id) != null ? 'on-request' : modeId,
+      sessionId: nativeSessionId,
+      permissionPolicy: permissionPolicy,
       executable: chosenPreset.executable,
       args: List<String>.unmodifiable(chosenPreset.args),
       createdAt: now,
@@ -919,6 +1110,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   Future<void> deleteConversation(String id) async {
+    _discardThreadLinks(id);
     _dirtyHistoryIds.remove(id);
     _dirtyHistorySince.remove(id);
     _lastSavedHistoryRevision.remove(id);
@@ -989,20 +1181,6 @@ class DesktopWorkbenchController extends ChangeNotifier {
     return 'c${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$_idCounter';
   }
 
-  void updateConversationPreset(String id, AgentCliPreset preset) {
-    _updateRecord(id, (r) {
-      final presetChanged = r.presetId != preset.id;
-      return r.copyWith(
-        presetId: preset.id,
-        executable: preset.executable,
-        args: preset.args,
-        clearSessionId: presetChanged && runtime.lookup(id) == null,
-      );
-    });
-    _persistConversations();
-    notifyListeners();
-  }
-
   // -- Session lifecycle ----------------------------------------------------
 
   Future<DesktopSession?> ensureSessionOpen(
@@ -1014,26 +1192,39 @@ class DesktopWorkbenchController extends ChangeNotifier {
     final existingFuture = _openingFutures[conversationId];
     if (existingFuture != null) return existingFuture;
 
+    if (_closing.contains(conversationId)) return Future.value(null);
     final current = runtime.lookup(conversationId);
+    if (force && current?.busy == true) return Future.value(current);
     if (!force && current != null && current.isReady) {
       _attachMessageList(conversationId, current.messages);
       return Future<DesktopSession?>.value(current);
     }
     final record = recordById(conversationId);
-    if (record == null) return Future<DesktopSession?>.value(null);
+    if (record == null || _updatingLaunchers.contains(record.presetId)) {
+      return Future<DesktopSession?>.value(null);
+    }
 
-    late Future<DesktopSession?> future;
-    future =
-        _runOpen(
-          record,
-          resumeSessionId: resumeSessionId,
-          conversationId: conversationId,
-        ).whenComplete(() {
-          if (identical(_openingFutures[conversationId], future)) {
-            _openingFutures.remove(conversationId);
-          }
-        });
+    final opening = Completer<DesktopSession?>();
+    final future = opening.future;
     _openingFutures[conversationId] = future;
+    bool currentRequest() =>
+        !_disposed &&
+        recordById(conversationId) != null &&
+        identical(_openingFutures[conversationId], future);
+    opening.complete(
+      _runOpen(
+        record,
+        resumeSessionId: resumeSessionId,
+        conversationId: conversationId,
+        currentRequest: currentRequest,
+      ).whenComplete(() {
+        if (identical(_openingFutures[conversationId], future)) {
+          _openingFutures.remove(conversationId);
+          _changed();
+          _kickOutbox(conversationId);
+        }
+      }),
+    );
     return future;
   }
 
@@ -1041,6 +1232,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     DesktopConversationRecord record, {
     required String conversationId,
     required bool resumeSessionId,
+    required bool Function() currentRequest,
   }) async {
     openErrors.remove(conversationId);
     notifyListeners();
@@ -1052,25 +1244,79 @@ class DesktopWorkbenchController extends ChangeNotifier {
         _dirtyHistorySince.remove(conversationId);
         _lastSavedHistoryRevision.remove(conversationId);
         await _safeStoreWrite(() => store.clearMessages(conversationId));
+        if (!currentRequest()) return null;
+        _updateRecord(
+          conversationId,
+          (r) => r.copyWith(
+            clearSessionId: true,
+            thread: r.thread.copyWith(
+              pendingContext: '',
+              summary: '',
+              bookmarks: const {},
+              resetHistory: true,
+              importHistory: false,
+            ),
+          ),
+        );
+        _persistConversations();
       }
+      final profile = providerFor(record.presetId);
+      if (launcherMissing(record)) {
+        throw StateError('原提供商或本地命令已移除，请选择其他提供商继续');
+      }
+      final launch = profile == null
+          ? null
+          : await providerService.launch(profile, record.modelId);
       final executableToRun =
+          launch?.executable ??
           resolveCliExecutablePath(record.executable, forceRefresh: true) ??
           record.executable;
       final cachedSeed = resumeSessionId
           ? (_cachedHistory[conversationId] ?? const <ChatMessageModel>[])
           : const <ChatMessageModel>[];
-      if (_disposed || recordById(conversationId) == null) return null;
+      if (!currentRequest() || _closing.contains(conversationId)) {
+        await launch?.close();
+        return null;
+      }
+      final restore = resumeSessionId && record.canResume != false;
+      if (!restore &&
+          resumeSessionId &&
+          cachedSeed.isNotEmpty &&
+          record.thread.pendingContext.isEmpty) {
+        _updateRecord(
+          conversationId,
+          (r) => r.copyWith(
+            clearSessionId: true,
+            thread: r.thread.copyWith(
+              pendingContext: DesktopHandoff.compose(
+                cachedSeed,
+                r.thread,
+                maxChars: handoffBudget(r.presetId),
+              ),
+            ),
+          ),
+        );
+      }
       await runtime.open(
         conversationId: conversationId,
         cwd: record.cwd,
         executable: executableToRun,
-        args: record.args,
-        sessionId: resumeSessionId ? record.sessionId : null,
-        initialMessages: cachedSeed.isEmpty
+        args: profile == null ? record.args : const [],
+        resources: launch,
+        environment: launch?.environment ?? registryFlagsFor(record),
+        permissionPolicy: record.permissionPolicy,
+        sessionId: restore ? record.sessionId : null,
+        importHistory: resumeSessionId && record.thread.importHistory,
+        toolHandler:
+            profile?.tools == false ||
+                record.thread.kind == DesktopThreadKind.delegated
+            ? null
+            : (name, args) => runAgentTool(conversationId, name, args),
+        initialMessages: resumeSessionId && cachedSeed.isEmpty
             ? null
             : List<ChatMessageModel>.unmodifiable(cachedSeed),
       );
-      if (_disposed || recordById(conversationId) == null) return null;
+      if (!currentRequest()) return null;
       final session = runtime.lookup(conversationId);
       if (session != null) {
         _attachMessageList(conversationId, session.messages);
@@ -1082,6 +1328,20 @@ class DesktopWorkbenchController extends ChangeNotifier {
         if (!resumeSessionId && session.sessionId != null) {
           nextRecord = nextRecord.copyWith(sessionId: session.sessionId);
         }
+        if (session.isReady) {
+          nextRecord = nextRecord.copyWith(canResume: session.resumable);
+          if (resumeSessionId && record.thread.importHistory) {
+            if (session.messages.isNotEmpty) {
+              await _saveHistorySnapshotNow(conversationId, session.messages);
+            } else {
+              onNotice?.call('会话已连接，Agent 未提供带标识的历史消息');
+            }
+            if (!currentRequest()) return null;
+            nextRecord = nextRecord.copyWith(
+              thread: nextRecord.thread.copyWith(importHistory: false),
+            );
+          }
+        }
         _updateRecord(conversationId, (_) => nextRecord);
         _persistConversations();
 
@@ -1092,11 +1352,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
           openErrors[conversationId] = session.error!;
         }
       }
-      if (_disposed || recordById(conversationId) == null) return null;
+      if (!currentRequest()) return null;
       notifyListeners();
       return session;
     } catch (error) {
-      if (_disposed || recordById(conversationId) == null) return null;
+      if (!currentRequest()) return null;
       openErrors[conversationId] = _cleanErrorMessage(error);
       notifyListeners();
       return null;
@@ -1112,20 +1372,35 @@ class DesktopWorkbenchController extends ChangeNotifier {
     final modelId = record.modelId;
     if (modelId != null &&
         modelId.isNotEmpty &&
-        session.currentModelId != modelId &&
-        session.models.any((c) => c.id == modelId)) {
-      try {
-        await runtime.setModel(conversationId, modelId);
-      } catch (_) {}
+        session.currentModelId != modelId) {
+      await runtime.setModel(conversationId, modelId);
+      if (session.currentModelId != modelId) {
+        throw StateError('Agent 未确认所选模型 $modelId，请重新选择');
+      }
     }
-    final modeId = record.modeId;
+    final modeId = providerFor(record.presetId) != null
+        ? 'on-request'
+        : record.modeId;
     if (modeId != null &&
         modeId.isNotEmpty &&
-        session.currentModeId != modeId &&
-        session.modes.any((c) => c.id == modeId)) {
-      try {
-        await runtime.setMode(conversationId, modeId);
-      } catch (_) {}
+        session.currentModeId != modeId) {
+      await runtime.setMode(conversationId, modeId);
+      if (session.currentModeId != modeId) {
+        throw StateError('Agent 未确认会话模式，请重新选择');
+      }
+      _updateRecord(conversationId, (r) => r.copyWith(modeId: modeId));
+      _persistConversations();
+    }
+    for (final entry in record.thread.config.entries) {
+      final option = session.configOptions
+          .where((o) => o['id'] == entry.key)
+          .firstOrNull;
+      if (option == null ||
+          option['currentValue'] == entry.value ||
+          const {'mode', 'model'}.contains(option['category'] ?? entry.key)) {
+        continue;
+      }
+      await runtime.setConfig(conversationId, entry.key, entry.value);
     }
   }
 
@@ -1133,93 +1408,228 @@ class DesktopWorkbenchController extends ChangeNotifier {
     String conversationId,
     String text, {
     List<DesktopAttachment>? attachments,
+    bool fromComposer = true,
+    String? queuedId,
+    String? requestedModel,
   }) async {
-    final record = recordById(conversationId);
-    if (record == null || _sendingIds.contains(conversationId)) return false;
-    final effectiveAttachments =
-        attachments ??
-        List<DesktopAttachment>.of(attachmentsFor(conversationId));
-    final payload = buildPromptWithAttachments(text, effectiveAttachments);
-    if (payload.trim().isEmpty) return false;
-
-    final previousDraft = _drafts[conversationId] ?? text;
-    _sendingIds.add(conversationId);
-    // Clear draft optimistically so the composer is ready for the next prompt;
-    // restore below if submission throws before the turn is admitted.
-    _drafts.remove(conversationId);
-    _draftAttachments.remove(conversationId);
-    _persistDrafts();
-
-    if (record.archived) {
-      _updateRecord(conversationId, (r) => r.copyWith(archived: false));
+    final id = conversationId;
+    final record = recordById(id);
+    if (record == null ||
+        isSending(id) ||
+        _switching.contains(id) ||
+        _closing.contains(id) ||
+        _configuring.contains(id) ||
+        _compacting.contains(id) ||
+        runtime.lookup(id)?.busy == true) {
+      return false;
     }
-    final isDefaultTitle = record.title == '新会话' || record.title == '未命名会话';
-    _updateRecord(conversationId, (r) {
-      final cleanTitle = isDefaultTitle
-          ? conversationTitleFromPrompt(text.trim().isEmpty ? payload : text)
-          : r.title;
-      return r.copyWith(
-        title: cleanTitle,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-        lastPreview: text.trim().isNotEmpty ? text.trim() : payload,
-      );
-    });
-    _persistConversations();
-    notifyListeners();
-
+    final files =
+        attachments ??
+        (fromComposer ? attachmentsFor(id) : const <DesktopAttachment>[]);
+    final payload = buildPromptWithAttachments(text, files);
+    if (payload.trim().isEmpty) return false;
+    final withdrawn = Completer<void>();
+    _sends[id] = (submissionId: queuedId, withdrawn: withdrawn);
+    if (fromComposer) {
+      _drafts.remove(id);
+      _draftAttachments.remove(id);
+      _persistDrafts();
+    }
+    var succeeded = false;
+    _changed();
     try {
-      var session = runtime.lookup(conversationId);
-      if (session == null || !session.isReady) {
-        session = await ensureSessionOpen(conversationId);
+      final session = await Future.any<DesktopSession?>([
+        ensureSessionOpen(id),
+        withdrawn.future.then<DesktopSession?>((_) => null),
+      ]);
+      if (_disposed || recordById(id) == null) return false;
+      if (withdrawn.isCompleted || _closing.contains(id)) {
+        if (fromComposer) _restoreInput(id, text, files);
+        return false;
       }
-      if (_disposed || recordById(conversationId) == null) return false;
-      if (session == null || !session.isReady) {
-        throw StateError(
-          openErrors[conversationId] ?? session?.error ?? 'Agent 会话尚未就绪',
-        );
+      if (session == null || !session.isReady || openErrors[id] != null) {
+        throw StateError(openErrors[id] ?? session?.error ?? 'Agent 会话尚未就绪');
       }
-      await runtime.send(conversationId, payload);
+      if (requestedModel != null && session.currentModelId != requestedModel) {
+        await runtime.setModel(id, requestedModel);
+        if (session.currentModelId != requestedModel) {
+          throw StateError('未能使用队列指定的模型');
+        }
+      }
+      if (_disposed || recordById(id) == null) return false;
+      if (withdrawn.isCompleted || runtime.lookup(id) != session) {
+        if (fromComposer) _restoreInput(id, text, files);
+        return false;
+      }
+      final active = recordById(id)!;
+      final provider = providerFor(active.presetId);
+      if (provider != null && session.currentModeId != 'on-request') {
+        throw StateError('内置 Agent 未启用工具审批，请重新连接');
+      }
+      final pending = active.thread.pendingContext;
+      final baseline = recordTurnChanges && provider?.tools != false
+          ? await Future.any<WorkspaceTurnBaseline?>([
+              WorkspaceTurnBaseline.begin(active.cwd).timeout(
+                const Duration(milliseconds: 1200),
+                onTimeout: () => null,
+              ),
+              withdrawn.future.then<WorkspaceTurnBaseline?>((_) => null),
+            ])
+          : null;
+      if (_disposed ||
+          withdrawn.isCompleted ||
+          _closing.contains(id) ||
+          !identical(runtime.lookup(id), session)) {
+        if (!_disposed && fromComposer && recordById(id) != null) {
+          _restoreInput(id, text, files);
+        }
+        return false;
+      }
+      await runtime.send(
+        id,
+        payload,
+        attachments: files,
+        promptId: queuedId,
+        context: pending.isEmpty ? null : pending,
+      );
+      // Admission is committed by DesktopSession before the wire request.
+      // Errors after this point belong to that turn and must not replay it.
+      if (_disposed || recordById(id) == null) return true;
+      succeeded =
+          identical(session, runtime.lookup(id)) &&
+          session.error == null &&
+          session.lastStopReason == 'end_turn';
+      if (queuedId?.startsWith('scheduled-') == true) {
+        // The official response is final even while its status is being saved.
+        _sends[id] = (submissionId: null, withdrawn: withdrawn);
+        await _finishScheduled(queuedId!, session, succeeded);
+        if (_disposed || recordById(id) == null) return true;
+      }
+      final messageId = session.lastPromptMessageId;
+      if (baseline != null && messageId != null) {
+        try {
+          final changes = await baseline.finish().timeout(
+            const Duration(seconds: 4),
+          );
+          if (changes != null &&
+              identical(runtime.lookup(id), session) &&
+              recordById(id) != null &&
+              !_disposed) {
+            await store.saveTurnChanges(id, messageId, changes);
+            if (identical(runtime.lookup(id), session) && !_disposed) {
+              final index = session.messages.indexWhere(
+                (m) => m.id == messageId && m.user == 1,
+              );
+              if (index >= 0) {
+                final message = session.messages[index];
+                session.messages[index] = message.copyWith(
+                  content: {
+                    ...?message.content,
+                    'desktopChangedFiles': changes.files.length,
+                  },
+                );
+                _persistConversationHistoryIfChanged(id);
+              }
+            }
+          }
+        } catch (_) {
+          // Workspace metadata has no bearing on a committed ACP outcome.
+          if (!_disposed) onNotice?.call('本轮文件变化未能记录，可在 Git 面板查看当前差异');
+        }
+        if (_disposed || recordById(id) == null) return true;
+      }
+      final usage = session.lastUsage;
+      _updateRecord(
+        id,
+        (r) => r.copyWith(
+          title: const {'新会话', '未命名会话'}.contains(r.title)
+              ? conversationTitleFromPrompt(payload)
+              : r.title,
+          archived: false,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+          lastPreview: DesktopHandoff.clipped(
+            text.trim().isEmpty ? payload : text.trim(),
+            320,
+          ),
+          modelId: session.currentModelId,
+          modeId: session.currentModeId,
+          thread: r.thread.copyWith(
+            pendingContext: succeeded ? '' : r.thread.pendingContext,
+            finished: true,
+            lastStopReason: session.lastStopReason,
+            lastError: session.error,
+            inputTokens:
+                r.thread.inputTokens +
+                ((usage['inputTokens'] as num?)?.toInt() ?? 0),
+            outputTokens:
+                r.thread.outputTokens +
+                ((usage['outputTokens'] as num?)?.toInt() ?? 0),
+          ),
+        ),
+      );
+      _persistConversations();
       return true;
     } catch (error) {
-      // Only errors thrown before turn admission reach here; never duplicate a
-      // prompt that the runtime already committed into history.
-      if (_disposed || recordById(conversationId) == null) return false;
-      final restoreText = text.isNotEmpty ? text : previousDraft;
-      final currentDraft = _drafts[conversationId]?.trim() ?? '';
-      _drafts[conversationId] = currentDraft.isEmpty
-          ? restoreText
-          : '$restoreText\n$currentDraft';
-      _draftAttachments[conversationId] = effectiveAttachments;
-      _persistDrafts();
-      onNotice?.call('发送失败，草稿已保留：${_cleanErrorMessage(error)}');
-      notifyListeners();
+      if (_disposed || recordById(id) == null) return false;
+      if (fromComposer) _restoreInput(id, text, files);
+      if (!withdrawn.isCompleted) {
+        onNotice?.call('发送失败：${_cleanErrorMessage(error)}');
+      }
+      _changed();
       return false;
     } finally {
-      _sendingIds.remove(conversationId);
-      if (!_disposed) notifyListeners();
+      _sends.remove(id);
+      if (!_disposed && recordById(id) != null) {
+        _settleOutbox(id, succeeded: succeeded);
+        final session = runtime.lookup(id);
+        if (succeeded &&
+            recordById(id)?.thread.autoCompact == true &&
+            (session?.contextLimit ?? 0) > 0 &&
+            (session?.contextUsed ?? 0) >= session!.contextLimit! * .85 &&
+            queuedFor(id).isEmpty) {
+          _trackBackground(compactContext(id).then((_) {}));
+        }
+        _changed();
+      }
     }
   }
 
-  Future<void> cancel(String conversationId) async {
+  Future<void> cancel(String id) async {
+    if (queuedFor(id).isNotEmpty) pauseOutbox(id);
+    final session = runtime.lookup(id);
+    if (session?.busy != true) _withdrawPendingSend(id);
     try {
-      await runtime.cancel(conversationId);
+      await Future.wait([
+        if (session?.busy == true || isSending(id) && session?.isReady == true)
+          runtime.cancel(id),
+        for (final child in childrenOf(id))
+          if (child.thread.kind == DesktopThreadKind.delegated)
+            cancel(child.id),
+      ]);
     } catch (error) {
       onNotice?.call('停止失败：${_cleanErrorMessage(error)}');
     }
   }
 
-  Future<void> closeSession(String conversationId) async {
-    final session = runtime.lookup(conversationId);
-    if (session != null) {
-      await _saveHistorySnapshotNow(conversationId, session.messages);
-    }
+  Future<void> closeSession(String id) async {
+    if (!_closing.add(id)) return;
+    _openingFutures.remove(id);
+    _withdrawPendingSend(id);
     try {
-      await runtime.close(conversationId);
-    } catch (_) {}
-    _detachMessageList(conversationId);
-    _lastBusy.remove(conversationId);
-    await drainBackgroundWrites();
-    notifyListeners();
+      if (queuedFor(id).isNotEmpty) pauseOutbox(id);
+      final session = runtime.lookup(id);
+      if (session != null) {
+        if (session.busy) await runtime.cancel(id);
+        await _saveHistorySnapshotNow(id, session.messages);
+      }
+      await runtime.close(id);
+      _detachMessageList(id);
+      _lastBusy.remove(id);
+      await drainBackgroundWrites();
+    } finally {
+      _closing.remove(id);
+      _changed();
+    }
   }
 
   Future<void> replyPermission(String conversationId, String optionId) async {
@@ -1240,7 +1650,13 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   List<DesktopChoiceOption> modelOptionsFor(String conversationId) {
     final session = runtime.lookup(conversationId);
-    if (session == null) return const <DesktopChoiceOption>[];
+    if (session == null || session.models.isEmpty) {
+      final provider = providerFor(recordById(conversationId)?.presetId ?? '');
+      return [
+        for (final model in provider?.models ?? const <String>[])
+          DesktopChoiceOption(id: model, label: model),
+      ];
+    }
     return <DesktopChoiceOption>[
       for (final choice in session.models)
         DesktopChoiceOption(
@@ -1257,28 +1673,42 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   Future<bool> setModel(String conversationId, String modelId) async {
-    final normalized = modelId.trim();
-    if (normalized.isEmpty) return false;
-    _updateRecord(conversationId, (r) => r.copyWith(modelId: normalized));
-    _persistConversations();
-    final session = runtime.lookup(conversationId);
-    if (session == null || !session.isReady) {
-      notifyListeners();
-      return true;
+    final id = conversationId;
+    final value = modelId.trim();
+    if (value.isEmpty ||
+        recordById(id) == null ||
+        isThreadOccupied(id) ||
+        queuedFor(id).isNotEmpty) {
+      return false;
     }
+    _configuring.add(id);
     try {
-      await runtime.setModel(conversationId, normalized);
-      notifyListeners();
+      final session = runtime.lookup(id);
+      if (session?.isReady == true) {
+        await runtime.setModel(id, value);
+        if (runtime.lookup(id) != session || session!.currentModelId != value) {
+          throw StateError('Agent 未确认本次更改');
+        }
+        openErrors.remove(id);
+      }
+      _updateRecord(id, (r) => r.copyWith(modelId: value));
+      _persistConversations();
       return true;
     } catch (error) {
       onNotice?.call('切换模型失败：${_cleanErrorMessage(error)}');
       return false;
+    } finally {
+      _configuring.remove(id);
+      _changed();
     }
   }
 
   List<DesktopChoiceOption> modeOptionsFor(String conversationId) {
     final session = runtime.lookup(conversationId);
-    if (session == null) return const <DesktopChoiceOption>[];
+    if (session == null ||
+        providerFor(recordById(conversationId)?.presetId ?? '') != null) {
+      return const <DesktopChoiceOption>[];
+    }
     return <DesktopChoiceOption>[
       for (final choice in session.modes)
         DesktopChoiceOption(
@@ -1295,22 +1725,38 @@ class DesktopWorkbenchController extends ChangeNotifier {
   }
 
   Future<bool> setMode(String conversationId, String modeId) async {
-    final normalized = modeId.trim();
-    if (normalized.isEmpty) return false;
-    _updateRecord(conversationId, (r) => r.copyWith(modeId: normalized));
-    _persistConversations();
-    final session = runtime.lookup(conversationId);
-    if (session == null || !session.isReady) {
-      notifyListeners();
-      return true;
+    final id = conversationId;
+    final value = modeId.trim();
+    if (providerFor(recordById(id)?.presetId ?? '') != null &&
+        value != 'on-request') {
+      return false;
     }
+    if (!_canUseMode(id, value)) return false;
+    if (value.isEmpty ||
+        recordById(id) == null ||
+        isThreadOccupied(id) ||
+        queuedFor(id).isNotEmpty) {
+      return false;
+    }
+    _configuring.add(id);
     try {
-      await runtime.setMode(conversationId, normalized);
-      notifyListeners();
+      final session = runtime.lookup(id);
+      if (session?.isReady == true) {
+        await runtime.setMode(id, value);
+        if (runtime.lookup(id) != session || session!.currentModeId != value) {
+          throw StateError('Agent 未确认本次更改');
+        }
+        openErrors.remove(id);
+      }
+      _updateRecord(id, (r) => r.copyWith(modeId: value));
+      _persistConversations();
       return true;
     } catch (error) {
       onNotice?.call('切换模式失败：${_cleanErrorMessage(error)}');
       return false;
+    } finally {
+      _configuring.remove(id);
+      _changed();
     }
   }
 
@@ -1400,13 +1846,29 @@ class DesktopWorkbenchController extends ChangeNotifier {
         continue;
       }
       final group = ensureProject(targetCwd);
-      final id = await createConversation(
-        cwd: group.cwd,
-        preset: preset,
-        title: conversationTitleFromPrompt(target.prompt),
-        select: createdIds.isEmpty && originConversationId == null,
-        startSession: false,
-      );
+      final title = conversationTitleFromPrompt(target.prompt);
+      final id =
+          originConversationId != null &&
+              recordById(originConversationId) != null
+          ? await startRelated(
+              originConversationId,
+              kind: DesktopThreadKind.delegated,
+              cwd: group.cwd,
+              title: title,
+              preset: preset,
+              branch: target.branch,
+              reveal: false,
+              inherit:
+                  target.agentIndex >= 0 &&
+                  recordById(originConversationId)?.presetId == preset.id,
+            )
+          : await createConversation(
+              cwd: group.cwd,
+              preset: preset,
+              title: title,
+              select: createdIds.isEmpty && originConversationId == null,
+              thread: DesktopThreadContext(branch: target.branch),
+            );
       if (id == null) continue;
       createdIds.add(id);
 
@@ -1417,7 +1879,6 @@ class DesktopWorkbenchController extends ChangeNotifier {
       final launchTask = _launchDispatchedConversation(
         conversationId: id,
         prompt: target.prompt,
-        branch: target.branch,
       );
       _trackBackground(launchTask);
     }
@@ -1452,55 +1913,31 @@ class DesktopWorkbenchController extends ChangeNotifier {
   Future<void> _launchDispatchedConversation({
     required String conversationId,
     required String prompt,
-    String? branch,
   }) async {
-    var sentOk = false;
-    try {
-      final session = await ensureSessionOpen(conversationId, force: true);
-      if (_disposed || recordById(conversationId) == null) return;
-      if (session != null && session.isReady) {
-        _drafts.remove(conversationId);
-        _persistDrafts();
-        notifyListeners();
-        try {
-          await runtime.send(conversationId, prompt);
-          sentOk = true;
-        } catch (error) {
-          _dispatchFailedIds.add(conversationId);
-          onNotice?.call('派发会话发送失败，草稿已保留：${_cleanErrorMessage(error)}');
-        }
-      } else {
-        _dispatchFailedIds.add(conversationId);
-        onNotice?.call('部分并行会话启动失败，提示词已保留在对应会话草稿中');
-      }
-    } catch (error) {
-      onNotice?.call('并行会话派发失败，草稿已保留：${_cleanErrorMessage(error)}');
-    } finally {
-      if (!sentOk && !_disposed && recordById(conversationId) != null) {
-        _dispatchFailedIds.add(conversationId);
-        // Never leave an empty draft after a failed launch.
-        if ((_drafts[conversationId]?.trim() ?? '').isEmpty) {
-          _drafts[conversationId] = prompt;
-        }
-        _persistDrafts();
-      }
-      if (!_disposed) notifyListeners();
+    final admitted = await sendMessage(conversationId, prompt);
+    if (_disposed || recordById(conversationId) == null) return;
+    if (!admitted || runtime.lookup(conversationId)?.error != null) {
+      _dispatchFailedIds.add(conversationId);
+      onNotice?.call(admitted ? '并行会话执行失败，请查看详情' : '并行会话启动失败，提示词已保留在草稿中');
+      _changed();
     }
   }
 
-  // -- Permissions view projection -----------------------------------------
-
   DesktopApprovalData? approvalFor(String conversationId) {
     final p = runtime.lookup(conversationId)?.permission;
-    if (p == null) return null;
+    if (p == null || p.question != null) return null;
     return DesktopApprovalData(
       title: (p.toolTitle?.trim().isNotEmpty ?? false)
           ? p.toolTitle!.trim()
           : 'Agent 请求权限审批',
-      detail: p.toolKind?.trim().isNotEmpty ?? false
+      detail: p.detail.isNotEmpty
+          ? p.detail
+          : p.toolKind?.trim().isNotEmpty ?? false
           ? '工具类型：${p.toolKind}'
           : (p.toolCallId ?? ''),
-      requestId: p.toolCallId ?? '',
+      // JSON-RPC ids are local to a connection. Keep the wire id on
+      // the SDK request, and scope its display identity to this tool call.
+      requestId: '$conversationId/${p.toolCallId ?? ""}/${p.requestId ?? ""}',
       options: <DesktopApprovalChoice>[
         for (final option in p.options)
           DesktopApprovalChoice(
@@ -1616,7 +2053,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
       final busy = session.busy;
       final wasBusy = _lastBusy[id] ?? false;
-      if (wasBusy && !busy && selectedConversationId != id) {
+      if (wasBusy &&
+          !busy &&
+          selectedConversationId != id &&
+          (!workspacePanelOpen || sideConversation?.id != id)) {
         if (!_attentionIds.contains(id)) {
           _attentionIds.add(id);
           if (notify) notifyListeners();

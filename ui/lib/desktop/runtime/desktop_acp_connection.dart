@@ -1,279 +1,216 @@
 part of 'desktop_runtime.dart';
 
-/// A JSON-RPC error carried across the ACP boundary.
-class DesktopAcpRpcError implements Exception {
-  const DesktopAcpRpcError({
-    required this.code,
-    required this.message,
-    this.data,
-  });
-
-  factory DesktopAcpRpcError.fromMap(Map<String, dynamic> error) {
-    return DesktopAcpRpcError(
-      code: error['code'] is num ? (error['code'] as num).toInt() : -32603,
-      message: error['message']?.toString() ?? 'Unknown ACP error',
-      data: error['data'],
-    );
-  }
-
-  final int code;
-  final String message;
-  final Object? data;
-
-  Map<String, dynamic> toMap() => <String, dynamic>{
-    'code': code,
-    'message': message,
-    if (data != null) 'data': data,
-  };
-
-  @override
-  String toString() => 'ACP error $code: $message';
-}
-
-class _DesktopPendingRequest {
-  final int id;
-  final Completer<Object?> completer;
-
-  _DesktopPendingRequest(this.id, this.completer);
-}
-
-/// One ACP stdio transport: newline-delimited JSON-RPC 2.0 over the spawned
-/// Agent process, exactly as the official ACP transports page defines it.
-///
-/// The connection multiplexes three directions on one process:
-/// - client -> Agent requests and notifications ([request] / [notify]),
-/// - Agent -> client notifications ([onNotification]),
-/// - Agent -> client requests ([onRequest]) whose result is written back
-///   once the returned future resolves.
+/// Keep NDJSON framing, request IDs, response matching, bidirectional requests
+/// and request-scoped cancellation in the ACP SDK. The host owns process
+/// lifetime and projects only session/update + PromptResponse into chat.
 class DesktopAcpConnection {
-  DesktopAcpConnection._(this._process) {
-    _process.stdout
-        .transform(const Utf8Decoder())
+  DesktopAcpConnection._(this.process, Map<String, String> environment) {
+    _secrets = environment.entries
+        .where(
+          (e) => RegExp(
+            'KEY|TOKEN|SECRET|PASSWORD|HEADERS',
+            caseSensitive: false,
+          ).hasMatch(e.key),
+        )
+        .map((e) => e.value)
+        .where((v) => v.isNotEmpty)
+        .toList();
+    _transport = acp.ndJsonStream(process.stdout, process.stdin);
+    _rpc = acp.Connection(
+      (method, params) => _dispatch(method, params, null),
+      (method, params) async {
+        if (method == 'session/update' && params is Map) {
+          onNotification?.call({'method': method, 'params': params});
+        }
+      },
+      _transport,
+      requestContextHandler: _dispatch,
+    );
+    process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen(_handleLine, cancelOnError: false);
-    _process.stderr
-        .transform(const Utf8Decoder())
-        .transform(const LineSplitter())
-        .listen(_recordStderrLine, cancelOnError: false);
-    unawaited(_process.exitCode.then(_finalizeExit));
+        .listen((line) {
+          if (line.trim().isEmpty) return;
+          final safeLine = _redact(line);
+          _stderr.add(safeLine.substring(0, safeLine.length.clamp(0, 384)));
+          if (_stderr.length > 4) _stderr.removeAt(0);
+        }, onError: (Object _) {});
+    unawaited(
+      _rpc.closed.then((_) {
+        if (_disposed) return;
+        _disposed = true;
+        _endInput();
+        onClosed?.call(_exitError());
+        // A broken stdout is a transport failure even if the CLI is still alive.
+        process.kill();
+      }),
+    );
+    unawaited(
+      process.exitCode.then((code) async {
+        _exitCode = code;
+        // Drain trailing output (a final response may already be in the pipe).
+        if (!_rpc.isClosed) {
+          await _rpc.closed.timeout(
+            const Duration(milliseconds: 500),
+            onTimeout: () => _rpc.close(_exitError()),
+          );
+        }
+      }),
+    );
   }
 
   static Future<DesktopAcpConnection> start({
     required String executable,
     required List<String> args,
     required String cwd,
-  }) async {
-    final process = await startDesktopAgent(executable, args, cwd);
-    return DesktopAcpConnection._(process);
-  }
+    Map<String, String> environment = const {},
+    bool Function()? canStart,
+  }) async => DesktopAcpConnection._(
+    await startDesktopAgent(
+      executable,
+      args,
+      cwd,
+      environment: environment,
+      canStart: canStart,
+    ),
+    environment,
+  );
 
-  final Process _process;
-  final Map<int, _DesktopPendingRequest> _pending =
-      <int, _DesktopPendingRequest>{};
-  final List<String> _stderrTail = <String>[];
-  int _nextRequestId = 0;
-  bool _exited = false;
+  final Process process;
+  late final acp.AcpStream _transport;
+  late final acp.Connection _rpc;
+  final _stderr = <String>[];
+  late final List<String> _secrets;
   int? _exitCode;
-
-  /// Agent -> client notification (an official `session/update`, an ACP
-  /// extension method, ...).
+  bool _disposed = false;
+  bool get exited => _disposed || _rpc.isClosed;
   void Function(Map<String, dynamic> message)? onNotification;
-
-  /// Agent -> client request. The returned value is written back as the
-  /// JSON-RPC result; throwing a [DesktopAcpRpcError] writes a typed error,
-  /// throwing anything else writes `-32603`.
-  Future<Object?> Function(String method, Map<String, dynamic> params)?
+  Future<Object?> Function(
+    String method,
+    Map<String, dynamic> params,
+    acp.RequestContext? context,
+  )?
   onRequest;
-
-  /// The process exited. [error] is null for a clean exit (code 0).
   void Function(Object? error)? onClosed;
 
-  /// The underlying process, for bridge consumers that multiplex stdio.
-  Process get process => _process;
-
-  bool get exited => _exited;
-
-  int? get exitCode => _exitCode;
-
-  /// Last stderr lines, for diagnostics when the Agent fails to start.
-  List<String> get stderrTail => List.unmodifiable(_stderrTail);
-
-  Future<Object?> request(String method, [Map<String, dynamic>? params]) {
-    if (_exited) {
-      return Future.error(
-        StateError('The ACP agent process has exited; "$method" was not sent.'),
-      );
+  String _redact(String value) {
+    for (final secret in _secrets) {
+      value = value.replaceAll(secret, '••••');
     }
-    final id = ++_nextRequestId;
-    final completer = Completer<Object?>();
-    _pending[id] = _DesktopPendingRequest(id, completer);
-    _write(<String, dynamic>{
-      'jsonrpc': '2.0',
-      'id': id,
-      'method': method,
-      if (params != null) 'params': params,
-    });
-    return completer.future;
+    return value.replaceAll(
+      RegExp(r'(?:sk-|Bearer )[\w.-]{8,}', caseSensitive: false),
+      '••••',
+    );
+  }
+
+  StateError _exitError() => StateError(
+    'ACP 连接已断开${_exitCode == null ? '' : '（进程退出码 $_exitCode）'}${_stderr.isEmpty ? '' : '\n${_stderr.join('\n')}'}',
+  );
+
+  Future<Object?> _dispatch(
+    String method,
+    dynamic params,
+    acp.RequestContext? context,
+  ) async {
+    final handler = onRequest;
+    if (handler == null) throw acp.RequestError.methodNotFound(method);
+    return handler(method, _normalizeStringKeyMap(params) ?? {}, context);
+  }
+
+  Future<Map<String, dynamic>> initialize({bool login = false}) async {
+    final response = _normalizeStringKeyMap(
+      await request(
+        'initialize',
+        acp.InitializeRequest(
+          protocolVersion: acp.acpProtocolVersion,
+          clientInfo: acp.Implementation(
+            name: 'omnibot',
+            title: 'OmniBot',
+            version: '1.0.0',
+          ),
+          clientCapabilities: acp.ClientCapabilities(
+            auth: login ? acp.AuthCapabilities(terminal: true) : null,
+            elicitation: login
+                ? acp.ElicitationCapabilities(
+                    url: acp.ElicitationUrlCapabilities(),
+                  )
+                : acp.ElicitationCapabilities(
+                    form: acp.ElicitationFormCapabilities(),
+                  ),
+          ),
+        ).toJson(),
+      ),
+    );
+    if (response == null ||
+        response['protocolVersion'] != acp.acpProtocolVersion) {
+      throw StateError('此 Agent 不支持当前版本的 ACP，请检查程序和启动参数');
+    }
+    return response;
+  }
+
+  Future<void> terminate() async {
+    dispose();
+    process.kill();
+    try {
+      await process.exitCode.timeout(const Duration(milliseconds: 500));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+    }
+  }
+
+  Future<Object?> request(String method, [Map<String, dynamic>? params]) async {
+    try {
+      final result = _rpc.sendRequest<Object?>(method, params);
+      // A prompt may legitimately spend hours executing or awaiting approval.
+      if (method == 'session/prompt' || method == 'authenticate') {
+        return await result;
+      }
+      return await result.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () {
+          final error = TimeoutException('Agent 未响应 $method');
+          _rpc.close(error);
+          throw error;
+        },
+      );
+    } on acp.RequestError catch (error) {
+      final data = error.data;
+      final detail = data is Map
+          ? data['details'] ?? data['message']
+          : data is String
+          ? data
+          : null;
+      final message = error.code == -32000
+          ? 'Agent 尚未登录，请在「模型提供商」中完成登录。'
+          : '${error.message}${detail == null ? '' : ' · $detail'}';
+      throw StateError(_redact(message));
+    } on StateError {
+      if (_rpc.isClosed) throw _exitError();
+      rethrow;
+    }
   }
 
   void notify(String method, [Map<String, dynamic>? params]) {
-    _write(<String, dynamic>{
-      'jsonrpc': '2.0',
-      'method': method,
-      if (params != null) 'params': params,
-    });
-  }
-
-  /// Serialization tail for stdin writes. `flush()` binds the stdin sink
-  /// while it drains, so a concurrent `writeln` would throw
-  /// `StreamSink is bound to a stream` and silently drop protocol traffic.
-  /// Every write is queued so each flush completes before the next writeln.
-  Future<void> _writeTail = Future<void>.value();
-
-  void _write(Map<String, dynamic> message) {
-    if (_exited) return;
-    final encoded = jsonEncode(message);
-    _writeTail = _writeTail.then((_) async {
-      if (_exited) return;
-      try {
-        _process.stdin.writeln(encoded);
-        await _process.stdin.flush();
-      } on StateError {
-        // The process closed its stdin concurrently; the exit handler owns
-        // the resulting terminal for pending requests.
-      } on FileSystemException {
-        // Same: a dead pipe surfaces through exitCode, not through writes.
-      } on ArgumentError {
-        // stdin already detached from the dead child.
-      }
-    });
-  }
-
-  void _handleLine(String line) {
-    if (line.trim().isEmpty) return;
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(line);
-    } on FormatException {
-      // Agents legitimately print banners or warnings on stdout; only valid
-      // JSON-RPC frames are protocol traffic.
-      return;
-    }
-    if (decoded is! Map) return;
-    final message = decoded.map(
-      (key, value) => MapEntry(key.toString(), value),
-    );
-    final method = message['method'];
-    if (method is String && method.isNotEmpty) {
-      if (message.containsKey('id') && message['id'] != null) {
-        unawaited(_handleServerRequest(message));
-      } else {
-        onNotification?.call(message);
-      }
-      return;
-    }
-    // A response to one of our requests.
-    final id = message['id'];
-    if (id is! num) return;
-    final pending = _pending.remove(id.toInt());
-    if (pending == null || pending.completer.isCompleted) return;
-    if (message.containsKey('result')) {
-      pending.completer.complete(message['result']);
-    } else if (message['error'] is Map) {
-      pending.completer.completeError(
-        DesktopAcpRpcError.fromMap(
-          (message['error'] as Map).map(
-            (key, value) => MapEntry(key.toString(), value),
-          ),
-        ),
-      );
-    } else {
-      pending.completer.completeError(
-        DesktopAcpRpcError(code: -32603, message: 'Malformed ACP response.'),
+    if (!exited) {
+      unawaited(
+        _rpc
+            .sendNotification(method, params)
+            .catchError((Object error) => _rpc.close(error)),
       );
     }
   }
 
-  Future<void> _handleServerRequest(Map<String, dynamic> message) async {
-    final id = message['id'];
-    final method = message['method'] as String;
-    final rawParams = message['params'];
-    final params = rawParams is Map
-        ? rawParams.map((key, value) => MapEntry(key.toString(), value))
-        : <String, dynamic>{};
-    try {
-      final handler = onRequest;
-      final handled = handler == null
-          ? Future<Object?>.value(null)
-          : handler(method, params);
-      final result = await handled;
-      _write(<String, dynamic>{
-        'jsonrpc': '2.0',
-        'id': id,
-        'result': result ?? <String, dynamic>{},
-      });
-    } on DesktopAcpRpcError catch (error) {
-      _write(<String, dynamic>{
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': error.toMap(),
-      });
-    } on Object catch (_) {
-      _write(<String, dynamic>{
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': <String, dynamic>{
-          'code': -32603,
-          'message': 'Internal error handling "$method".',
-        },
-      });
-    }
+  void _endInput() {
+    unawaited(_transport.writable.close().catchError((Object _) {}));
   }
 
-  void _recordStderrLine(String line) {
-    _stderrTail.add(line);
-    while (_stderrTail.length > 8) {
-      _stderrTail.removeAt(0);
-    }
-  }
-
-  void _finalizeExit(int code) {
-    if (_exited) return;
-    _exited = true;
-    _exitCode = code;
-    final failure = StateError(
-      'ACP agent process exited with code $code'
-      '${_stderrTail.isEmpty ? '' : ': ${_stderrTail.join(' | ')}'}.',
-    );
-    for (final pending in _pending.values) {
-      if (!pending.completer.isCompleted) {
-        pending.completer.completeError(failure);
-      }
-    }
-    _pending.clear();
-    try {
-      _process.stdin.close();
-    } on Object {
-      // Already closed by the dead child.
-    }
-    onClosed?.call(code == 0 ? null : failure);
-  }
-
-  /// Detaches every handler and fails all pending work. Used by a deliberate
-  /// close so a dead process can never complete a caller's future.
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     onNotification = null;
     onRequest = null;
     onClosed = null;
-    if (!_exited) {
-      _exited = true;
-    }
-    final failure = StateError('The ACP connection was closed.');
-    for (final pending in _pending.values) {
-      if (!pending.completer.isCompleted) {
-        pending.completer.completeError(failure);
-      }
-    }
-    _pending.clear();
+    _rpc.close();
+    _endInput();
   }
 }

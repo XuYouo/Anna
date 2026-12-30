@@ -1,0 +1,10 @@
+{
+  "name": "@omnibot/macos-agent-adapters",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ACP adapters for the user's installed CLIs. Native CLI packages are intentionally omitted.",
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.18.0",
+    "@agentclientprotocol/claude-agent-acp": "0.120.1"
+  }
+}

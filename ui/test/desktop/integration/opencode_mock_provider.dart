@@ -73,6 +73,10 @@ class MockOpenCodeProvider {
   final HttpServer _server;
   final List<MockOpenCodeRequest> requests = <MockOpenCodeRequest>[];
   int _replyCounter = 0;
+  ({String name, Map<String, dynamic> input})? Function(
+    MockOpenCodeRequest request,
+  )?
+  toolRequest;
   Object? _handlerError;
 
   MockOpenCodeProvider._(this._server);
@@ -145,6 +149,50 @@ class MockOpenCodeProvider {
         systemPrompt: systemPrompt,
       );
       requests.add(record);
+      final tool = toolRequest?.call(record);
+      if (tool != null) {
+        final delta = {
+          'role': 'assistant',
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'call_${requests.length}',
+              'type': 'function',
+              'function': {
+                'name': tool.name,
+                'arguments': jsonEncode(tool.input),
+              },
+            },
+          ],
+        };
+        final chunks = [
+          for (final last in [false, true])
+            {
+              'id': 'mock-action-${requests.length}',
+              'object': 'chat.completion.chunk',
+              'created': 1,
+              'model': record.model,
+              'choices': [
+                {
+                  'index': 0,
+                  'delta': last ? {} : delta,
+                  'finish_reason': last ? 'tool_calls' : null,
+                },
+              ],
+            },
+        ];
+        response.statusCode = 200;
+        response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'text/event-stream',
+        );
+        for (final chunk in chunks) {
+          response.write('data: ${jsonEncode(chunk)}\n\n');
+        }
+        response.write('data: [DONE]\n\n');
+        await response.close();
+        return;
+      }
 
       final String text;
       if (record.isTitleRequest) {

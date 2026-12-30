@@ -486,12 +486,14 @@ class OmniSettingsSwitch extends StatefulWidget {
     required this.value,
     required this.onToggle,
     this.enabled = true,
+    this.compact = false,
     this.duration = const Duration(milliseconds: 300),
   });
 
   final bool value;
   final ValueChanged<bool> onToggle;
   final bool enabled;
+  final bool compact;
   final Duration duration;
 
   @override
@@ -513,11 +515,19 @@ class _OmniSettingsSwitchState extends State<OmniSettingsSwitch>
   void triggerToggle() => _toggle(!widget.value);
 
   @override
-  Widget build(BuildContext context) => CommonSwitch(
-    value: widget.value,
-    onChanged: widget.enabled ? _toggle : null,
-    duration: widget.duration,
-  );
+  Widget build(BuildContext context) {
+    final control = CommonSwitch(
+      value: widget.value,
+      onChanged: widget.enabled ? _toggle : null,
+      duration: widget.duration,
+    );
+    if (!widget.compact) return control;
+    return SizedBox(
+      width: 42,
+      height: 34,
+      child: FittedBox(fit: BoxFit.contain, child: control),
+    );
+  }
 }
 
 /// A dot with a label. Use [OmniStatusTag] for a tinted tag beside a title.
@@ -601,8 +611,10 @@ class OmniSettingsDropdown<T> extends StatefulWidget {
     this.maxWidth = 156,
     this.menuMinWidth = 176,
     this.menuMaxWidth = 264,
+    this.compact = false,
   });
 
+  final bool compact;
   final Key? dropdownKey;
   final String? hint;
   final String? selectedLabel;
@@ -631,6 +643,8 @@ class OmniSettingsDropdown<T> extends StatefulWidget {
 
 class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
     implements _OmniDropdownTapTarget {
+  BorderRadius get _triggerRadius =>
+      widget.compact ? BorderRadius.circular(9) : OmniMenuStyle.panelRadius;
   final _sourceKey = GlobalKey();
   final _fieldContentKey = GlobalKey();
   bool _fieldFocused = false;
@@ -749,9 +763,7 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
     return FlClashPopupSource(
       glass: false,
       shape: decoration == null
-          ? const RoundedRectangleBorder(
-              borderRadius: OmniMenuStyle.panelRadius,
-            )
+          ? RoundedRectangleBorder(borderRadius: _triggerRadius)
           : border ??
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       color: decoration == null
@@ -868,11 +880,11 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
         color: Colors.transparent,
         child: InkWell(
           key: widget.dropdownKey,
-          borderRadius: OmniMenuStyle.panelRadius,
+          borderRadius: _triggerRadius,
           onTap: enabled ? () => _openPopover(context) : null,
           child: Container(
             constraints: BoxConstraints(
-              minHeight: OmniMenuStyle.panelRadius.topLeft.x * 2,
+              minHeight: widget.compact ? 32 : _triggerRadius.topLeft.x * 2,
               maxWidth: widget.maxWidth,
             ),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -880,7 +892,7 @@ class _OmniSettingsDropdownState<T> extends State<OmniSettingsDropdown<T>>
               color: palette.surfaceSecondary.withValues(
                 alpha: isDark ? 0.72 : 0.8,
               ),
-              borderRadius: OmniMenuStyle.panelRadius,
+              borderRadius: _triggerRadius,
               border: Border.all(
                 color: palette.borderSubtle.withValues(
                   alpha: isDark ? 0.55 : 0.75,

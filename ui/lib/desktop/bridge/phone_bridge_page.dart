@@ -26,6 +26,8 @@ Future<void> showPhoneBridge(
   required String cwd,
   required String executable,
   required List<String> args,
+  StartDesktopAgentFn? spawnAgent,
+  String? providerId,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     OmniPageRoute<void>(
@@ -35,6 +37,8 @@ Future<void> showPhoneBridge(
         cwd: cwd,
         executable: executable,
         args: args,
+        spawnAgent: spawnAgent,
+        providerId: providerId,
       ),
     ),
   );
@@ -52,12 +56,16 @@ class PhoneBridgePage extends StatefulWidget {
     required this.cwd,
     required this.executable,
     required this.args,
+    this.spawnAgent,
+    this.providerId,
   });
 
   final PhoneBridge bridge;
   final String cwd;
   final String executable;
   final List<String> args;
+  final StartDesktopAgentFn? spawnAgent;
+  final String? providerId;
 
   @override
   State<PhoneBridgePage> createState() => _PhoneBridgePageState();
@@ -80,6 +88,8 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
           cwd: widget.cwd,
           executable: widget.executable,
           args: widget.args,
+          spawnAgent: widget.spawnAgent,
+          providerId: widget.providerId,
         ),
       );
     }
@@ -197,6 +207,8 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
                       cwd: widget.cwd,
                       executable: widget.executable,
                       args: widget.args,
+                      spawnAgent: widget.spawnAgent,
+                      providerId: widget.providerId,
                     ),
                   ),
                   icon: const Icon(LucideIcons.refreshCw, size: 16),

@@ -10,7 +10,7 @@ private final class PassthroughTitlebarAccessoryView: NSView {
   }
 }
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private static let windowChannelName = "com.omnimind.omnibot.macos/window"
   private let defaultContentSize = NSSize(width: 1280, height: 800)
   private let minimumContentSize = NSSize(width: 960, height: 640)
@@ -25,6 +25,15 @@ class MainFlutterWindow: NSWindow {
   private var trafficLightConstraints: [NSLayoutConstraint] = []
   private var fullScreenObservers: [NSObjectProtocol] = []
   private var lastDragSourceEvent: NSEvent?
+  private var keepRunningOnClose = false
+
+  override func performClose(_ sender: Any?) {
+    if keepRunningOnClose {
+      orderOut(sender)
+    } else {
+      super.performClose(sender)
+    }
+  }
 
   deinit {
     for observer in fullScreenObservers {
@@ -67,12 +76,61 @@ class MainFlutterWindow: NSWindow {
     setFrameAutosaveName(windowAutosaveName)
 
     layoutTrafficLights()
+    ProviderKeychain.register(with: flutterViewController.engine.binaryMessenger)
     setupWindowChannel(binaryMessenger: flutterViewController.engine.binaryMessenger)
+    registerForDraggedTypes([.fileURL])
     observeFullScreenTransitions()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+  }
+
+  private let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [
+    .urlReadingFileURLsOnly: true
+  ]
+
+  // AppKit's draggingLocation is in window points. Flutter hit-tests in
+  // logical pixels from the top left, even on a Retina screen.
+  private func fileDragPosition(_ sender: NSDraggingInfo) -> [String: Any]? {
+    guard let view = contentViewController?.view, sender.draggingSourceOperationMask.contains(.copy)
+    else { return nil }
+    let point = view.convert(sender.draggingLocation, from: nil)
+    return [
+      "x": point.x - view.bounds.minX,
+      "y": view.isFlipped ? point.y - view.bounds.minY : view.bounds.maxY - point.y
+    ]
+  }
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: fileOptions)
+    else { return [] }
+    return draggingUpdated(sender)
+  }
+
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard let point = fileDragPosition(sender) else { return [] }
+    windowChannel?.invokeMethod("fileDrag", arguments: point)
+    return .copy
+  }
+
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    windowChannel?.invokeMethod("fileDrag", arguments: nil)
+  }
+
+  func draggingEnded(_ sender: NSDraggingInfo) {
+    draggingExited(sender)
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard var payload = fileDragPosition(sender),
+          let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: fileOptions) as? [URL]
+    else { return false }
+    let paths = urls.filter(\.isFileURL).map(\.path)
+    guard !paths.isEmpty else { return false }
+    payload["paths"] = paths
+    windowChannel?.invokeMethod("fileDrop", arguments: payload)
+    return true
   }
 
   private func configureIntegratedTitlebar() {
@@ -152,6 +210,9 @@ class MainFlutterWindow: NSWindow {
       case "setBrightness":
         let mode = (call.arguments as? String) ?? ""
         self.applyWindowBrightness(mode)
+        result(nil)
+      case "backgroundSchedules":
+        self.keepRunningOnClose = (call.arguments as? Bool) ?? false
         result(nil)
       case "isFullScreen":
         result(self.styleMask.contains(.fullScreen))

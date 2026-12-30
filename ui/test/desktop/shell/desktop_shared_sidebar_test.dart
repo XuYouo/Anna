@@ -1,6 +1,5 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/desktop/desktop_models.dart';
@@ -165,7 +164,7 @@ void main() {
     expect(find.byType(AgentBrandIcon), findsNWidgets(4));
     expect(find.byType(OmniCircleButton), findsWidgets);
 
-    expect(find.text('正在重构侧栏'), findsOneWidget);
+    expect(find.byTooltip('置顶忙碌会话\n正在重构侧栏'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('home-conversation-executing-dot')),
       findsOneWidget,
@@ -310,7 +309,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('260 宽下共享会话行以两行标题完整展示窄屏标题', (tester) async {
+  testWidgets('260 宽下共享会话行保持单行，悬停可读完整标题与预览', (tester) async {
     const title = '修复窄屏下的输入框';
     await tester.pumpWidget(
       _wrapSidebar(
@@ -337,9 +336,13 @@ void main() {
 
     final titleFinder = find.text(title);
     expect(titleFinder, findsOneWidget);
-    expect(tester.widget<Text>(titleFinder).maxLines, 2);
-    final paragraph = tester.renderObject<RenderParagraph>(titleFinder);
-    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(tester.widget<Text>(titleFinder).maxLines, 1);
+    expect(tester.widget<Text>(titleFinder).overflow, TextOverflow.ellipsis);
+    expect(find.byTooltip('$title\n最新消息'), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('sidebar-conv-c1'))).height,
+      32,
+    );
     expect(tester.takeException(), isNull);
   });
 

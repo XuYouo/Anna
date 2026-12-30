@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:ui/desktop/conversations/thread_context.dart';
+
 List<String> parseCliArguments(String source) {
   final result = <String>[];
   final buffer = StringBuffer();
@@ -134,6 +136,9 @@ class AgentCliPreset {
   final String monogram;
   final bool builtIn;
 
+  /// Non-sensitive, public feature flags published with a registry entry.
+  final Map<String, String> registryFlags;
+
   const AgentCliPreset({
     required this.id,
     required this.name,
@@ -142,6 +147,7 @@ class AgentCliPreset {
     this.description = '',
     this.monogram = 'AI',
     this.builtIn = false,
+    this.registryFlags = const {},
   });
 
   String get shortCommandLabel {
@@ -167,6 +173,9 @@ class AgentCliPreset {
       args: args != null ? List<String>.unmodifiable(args) : this.args,
       monogram: monogram ?? this.monogram,
       builtIn: builtIn ?? this.builtIn,
+      registryFlags: executable == null || executable == this.executable
+          ? registryFlags
+          : const {},
     );
   }
 
@@ -178,6 +187,7 @@ class AgentCliPreset {
     'args': args,
     'monogram': monogram,
     'builtIn': builtIn,
+    if (registryFlags.isNotEmpty) 'registryFlags': registryFlags,
   };
 
   factory AgentCliPreset.fromJson(Map<String, dynamic> json) {
@@ -192,6 +202,9 @@ class AgentCliPreset {
           : const <String>[],
       monogram: (json['monogram'] ?? 'AI').toString(),
       builtIn: json['builtIn'] as bool? ?? false,
+      registryFlags: json['registryFlags'] is Map
+          ? Map<String, String>.from(json['registryFlags'])
+          : const {},
     );
   }
 }
@@ -305,6 +318,15 @@ class DesktopProjectGroup {
   }
 }
 
+enum DesktopPermissionPolicy {
+  ask('逐次确认'),
+  edits('允许项目内编辑'),
+  allow('自动批准工具');
+
+  const DesktopPermissionPolicy(this.label);
+  final String label;
+}
+
 class DesktopConversationRecord {
   final String id;
   final String cwd;
@@ -320,6 +342,9 @@ class DesktopConversationRecord {
   final int createdAt;
   final int updatedAt;
   final String lastPreview;
+  final DesktopThreadContext thread;
+  final DesktopPermissionPolicy permissionPolicy;
+  final bool? canResume;
 
   const DesktopConversationRecord({
     required this.id,
@@ -336,6 +361,9 @@ class DesktopConversationRecord {
     required this.createdAt,
     required this.updatedAt,
     this.lastPreview = '',
+    this.thread = const DesktopThreadContext(),
+    this.permissionPolicy = DesktopPermissionPolicy.ask,
+    this.canResume,
   });
 
   bool get hasResumableSession =>
@@ -357,6 +385,9 @@ class DesktopConversationRecord {
     bool? archived,
     int? updatedAt,
     String? lastPreview,
+    DesktopThreadContext? thread,
+    DesktopPermissionPolicy? permissionPolicy,
+    bool? canResume,
   }) {
     return DesktopConversationRecord(
       id: id,
@@ -373,6 +404,9 @@ class DesktopConversationRecord {
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       lastPreview: lastPreview ?? this.lastPreview,
+      thread: thread ?? this.thread,
+      permissionPolicy: permissionPolicy ?? this.permissionPolicy,
+      canResume: clearSessionId ? null : canResume ?? this.canResume,
     );
   }
 
@@ -391,6 +425,9 @@ class DesktopConversationRecord {
     'createdAt': createdAt,
     'updatedAt': updatedAt,
     'lastPreview': lastPreview,
+    'thread': thread.toJson(),
+    'permissionPolicy': permissionPolicy.name,
+    if (canResume != null) 'canResume': canResume,
   };
 
   factory DesktopConversationRecord.fromJson(Map<String, dynamic> json) {
@@ -418,6 +455,13 @@ class DesktopConversationRecord {
       createdAt: (json['createdAt'] as num?)?.toInt() ?? now,
       updatedAt: (json['updatedAt'] as num?)?.toInt() ?? now,
       lastPreview: (json['lastPreview'] ?? '').toString(),
+      thread: DesktopThreadContext.fromJson(json['thread']),
+      permissionPolicy:
+          DesktopPermissionPolicy.values
+              .where((p) => p.name == json['permissionPolicy'])
+              .firstOrNull ??
+          DesktopPermissionPolicy.ask,
+      canResume: json['canResume'] as bool?,
     );
   }
 }
@@ -855,11 +899,11 @@ class DesktopCliInstallMetadata {
 const Map<String, DesktopCliInstallMetadata> kDesktopCliInstallMetadata =
     <String, DesktopCliInstallMetadata>{
       'claude-code': DesktopCliInstallMetadata(
-        installCommand: 'npm install -g @agentclientprotocol/claude-agent-acp',
+        installCommand: 'npm install -g @anthropic-ai/claude-code',
         baseCliCommand: 'claude',
       ),
       'codex': DesktopCliInstallMetadata(
-        installCommand: 'npm install -g @agentclientprotocol/codex-acp',
+        installCommand: 'npm install -g @openai/codex',
         baseCliCommand: 'codex',
       ),
       'opencode': DesktopCliInstallMetadata(

@@ -1,13 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:ui/widgets/navigation/page_route.dart';
 
 import 'package:ui/widgets/omni_segmented_slider.dart';
+import 'package:ui/desktop/shell/workbench_sheet.dart';
+
+import 'workspace_repository_page.dart';
 
 import 'workspace_git.dart';
 import 'workspace_theme.dart';
 
 /// Git 面板:分支概览、暂存/未暂存文件列表、彩色 diff、安全提交。
 class WorkspaceGitPane extends StatefulWidget {
-  const WorkspaceGitPane({super.key, required this.git});
+  const WorkspaceGitPane({
+    super.key,
+    required this.git,
+    this.onAskAgent,
+    this.onOpenWorktree,
+    this.guard,
+    this.onChanged,
+  });
+  final ValueChanged<String>? onAskAgent;
+  final ValueChanged<WorkspaceWorktree>? onOpenWorktree;
+  final WorkspaceMutationGuard? guard;
+  final VoidCallback? onChanged;
 
   final WorkspaceGit git;
 
@@ -28,9 +43,13 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
   String? _diffOriginPath;
   bool _diffUntracked = false;
   List<WorkspaceDiffLine> _diffLines = const [];
+  List<WorkspaceReviewLine> _numbered = const [];
   bool _diffLoading = false;
   String? _diffError;
   bool _diffTruncated = false;
+  String _preview = '';
+  int _diffLoad = 0;
+  bool _acting = false;
 
   final TextEditingController _commitMessageController =
       TextEditingController();
@@ -70,6 +89,7 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
       setState(() {
         _isRepo = isRepo;
         _status = status;
+        if (status == null) _clearDiff();
         // 保留仍存在的 diff 选中,其余清空。
         if (status != null && _diffPath != null) {
           final stillThere = status.entries.any(
@@ -80,6 +100,17 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
           }
         }
       });
+      final selected = status?.entries
+          .where((e) => e.path == _diffPath)
+          .firstOrNull;
+      if (selected != null) {
+        if ((_diffStaged && selected.hasStagedChange) ||
+            (!_diffStaged && selected.hasUnstagedChange)) {
+          await _openDiff(selected, staged: _diffStaged);
+        } else {
+          _clearDiff();
+        }
+      }
     } on WorkspaceGitException catch (error) {
       if (!mounted) {
         return;
@@ -98,6 +129,8 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
   }
 
   void _clearDiff() {
+    _diffLoad++;
+    _preview = '';
     _diffPath = null;
     _diffOriginPath = null;
     _diffUntracked = false;
@@ -114,6 +147,7 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
       return;
     }
     setState(() {
+      _preview = '';
       _showStaged = staged;
       _diffStaged = staged;
       _diffPath = entry.path;
@@ -123,29 +157,34 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
       _diffError = null;
       _diffTruncated = false;
     });
+    final load = ++_diffLoad;
     try {
-      final lines = _diffUntracked
+      final untracked = _diffUntracked;
+      final preview = untracked
+          ? ''
+          : await widget.git.diff(relativePath: entry.path, staged: staged);
+      final lines = untracked
           ? await widget.git.untrackedDiffLines(entry.path)
-          : WorkspaceGit.parseDiffLines(
-              await widget.git.diff(relativePath: entry.path, staged: staged),
-            );
-      if (!mounted) {
+          : WorkspaceGit.parseDiffLines(preview);
+      if (!mounted || load != _diffLoad) {
         return;
       }
       setState(() {
+        _preview = preview;
         _diffLines = lines;
         _diffTruncated = lines.length > _maxDiffLines;
         if (_diffTruncated) {
           _diffLines = lines.sublist(0, _maxDiffLines);
         }
+        _numbered = WorkspaceReviewLine.number(_diffLines);
         _diffLoading = false;
       });
-    } on WorkspaceGitException catch (error) {
-      if (!mounted) {
+    } catch (error) {
+      if (!mounted || load != _diffLoad) {
         return;
       }
       setState(() {
-        _diffError = error.message;
+        _diffError = workbenchError(error);
         _diffLoading = false;
       });
     }
@@ -155,6 +194,10 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
     Future<void> Function() action, {
     String? successToast,
   }) async {
+    if (!mounted || _acting || _committing) return;
+    setState(() {
+      _acting = true;
+    });
     try {
       await action();
       if (!mounted) {
@@ -178,13 +221,85 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
           duration: const Duration(seconds: 3),
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _acting = false;
+        });
+      }
     }
     await _reload();
   }
 
+  Future<void> _openOperations({bool trees = false}) async {
+    final tree = await Navigator.of(context).push(
+      OmniPageRoute<WorkspaceWorktree>(
+        settings: const RouteSettings(name: '/desktop/repository'),
+        builder: (_) => WorkspaceRepositoryPage(
+          git: widget.git,
+          guard: widget.guard,
+          canOpen: widget.onOpenWorktree != null,
+          onComment: widget.onAskAgent,
+          onChanged: widget.onChanged,
+          showWorktrees: trees,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (tree != null) widget.onOpenWorktree?.call(tree);
+    await _reload();
+  }
+
+  Future<void> _init() async {
+    if (!await confirmWorkbenchAction(
+      context,
+      title: '初始化 Git 仓库？',
+      message: widget.git.cwd,
+      action: '初始化',
+    )) {
+      return;
+    }
+    await _runAction(() => widget.git.initRepository());
+  }
+
+  Future<void> _clone() async {
+    final source = await editWorkbenchText(
+      context,
+      title: '克隆到当前空目录',
+      hint: '仓库地址或本地路径',
+      action: '克隆',
+    );
+    if (source == null || source.isEmpty) return;
+    await _runAction(() async {
+      await widget.guard?.call(widget.git.cwd, removing: false);
+      await widget.git.cloneIntoEmptyDirectory(source);
+      widget.onChanged?.call();
+    });
+  }
+
+  Future<void> _restore() async {
+    final path = _diffPath;
+    final preview = _preview;
+    if (path == null || preview.isEmpty) return;
+    if (!await confirmWorkbenchAction(
+      context,
+      title: '丢弃未暂存的改动？',
+      message: '$path\n\n文件将恢复到暂存区的版本，未暂存内容将丢失。',
+      action: '丢弃',
+      destructive: true,
+    )) {
+      return;
+    }
+    await _runAction(() async {
+      await widget.guard?.call(widget.git.cwd, removing: false);
+      await widget.git.restoreUnstaged(path, preview);
+      widget.onChanged?.call();
+    });
+  }
+
   Future<void> _commit() async {
     final message = _commitMessageController.text.trim();
-    if (message.isEmpty) {
+    if (message.isEmpty || _acting || _committing) {
       return;
     }
     setState(() {
@@ -226,7 +341,7 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (_loading) {
+    if (_loading || _acting) {
       return const Center(
         child: SizedBox(
           width: 20,
@@ -269,9 +384,20 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
             const Text('当前目录不在 Git 仓库中'),
             const SizedBox(height: 4),
             Text(
-              '文件浏览与命令执行不受影响',
+              '在此处开始版本管理，或克隆到空目录',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(onPressed: _clone, child: const Text('克隆仓库')),
+                FilledButton.tonal(
+                  onPressed: _init,
+                  child: const Text('初始化 Git'),
+                ),
+              ],
             ),
           ],
         ),
@@ -291,6 +417,7 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
           _buildSectionSwitch(context, status),
           Expanded(child: _buildFileList(context, status)),
         ],
+        if (_committing) const LinearProgressIndicator(minHeight: 2),
         _buildCommitBar(context, status),
       ],
     );
@@ -303,7 +430,17 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
       child: Row(
         children: [
-          Icon(Icons.account_tree_outlined, size: 16, color: scheme.primary),
+          IconButton(
+            key: const ValueKey('git-branches'),
+            tooltip: '分支、同步与历史',
+            icon: Icon(
+              Icons.account_tree_outlined,
+              size: 16,
+              color: scheme.primary,
+            ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _openOperations(),
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -334,6 +471,13 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
               ),
           ],
           const Spacer(),
+          IconButton(
+            key: const ValueKey('git-worktrees'),
+            tooltip: '管理工作树',
+            icon: const Icon(Icons.fork_right, size: 17),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _openOperations(trees: true),
+          ),
           IconButton(
             tooltip: '刷新状态',
             visualDensity: VisualDensity.compact,
@@ -380,6 +524,16 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
                       ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ),
+              if (widget.onAskAgent != null &&
+                  (_showStaged ? stagedCount : unstagedCount) > 0)
+                IconButton(
+                  tooltip: '让智能体审阅改动',
+                  icon: const Icon(Icons.rate_review_outlined, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => widget.onAskAgent!(
+                    '请审阅当前工作区${_showStaged ? '已暂存' : '未暂存'}的改动，按影响程度报告问题、位置和修复建议。',
+                  ),
+                ),
               TextButton(
                 onPressed: _showStaged && stagedCount > 0
                     ? () => _runAction(
@@ -430,6 +584,42 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
     );
   }
 
+  Future<void> _commentLine(String path, int index) async {
+    final lines = _numbered;
+    final source = _diffStaged ? '已暂存' : '未暂存';
+    final add = widget.onAskAgent;
+    final note = await editWorkbenchText(
+      context,
+      title: '添加行评论',
+      hint: '将这行改动和审阅意见加入草稿',
+      action: '加入草稿',
+      lines: 3,
+    );
+    if (!mounted ||
+        note == null ||
+        note.isEmpty ||
+        !identical(_numbered, lines)) {
+      return;
+    }
+    try {
+      add?.call(
+        WorkspaceReviewLine.comment(
+          path: path,
+          source: source,
+          instruction: note,
+          lines: lines,
+          start: index,
+          end: index,
+        ),
+      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已加入当前会话草稿')));
+    } on WorkspaceGitException catch (e) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Widget _buildDiffView(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final path = _diffPath ?? '';
@@ -474,6 +664,22 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
                   ],
                 ),
               ),
+              if (widget.onAskAgent != null)
+                IconButton(
+                  tooltip: '让智能体审阅此文件',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => widget.onAskAgent!(
+                    '请检查项目中 $path 的${_diffStaged ? '已暂存' : '未暂存'}改动，指出具体问题和建议。',
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                ),
+              if (!_diffStaged && _preview.isNotEmpty)
+                IconButton(
+                  tooltip: '丢弃未暂存改动',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _restore,
+                  icon: const Icon(Icons.restore, size: 16),
+                ),
               if (!_diffUntracked)
                 TextButton(
                   onPressed: () {
@@ -538,17 +744,99 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
                       line.kind,
                       scheme,
                     );
+                    if (line.kind == WorkspaceDiffLineKind.hunk &&
+                        _preview.isNotEmpty &&
+                        !_preview.contains('\nnew file ') &&
+                        !_preview.contains('\ndeleted file ') &&
+                        _diffOriginPath == null) {
+                      final staged = _diffStaged;
+                      final preview = _preview;
+                      return Container(
+                        color: background,
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                line.text,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: WorkspaceStyle.mono(
+                                  fontSize: 11.5,
+                                  color: WorkspaceStyle.diffLineText(
+                                    line.kind,
+                                    scheme,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => _runAction(
+                                () => widget.git.stageHunk(
+                                  path: path,
+                                  staged: staged,
+                                  preview: preview,
+                                  line: index,
+                                ),
+                              ),
+                              child: Text(staged ? '取消此块' : '暂存此块'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    final numbered = _numbered[index];
                     return Container(
                       color: background,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        line.text,
-                        style: WorkspaceStyle.mono(
-                          fontSize: 11.5,
-                          color: WorkspaceStyle.diffLineText(line.kind, scheme),
-                        ),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (widget.onAskAgent != null)
+                            SizedBox(
+                              width: 38,
+                              child: numbered.canComment
+                                  ? Tooltip(
+                                      message: '点击行号添加评论',
+                                      child: InkWell(
+                                        onTap: () => _commentLine(path, index),
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            3,
+                                            2,
+                                            6,
+                                            2,
+                                          ),
+                                          child: Text(
+                                            '${numbered.after ?? numbered.before}',
+                                            textAlign: TextAlign.right,
+                                            style: WorkspaceStyle.mono(
+                                              fontSize: 10.5,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            )
+                          else
+                            const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              line.text,
+                              style: WorkspaceStyle.mono(
+                                fontSize: 11.5,
+                                color: WorkspaceStyle.diffLineText(
+                                  line.kind,
+                                  scheme,
+                                ),
+                              ),
+                              maxLines: 5,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     );
                   },
@@ -575,7 +863,8 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
               Expanded(
                 child: TextField(
                   controller: _commitMessageController,
-                  maxLines: 1,
+                  minLines: 1,
+                  maxLines: 3,
                   style: Theme.of(context).textTheme.bodySmall,
                   decoration: const InputDecoration(
                     isDense: true,

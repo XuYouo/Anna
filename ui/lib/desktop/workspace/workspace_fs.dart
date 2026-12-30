@@ -242,11 +242,45 @@ class WorkspaceFs {
     return const WorkspaceWriteResult(WorkspaceWriteStatus.written);
   }
 
+  /// Restores a single reviewed text file. Never follow a link, create a
+  /// missing parent, or replace a file created after the review was opened.
+  Future<void> restoreReviewedText(
+    String path, {
+    required String? expected,
+    required String? desired,
+  }) async {
+    final abs = absoluteOf(path);
+    await _ensureWithinRoot(abs);
+    if (await canonicalize(abs) != abs) {
+      throw const WorkspacePathException('文件路径已改变');
+    }
+    if (expected == null) {
+      if (desired == null) return;
+      final file = await File(abs).create(exclusive: true);
+      await file.writeAsString(desired, flush: true);
+      return;
+    }
+    if (desired == null) {
+      final current = await readText(path);
+      if (current.content?.text != expected ||
+          current.content?.size != utf8.encode(expected).length) {
+        throw const WorkspacePathException('文件已改变，无法移除');
+      }
+      await File(abs).delete();
+      return;
+    }
+    final result = await writeText(path, desired, expectedText: expected);
+    if (result.status != WorkspaceWriteStatus.written) {
+      throw WorkspacePathException(result.detail ?? '文件已改变，无法还原');
+    }
+  }
+
   /// 按文件名/路径子串搜索(不区分大小写),跳过忽略项与符号链接。
   Future<List<String>> searchFileNames(
     String query, {
     int maxResults = 500,
     int maxScanned = 40000,
+    bool Function()? cancelled,
   }) async {
     final needle = query.trim().toLowerCase();
     if (needle.isEmpty) {
@@ -256,6 +290,7 @@ class WorkspaceFs {
     final queue = <String>['.'];
     var scanned = 0;
     while (queue.isNotEmpty &&
+        cancelled?.call() != true &&
         matches.length < maxResults &&
         scanned < maxScanned) {
       final dir = queue.removeAt(0);

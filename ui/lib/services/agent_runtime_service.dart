@@ -188,6 +188,10 @@ const _agentUserErrors = <String, ({String zh, String en})>{
     zh: '当前模型连接不适用于这个助手，请更换模型连接或助手。',
     en: 'This model connection is incompatible with the assistant. Choose another connection or assistant.',
   ),
+  'contextLimit': (
+    zh: '本次请求超过模型的上下文上限。请缩短输入、减少附件，或切换到上下文更长的模型。',
+    en: 'This request exceeds the model’s context window. Shorten the message, remove attachments, or select a model with a larger context window.',
+  ),
   'unsupportedTools': (
     zh: '当前模型连接不支持这个助手的工具，请更换模型连接或助手。',
     en: 'This model connection does not support the assistant’s tools. Choose another connection or assistant.',
@@ -289,6 +293,13 @@ String formatAgentRuntimeErrorForUser(
   final httpStatus = int.tryParse(httpMatch?.group(1) ?? '');
   if (failureKind == 'provider_service_unavailable')
     return text('serviceUnavailable');
+  if (raw.contains('context_length_exceeded') ||
+      raw.contains('maximum context length') ||
+      raw.contains('exceeds the available context size') ||
+      raw.contains('exceeds the context window') ||
+      raw.contains('prompt is too long')) {
+    return text('contextLimit');
+  }
   if (failureKind == 'provider_request_rejected')
     return text('requestRejected');
   if (failureKind == 'provider_quota_exceeded') return text('quota');
@@ -365,7 +376,9 @@ String formatAgentRuntimeErrorForUser(
       raw.contains('does not support the openai responses')) {
     return text('incompatible');
   }
-  if (raw.contains('unknown variant namespace') && raw.contains('tools')) {
+  if ((raw.contains('unknown variant namespace') && raw.contains('tools')) ||
+      raw.contains('does not support tools') ||
+      raw.contains('tool use is not supported')) {
     return text('unsupportedTools');
   }
   if (raw.contains('not installed') ||
@@ -1347,7 +1360,8 @@ class AgentRuntimeService {
   }) {
     return _invokeMap('agent/auth/login/submit', {
       'agentId': agentId.trim(),
-      if (loginId != null && loginId.trim().isNotEmpty) 'loginId': loginId.trim(),
+      if (loginId != null && loginId.trim().isNotEmpty)
+        'loginId': loginId.trim(),
       'code': code.trim(),
     });
   }
@@ -1358,14 +1372,13 @@ class AgentRuntimeService {
   }) {
     return _invokeMap('agent/auth/login/cancel', {
       'agentId': agentId.trim(),
-      if (loginId != null && loginId.trim().isNotEmpty) 'loginId': loginId.trim(),
+      if (loginId != null && loginId.trim().isNotEmpty)
+        'loginId': loginId.trim(),
     });
   }
 
   static Future<Map<String, dynamic>> logoutAgentAuth(String agentId) {
-    return _invokeMap('agent/auth/logout', {
-      'agentId': agentId.trim(),
-    });
+    return _invokeMap('agent/auth/logout', {'agentId': agentId.trim()});
   }
 
   static Future<Map<String, dynamic>> rollbackAgentConfig(
@@ -1808,9 +1821,23 @@ class AgentRuntimeService {
     required String agentId,
     required String text,
   }) => _invokeMap('_session/steering', {
-    'sessionId': sessionId,
     'conversationId': conversationId,
     'agentId': agentId,
+    ...steeringInput(
+      sessionId: sessionId,
+      expectedTurnId: expectedTurnId,
+      requestId: requestId,
+      text: text,
+    ),
+  });
+
+  static Map<String, dynamic> steeringInput({
+    required String sessionId,
+    required String expectedTurnId,
+    required String requestId,
+    required String text,
+  }) => {
+    'sessionId': sessionId,
     'prompt': [
       {'type': 'text', 'text': text},
     ],
@@ -1819,7 +1846,7 @@ class AgentRuntimeService {
       'expectedTurnId': expectedTurnId,
       'steering': {'idleBehavior': 'promptRequired'},
     },
-  });
+  };
 
   static Future<Map<String, dynamic>> cancelPrompt({
     String? sessionId,

@@ -32,6 +32,9 @@ class DesktopChatHeader extends StatelessWidget {
     this.onConversationPaneTap,
     this.onWorkspacePaneTap,
     this.onNewConversation,
+    this.onProviders,
+    this.onSideChat,
+    this.onSchedules,
     this.actions = const <ChatAppBarAction>[],
   });
 
@@ -48,6 +51,9 @@ class DesktopChatHeader extends StatelessWidget {
   final VoidCallback? onConversationPaneTap;
   final VoidCallback? onWorkspacePaneTap;
   final VoidCallback? onNewConversation;
+  final VoidCallback? onProviders;
+  final VoidCallback? onSideChat;
+  final VoidCallback? onSchedules;
   final List<ChatAppBarAction> actions;
 
   Future<void> _openActionsMenu(BuildContext anchorContext) async {
@@ -123,7 +129,7 @@ class DesktopChatHeader extends StatelessWidget {
                 builder: (context, constraints) {
                   final showWorkspaceBadge =
                       (workspaceName?.trim().isNotEmpty ?? false) &&
-                      constraints.maxWidth >= 520;
+                      constraints.maxWidth >= 760;
                   return AnimatedPadding(
                     duration: duration,
                     curve: Curves.easeOutCubic,
@@ -177,12 +183,14 @@ class DesktopChatHeader extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              _HeaderAgentPill(
-                                agentId: agentId,
-                                label: agentLabel,
-                                isDark: isDark,
-                              ),
+                              if (constraints.maxWidth >= 620)
+                                const SizedBox(width: 8),
+                              if (constraints.maxWidth >= 620)
+                                _HeaderAgentPill(
+                                  agentId: agentId,
+                                  label: agentLabel,
+                                  isDark: isDark,
+                                ),
                               if (showWorkspaceBadge) ...[
                                 const SizedBox(width: 6),
                                 _HeaderWorkspacePill(
@@ -199,6 +207,30 @@ class DesktopChatHeader extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (onProviders != null &&
+                                constraints.maxWidth >= 510)
+                              DesktopToolbarIconButton(
+                                key: const ValueKey('open-providers'),
+                                icon: LucideIcons.boxes,
+                                tooltip: '模型提供商',
+                                onPressed: onProviders,
+                              ),
+                            if (onSchedules != null &&
+                                constraints.maxWidth >= 560)
+                              DesktopToolbarIconButton(
+                                key: const ValueKey('open-schedules'),
+                                icon: LucideIcons.clock3,
+                                tooltip: '定时任务',
+                                onPressed: onSchedules,
+                              ),
+                            if (onSideChat != null &&
+                                constraints.maxWidth >= 470)
+                              DesktopToolbarIconButton(
+                                key: const ValueKey('side-chat'),
+                                icon: LucideIcons.messagesSquare,
+                                tooltip: '新建侧聊 (⇧⌘L)',
+                                onPressed: onSideChat,
+                              ),
                             if (onWorkspacePaneTap != null) ...[
                               DesktopToolbarIconButton(
                                 key: const ValueKey(
@@ -383,11 +415,7 @@ class _HeaderWorkspacePillState extends State<_HeaderWorkspacePill> {
                       widget.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.15,
-                        color: fg,
-                      ),
+                      style: TextStyle(fontSize: 11.5, height: 1.15, color: fg),
                     ),
                   ),
                 ],

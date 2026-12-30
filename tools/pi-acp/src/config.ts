@@ -16,6 +16,7 @@ export interface LaunchConfig {
   apiKey: string;
   provider: Parameters<ModelRuntime["registerProvider"]>[1];
   skillPaths: string[];
+  desktopMode?: "workspace" | "chat";
   configPath?: string;
   capabilityIdentity?: { providerProfileId: string; providerRevision: number };
   modelThinkingDefaults?: Record<string, ThinkingLevel>;
@@ -127,6 +128,10 @@ export function piLiteral(value: string): string {
 }
 
 export function readLaunchConfig(env = process.env): LaunchConfig {
+  const desktopMode = env.OMNIBOT_PI_DESKTOP_MODE;
+  if (desktopMode !== undefined && desktopMode !== "workspace" && desktopMode !== "chat") {
+    throw new Error("Invalid desktop model mode.");
+  }
   const agentDir = resolve(env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "omnibot-acp"));
   const configPath = resolve(env.OMNIBOT_PI_MODELS_PATH || join(agentDir, "models.json"));
   const document = JSON.parse(readFileSync(configPath, "utf8"));
@@ -154,6 +159,7 @@ export function readLaunchConfig(env = process.env): LaunchConfig {
       apiKey: undefined,
       headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, piLiteral(value as string)])),
     },
+    desktopMode,
     skillPaths: (env.OMNIBOT_PI_SKILL_PATHS || "").split(":").filter(Boolean),
     configPath,
     capabilityIdentity: capabilityIdentity(document),

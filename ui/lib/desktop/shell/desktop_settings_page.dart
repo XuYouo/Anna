@@ -1,0 +1,522 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/providers/provider_page.dart';
+import 'package:ui/desktop/shell/desktop_detail.dart';
+import 'package:ui/desktop/shell/desktop_dialogs.dart';
+import 'package:ui/desktop/shell/desktop_navigation.dart';
+import 'package:ui/desktop/shell/desktop_sidebar.dart';
+import 'package:ui/desktop/shell/workbench_sheet.dart';
+import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
+import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/navigation/page_route.dart';
+import 'package:ui/widgets/omni_segmented_slider.dart';
+import 'package:ui/widgets/settings_ui.dart';
+
+part 'local_commands.dart';
+
+enum DesktopSettingsSection {
+  general(
+    '通用',
+    LucideIcons.slidersHorizontal,
+    '主题 外观 浅色 深色 发送 默认 输入 回车 Git 改动 文件历史',
+  ),
+  shortcuts('键盘快捷键', LucideIcons.keyboard, '按键 快捷操作 keyboard'),
+  providers('模型提供商', LucideIcons.boxes, 'api 密钥 模型 agent 登录'),
+  registry('ACP 目录', LucideIcons.library, '安装 agent registry 扩展'),
+  commands('本地命令', LucideIcons.terminal, 'cli 预设 自定义 启动路径 命令行'),
+  runtime('运行环境', LucideIcons.package, 'node.js 下载 本机 环境');
+
+  const DesktopSettingsSection(this.label, this.icon, this.keywords);
+  final String label;
+  final IconData icon;
+  final String keywords;
+}
+
+Future<AgentCliPreset?> openDesktopSettings(
+  BuildContext context, {
+  required DesktopWorkbenchController controller,
+  String? conversationId,
+  DesktopSettingsSection initial = DesktopSettingsSection.general,
+}) => Navigator.of(context).push(
+  OmniPageRoute<AgentCliPreset>(
+    settings: const RouteSettings(name: '/desktop/settings'),
+    builder: (_) => DesktopSettingsPage(
+      controller: controller,
+      initial: initial,
+      conversationId: conversationId,
+    ),
+  ),
+);
+
+class DesktopSettingsPage extends StatefulWidget {
+  const DesktopSettingsPage({
+    super.key,
+    required this.controller,
+    required this.initial,
+    this.conversationId,
+  });
+  final DesktopWorkbenchController controller;
+  final DesktopSettingsSection initial;
+  final String? conversationId;
+  @override
+  State<DesktopSettingsPage> createState() => _DesktopSettingsPageState();
+}
+
+class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
+  late DesktopSettingsSection section = widget.initial;
+  final _query = TextEditingController();
+  final _search = FocusNode();
+  final _providers = GlobalKey<DesktopProvidersPageState>();
+  final _commands = GlobalKey<_LocalCommandsState>();
+  bool _leaving = false;
+  DesktopWorkbenchController get c => widget.controller;
+  static const _workspace = [
+    DesktopSettingsSection.general,
+    DesktopSettingsSection.shortcuts,
+  ];
+  static const _agents = [
+    DesktopSettingsSection.providers,
+    DesktopSettingsSection.registry,
+    DesktopSettingsSection.commands,
+    DesktopSettingsSection.runtime,
+  ];
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _canLeave() async {
+    if (_leaving ||
+        _providers.currentState?.busy == true ||
+        _commands.currentState?.saving == true) {
+      return false;
+    }
+    if (_providers.currentState?.hasChanges != true &&
+        _commands.currentState?.hasChanges != true) {
+      return true;
+    }
+    _leaving = true;
+    try {
+      return await confirmWorkbenchAction(
+        context,
+        title: '放弃尚未保存的更改？',
+        message: '本页输入的内容还未保存。',
+        action: '放弃更改',
+        destructive: true,
+      );
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  Future<void> _go(DesktopSettingsSection next) async {
+    if (section == next && _providers.currentState?.editing != true) return;
+    if (!await _canLeave() || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (section == next) _providers.currentState?.closeEditor();
+    setState(() {
+      section = next;
+      _query.clear();
+    });
+  }
+
+  Future<void> _back({bool close = false}) async {
+    if (!await _canLeave() || !mounted) return;
+    if (!close && _providers.currentState?.editing == true) {
+      _providers.currentState?.closeEditor();
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent || ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isMetaPressed) {
+      if (event.logicalKey == LogicalKeyboardKey.keyF ||
+          event.logicalKey == LogicalKeyboardKey.keyK) {
+        _search.requestFocus();
+        _query.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _query.text.length,
+        );
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.comma ||
+          event.logicalKey == LogicalKeyboardKey.bracketLeft) {
+        _back();
+        return KeyEventResult.handled;
+      }
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (_search.hasFocus && _query.text.isNotEmpty) {
+        _query.clear();
+      } else {
+        _back();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _side() {
+    final palette = context.omniPalette;
+    return ColoredBox(
+      color: desktopSidebarColor(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const DesktopWindowDragArea(
+            child: SizedBox(height: kDesktopTopBarHeight),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            child: DesktopNavigationRow(
+              actionKey: const ValueKey('settings-close-button'),
+              icon: LucideIcons.arrowLeft,
+              label: '返回工作台',
+              onTap: () => _back(close: true),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 13, 10, 3),
+            child: HomeDrawerSearchField(
+              key: const ValueKey('settings-search'),
+              controller: _query,
+              focusNode: _search,
+              isSearching: false,
+              textColor: palette.textPrimary,
+              hintText: '搜索设置',
+              compact: true,
+            ),
+          ),
+          Expanded(
+            child: ValueListenableBuilder(
+              valueListenable: _query,
+              builder: (context, value, _) {
+                final q = value.text.trim().toLowerCase();
+                bool matches(DesktopSettingsSection item) =>
+                    '${item.label} ${item.keywords}'.toLowerCase().contains(q);
+                final groups = {
+                  '工作台': _workspace.where(matches),
+                  '智能体': _agents.where(matches),
+                };
+                return ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  children: [
+                    for (final group in groups.entries)
+                      if (group.value.isNotEmpty) ...[
+                        DesktopNavigationSection(group.key),
+                        for (final item in group.value)
+                          DesktopNavigationRow(
+                            actionKey: ValueKey('settings-${item.name}'),
+                            label: item.label,
+                            icon: item.icon,
+                            selected: item == section,
+                            onTap: () => _go(item),
+                          ),
+                      ],
+                    if (groups.values.every((g) => g.isEmpty))
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          '没有匹配的设置',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body() => switch (section) {
+    DesktopSettingsSection.general => _GeneralSettings(controller: c),
+    DesktopSettingsSection.shortcuts => const _Shortcuts(),
+    DesktopSettingsSection.commands => _LocalCommands(
+      key: _commands,
+      controller: c,
+    ),
+    DesktopSettingsSection.providers => DesktopProvidersPage(
+      key: _providers,
+      controller: c,
+      conversationId: widget.conversationId,
+      onOpenRegistry: () => _go(DesktopSettingsSection.registry),
+      onOpenRuntime: () => _go(DesktopSettingsSection.runtime),
+      onSelected: (preset) {
+        if (widget.conversationId == null) {
+          c.setDefaultPreset(preset.id);
+          return;
+        }
+        Navigator.of(context).pop(preset);
+      },
+    ),
+    DesktopSettingsSection.registry => AgentRegistryPage(
+      controller: c,
+      onFinish: (id) {
+        _go(DesktopSettingsSection.providers);
+        if (id != null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已添加智能体，可检查 ACP 连接')));
+        }
+      },
+    ),
+    DesktopSettingsSection.runtime => const DesktopNodePage(),
+  };
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    onKeyEvent: _key,
+    child: Scaffold(
+      key: const ValueKey('desktop-settings-page'),
+      backgroundColor: context.omniPalette.pageBackground,
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final sidebarWidth = (box.maxWidth * .224).clamp(202.0, 260.0);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: sidebarWidth, child: _side()),
+              VerticalDivider(
+                width: 1,
+                thickness: .65,
+                color: context.omniPalette.borderSubtle,
+              ),
+              Expanded(child: _body()),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
+class _GeneralSettings extends StatelessWidget {
+  const _GeneralSettings({required this.controller});
+  final DesktopWorkbenchController controller;
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    const padding = EdgeInsets.symmetric(horizontal: 1, vertical: 16);
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => DesktopDetailPane(
+        title: '通用',
+        subtitle: '自定义工作台外观和新会话的默认行为。',
+        child: ListView(
+          key: const PageStorageKey('settings-general'),
+          children: [
+            DesktopDetailSection(
+              title: '外观',
+              children: [
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final slider = OmniSegmentedSlider<ThemeMode>(
+                      key: const ValueKey('theme-mode-slider'),
+                      keyPrefix: 'theme-mode-option',
+                      value: c.themeMode,
+                      options: const [
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.system,
+                          label: '跟随系统',
+                          id: 'system',
+                        ),
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.light,
+                          label: '浅色',
+                          id: 'light',
+                        ),
+                        OmniSegmentedOption<ThemeMode>(
+                          value: ThemeMode.dark,
+                          label: '深色',
+                          id: 'dark',
+                        ),
+                      ],
+                      onChanged: c.setThemeMode,
+                    );
+                    if (box.maxWidth < 420) {
+                      return Padding(padding: padding, child: slider);
+                    }
+                    return OmniSettingsTile(
+                      title: '主题',
+                      translateText: false,
+                      padding: padding,
+                      trailing: SizedBox(width: 252, child: slider),
+                    );
+                  },
+                ),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '会话',
+              children: [
+                OmniSettingsTile(
+                  title: '默认提供商',
+                  subtitle: '仅影响新建会话',
+                  translateText: false,
+                  padding: padding,
+                  trailing: OmniSettingsDropdown<String>(
+                    compact: true,
+                    value: c.defaultPresetId,
+                    maxWidth: 195,
+                    options: [
+                      for (final item in c.presetsOrderedByAvailability)
+                        OmniSettingsOption(value: item.id, label: item.name),
+                    ],
+                    onChanged: (id) {
+                      if (id != null) c.setDefaultPreset(id);
+                    },
+                  ),
+                ),
+                OmniSettingsTile(
+                  title: '按 Enter 发送消息',
+                  subtitle: '关闭后按 ⌘Enter 发送，Enter 换行。',
+                  translateText: false,
+                  padding: padding,
+                  onTap: () => c.setSendWithEnter(!c.sendWithEnter),
+                  trailing: OmniSettingsSwitch(
+                    compact: true,
+                    value: c.sendWithEnter,
+                    onToggle: c.setSendWithEnter,
+                  ),
+                ),
+                OmniSettingsTile(
+                  title: '任务运行时发送消息',
+                  translateText: false,
+                  padding: padding,
+                  subtitle:
+                      '智能体不支持即时补充时，消息会加入队列。按 ${c.sendWithEnter ? "⌘" : "⇧⌘"}Enter 临时切换发送方式。',
+                  trailing: OmniSettingsDropdown<bool>(
+                    compact: true,
+                    dropdownKey: const ValueKey('prefer-steer'),
+                    value: c.preferSteer,
+                    options: const [
+                      OmniSettingsOption(value: false, label: '追加到队列'),
+                      OmniSettingsOption(value: true, label: '补充到当前任务'),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) c.setPreferSteer(value);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '版本控制',
+              children: [
+                OmniSettingsTile(
+                  title: '记录每轮 Git 改动',
+                  translateText: false,
+                  padding: padding,
+                  subtitle: '在本机保存变更前后的文本文件，供审阅和撤销。删除会话时一并清理。',
+                  trailing: OmniSettingsSwitch(
+                    compact: true,
+                    value: c.recordTurnChanges,
+                    onToggle: c.setRecordTurnChanges,
+                  ),
+                ),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '后台运行',
+              children: [
+                OmniSettingsTile(
+                  title: '关闭窗口后继续运行',
+                  translateText: false,
+                  padding: padding,
+                  subtitle: '保留定时任务和智能体。按 ⌘Q 退出应用。',
+                  trailing: OmniSettingsSwitch(
+                    compact: true,
+                    value: c.backgroundSchedules,
+                    onToggle: (value) async {
+                      try {
+                        await c.setBackgroundSchedules(value);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(workbenchError(e))),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Shortcuts extends StatelessWidget {
+  const _Shortcuts();
+  @override
+  Widget build(BuildContext context) {
+    Widget group(String title, List<(String, String)> entries) =>
+        DesktopDetailSection(
+          title: title,
+          children: [
+            for (final entry in entries)
+              OmniSettingsTile(
+                title: entry.$1,
+                translateText: false,
+                trailingText: entry.$2,
+                trailingTextColor: context.omniPalette.textSecondary,
+                showChevron: false,
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 1,
+                ),
+              ),
+          ],
+        );
+    return DesktopDetailPane(
+      title: '键盘快捷键',
+      subtitle: '在工作台中使用以下快捷键。',
+      child: ListView(
+        children: [
+          group('工作台', const [
+            ('新建会话', '⌘ N'),
+            ('新建独立会话', '⌘ ⇧ N'),
+            ('打开项目目录', '⌘ O'),
+            ('展开或收起侧栏', '⌘ B'),
+            ('搜索会话', '⌘ K'),
+            ('打开设置', '⌘ ,'),
+          ]),
+          group('会话与工具', const [
+            ('发送消息', '⌘ Enter'),
+            ('输入框换行', '⇧ Enter'),
+            ('暂存或取回草稿', '⌘ S'),
+            ('取回最后一条待发消息', '⌥ ↑'),
+            ('切换追加方式', '⌘ Enter 或 ⇧⌘ Enter'),
+            ('新建侧聊', '⌘ ⇧ L'),
+            ('打开 Git 面板', '⌘ ⇧ G'),
+            ('打开终端', '⌘ `'),
+            ('停止当前生成', 'Esc'),
+          ]),
+        ],
+      ),
+    );
+  }
+}

@@ -33,6 +33,11 @@ class ChatMessageList extends StatefulWidget {
   final List<ChatMessageModel> messages;
   final ScrollController scrollController;
   final ChatMessageListNavigator? navigator;
+
+  /// Hosts may add pointer actions outside the rendered row without
+  /// rebuilding a separate timeline or changing message ownership.
+  final Widget Function(ChatMessageModel? message, Widget row)?
+  messageDecorator;
   final Future<void> Function() onBeforeTaskExecute;
   final void Function(String taskId)? onCancelTask;
   final ValueChanged<ChatMessageModel>? onRetryAgentMessage;
@@ -67,6 +72,7 @@ class ChatMessageList extends StatefulWidget {
     required this.messages,
     required this.scrollController,
     this.navigator,
+    this.messageDecorator,
     required this.onBeforeTaskExecute,
     this.onCancelTask,
     this.onRetryAgentMessage,
@@ -623,8 +629,9 @@ class _ChatMessageListState extends State<ChatMessageList> {
     final rowKey = ValueKey('chat-message-list-item-${entry.key}');
 
     Widget buildRow(AgentRunTimelineEntry rowEntry, {Key? key}) {
-      return _ChatTimelineListRow(
-        key: key,
+      final decorate = widget.messageDecorator;
+      final row = _ChatTimelineListRow(
+        key: decorate == null ? key : null,
         entry: rowEntry,
         latestUserMessageId: latestUserMessageId,
         onLatestUserMessageEditTap: widget.onLatestUserMessageEditTap,
@@ -641,6 +648,14 @@ class _ChatMessageListState extends State<ChatMessageList> {
         visualProfile: widget.visualProfile,
         appearanceConfig: widget.appearanceConfig,
       );
+      if (decorate == null) return row;
+      final group = rowEntry.group;
+      final message =
+          rowEntry.message ??
+          (group == null || group.isRunning
+              ? null
+              : group.visibleMessagesOldestFirst.lastOrNull);
+      return KeyedSubtree(key: key, child: decorate(message, row));
     }
 
     final observableMessages = messageSource is ObservableChatMessageList

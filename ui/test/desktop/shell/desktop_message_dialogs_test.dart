@@ -5,6 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
+import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/shell/desktop_settings_page.dart';
+
+import 'fake_desktop_runtime.dart';
+
 import 'package:ui/desktop/shell/desktop_message_item.dart';
 import 'package:ui/desktop/desktop_theme.dart';
 import 'package:ui/features/home/pages/chat/widgets/agent_run_group_message.dart';
@@ -201,25 +206,24 @@ void main() {
 
   group('设置与搜索对话框', () {
     testWidgets('设置页修改可执行路径和参数后保存', (tester) async {
-      DesktopSettingsResult? result;
+      final controller = DesktopWorkbenchController(
+        store: DesktopLocalStore(MemoryDesktopKeyValueBackend()),
+        runtime: FakeDesktopRuntime(),
+        scheduleTimers: false,
+        pickExecutableHandler: () async => '/opt/homebrew/bin/claude-agent-acp',
+      );
+      addTearDown(controller.dispose);
+      await controller.init(restoreSelectedSession: false);
       await tester.pumpWidget(
         wrapDesktopTest(
           Builder(
             builder: (context) => Center(
               child: FilledButton(
-                onPressed: () async {
-                  result = await showDesktopSettingsDialog(
-                    context,
-                    initialPreferences: const DesktopPreferences(
-                      themeMode: 'light',
-                    ),
-                    effectivePresets: kDefaultAgentCliPresets,
-                    customPresets: const [],
-                    presetOverrides: const {},
-                    onPickExecutable: () async =>
-                        '/opt/homebrew/bin/claude-agent-acp',
-                  );
-                },
+                onPressed: () => openDesktopSettings(
+                  context,
+                  controller: controller,
+                  initial: DesktopSettingsSection.commands,
+                ),
                 child: const Text('打开设置'),
               ),
             ),
@@ -235,7 +239,10 @@ void main() {
       expect(
         tester
             .widget<TextField>(
-              find.byKey(const ValueKey('preset-executable-field')),
+              find.descendant(
+                of: find.byKey(const ValueKey('preset-executable-field')),
+                matching: find.byType(TextField),
+              ),
             )
             .controller!
             .text,
@@ -258,7 +265,7 @@ void main() {
       expect(find.byKey(const ValueKey('preset-args-error')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('settings-save-button')));
       await tester.pumpAndSettle();
-      expect(result, isNull);
+      expect(controller.presetOverrides, isEmpty);
 
       await tester.enterText(
         find.byKey(const ValueKey('preset-args-field')),
@@ -279,32 +286,29 @@ void main() {
       );
       await tester.pump();
 
-      // Switch to general tab and toggle theme / enter behavior.
-      await tester.tap(find.text('通用与快捷键'));
+      await tester.tap(find.byKey(const ValueKey('settings-save-button')));
+      await tester.pumpAndSettle();
+      expect(
+        controller.presetOverrides['claude-code']!['executable'],
+        '/opt/homebrew/bin/claude-agent-acp',
+      );
+      expect(controller.presetOverrides['claude-code']!['args'], [
+        '--model',
+        'claude sonnet',
+      ]);
+      expect(controller.customPresets.single.name, '本地测试 Agent');
+      expect(controller.customPresets.single.executable, '/tmp/my-acp');
+      await tester.tap(find.byKey(const ValueKey('settings-general')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('按 Enter 发送消息'));
       await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('settings-save-button')));
+      expect(controller.themeMode, ThemeMode.dark);
+      expect(controller.sendWithEnter, isFalse);
+      await tester.tap(find.byKey(const ValueKey('settings-close-button')));
       await tester.pumpAndSettle();
-
-      expect(result, isNotNull);
-      expect(result!.preferences.themeMode, 'dark');
-      expect(result!.preferences.sendWithEnter, isFalse);
-      expect(result!.presetOverrides['claude-code'], isNotNull);
-      expect(
-        result!.presetOverrides['claude-code']!['executable'],
-        '/opt/homebrew/bin/claude-agent-acp',
-      );
-      expect(result!.presetOverrides['claude-code']!['args'], [
-        '--model',
-        'claude sonnet',
-      ]);
-      expect(result!.customPresets.length, 1);
-      expect(result!.customPresets.single.name, '本地测试 Agent');
-      expect(result!.customPresets.single.executable, '/tmp/my-acp');
+      expect(find.text('打开设置'), findsOneWidget);
     });
 
     testWidgets('快速搜索支持过滤、键盘上下选择和回车确认', (tester) async {

@@ -306,8 +306,21 @@ class _StreamingTextState extends State<StreamingText> {
   Widget _buildSelectionContextMenu(
     SelectableRegionState selectableRegionState,
   ) {
+    final actions = context
+        .getInheritedWidgetOfExactType<StreamingSelectionActions>();
     return _GlassSelectionContextMenu(
       anchors: selectableRegionState.contextMenuAnchors,
+      extra: actions == null
+          ? null
+          : {
+              for (final item in actions.actions.entries)
+                item.key: () {
+                  final value = _lastSelectedContent;
+                  selectableRegionState.hideToolbar();
+                  if (mounted && value != null && value.isNotEmpty)
+                    item.value(value);
+                },
+            },
       onSelectAll: () {
         selectableRegionState.selectAll(SelectionChangedCause.toolbar);
       },
@@ -315,7 +328,11 @@ class _StreamingTextState extends State<StreamingText> {
         final selectedText = _lastSelectedContent;
         selectableRegionState.hideToolbar();
         if (selectedText != null && selectedText.isNotEmpty) {
-          AssistsMessageService.copyToClipboard(selectedText);
+          if (actions != null) {
+            actions.onCopy(selectedText);
+          } else {
+            AssistsMessageService.copyToClipboard(selectedText);
+          }
         }
       },
       onShare: () {
@@ -678,14 +695,31 @@ class _StreamingBoldRange {
   bool get isClosed => closeEnd > closeStart;
 }
 
+/// Optional selection commands supplied by a host with a native clipboard.
+class StreamingSelectionActions extends InheritedWidget {
+  const StreamingSelectionActions({
+    super.key,
+    required this.actions,
+    required this.onCopy,
+    required super.child,
+  });
+  final Map<String, ValueChanged<String>> actions;
+  final ValueChanged<String> onCopy;
+  @override
+  bool updateShouldNotify(StreamingSelectionActions oldWidget) =>
+      oldWidget.actions != actions || oldWidget.onCopy != onCopy;
+}
+
 class _GlassSelectionContextMenu extends StatelessWidget {
   const _GlassSelectionContextMenu({
     required this.anchors,
     required this.onSelectAll,
     required this.onCopy,
     required this.onShare,
+    this.extra,
   });
 
+  final Map<String, VoidCallback>? extra;
   final TextSelectionToolbarAnchors anchors;
   final VoidCallback onSelectAll;
   final VoidCallback onCopy;
@@ -723,11 +757,20 @@ class _GlassSelectionContextMenu extends StatelessWidget {
                   label: LegacyTextLocalizer.isEnglish ? 'Copy' : '复制',
                   onPressed: onCopy,
                 ),
-                const _GlassSelectionMenuDivider(),
-                _GlassSelectionMenuButton(
-                  label: LegacyTextLocalizer.isEnglish ? 'Share' : '发送',
-                  onPressed: onShare,
-                ),
+                if (extra == null) ...[
+                  const _GlassSelectionMenuDivider(),
+                  _GlassSelectionMenuButton(
+                    label: LegacyTextLocalizer.isEnglish ? 'Share' : '发送',
+                    onPressed: onShare,
+                  ),
+                ] else
+                  for (final item in extra!.entries) ...[
+                    const _GlassSelectionMenuDivider(),
+                    _GlassSelectionMenuButton(
+                      label: item.key,
+                      onPressed: item.value,
+                    ),
+                  ],
               ],
             ),
           ),

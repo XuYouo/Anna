@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,6 +12,9 @@ import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/omni_menu.dart';
+import 'package:ui/desktop/workspace/workspace_fs.dart';
+
+part 'composer_completions.dart';
 
 /// Pointer-proportioned desktop composer reusing the shared composer surface
 /// (`ChatComposerSurface` + `LiquidGlass`) and glass popup menus (`OmniMenuSurface`)
@@ -26,7 +30,14 @@ class DesktopComposer extends StatefulWidget {
   final bool sending;
   final VoidCallback onSend;
   final VoidCallback onCancel;
+  final VoidCallback? onSteer;
+  final VoidCallback? onRecall;
+  final VoidCallback? onTakeQueued;
+  final VoidCallback? onRunQueued;
   final bool sendWithEnter;
+  final bool preferSteer;
+  final VoidCallback? onStash;
+  final VoidCallback? onBrowseStash;
   final List<AgentCliPreset> presets;
   final String? presetId;
   final ValueChanged<AgentCliPreset>? onPresetChanged;
@@ -43,8 +54,15 @@ class DesktopComposer extends StatefulWidget {
   final VoidCallback? onPickDirectory;
   final bool pickDirectoryEnabled;
   final VoidCallback? onDispatch;
+  final VoidCallback? onProviders;
+  final Widget? modelControl;
+  final Widget? contextControl;
+  final bool queueEnabled;
+  final String? activity;
+  final List<Map<String, dynamic>> commands;
   final FocusNode? externalFocusNode;
   final String cwd;
+  final ValueChanged<String>? onMention;
 
   const DesktopComposer({
     super.key,
@@ -58,6 +76,10 @@ class DesktopComposer extends StatefulWidget {
     required this.sending,
     required this.onSend,
     required this.onCancel,
+    this.onSteer,
+    this.onRecall,
+    this.onTakeQueued,
+    this.onRunQueued,
     required this.sendWithEnter,
     required this.presets,
     required this.presetId,
@@ -75,6 +97,16 @@ class DesktopComposer extends StatefulWidget {
     this.onPickDirectory,
     this.pickDirectoryEnabled = true,
     this.onDispatch,
+    this.onProviders,
+    this.onMention,
+    this.modelControl,
+    this.contextControl,
+    this.queueEnabled = false,
+    this.preferSteer = false,
+    this.onStash,
+    this.onBrowseStash,
+    this.activity,
+    this.commands = const [],
     this.externalFocusNode,
     required this.cwd,
   });
@@ -88,6 +120,20 @@ class DesktopComposerState extends State<DesktopComposer> {
   late final FocusNode _focusNode;
   final Set<OverlayGlassPopupHandle<String>> _openMenuHandles =
       <OverlayGlassPopupHandle<String>>{};
+  final _portal = OverlayPortalController();
+  final _anchor = GlobalKey();
+  final _link = LayerLink();
+  final _choicesScroll = ScrollController();
+  _Trigger? _activeTrigger;
+  Timer? _searchDelay;
+  List<_Choice> _choices = const [];
+  static const _rowHeight = 38.0;
+  int _highlighted = 0;
+  int _choiceRevision = 0;
+  void _refreshMenu() {
+    if (mounted) setState(() {});
+  }
+
   bool _hasContent = false;
   bool _focused = false;
   bool _hovered = false;
@@ -106,14 +152,16 @@ class DesktopComposerState extends State<DesktopComposer> {
   }
 
   void _onTextChanged() {
+    _syncChoices();
     final nonEmpty = _controller.text.trim().isNotEmpty;
     widget.onDraftChanged(_controller.text);
-    if (nonEmpty != _hasContent && mounted) {
+    if ((nonEmpty != _hasContent || widget.onSteer != null) && mounted) {
       setState(() => _hasContent = nonEmpty);
     }
   }
 
   void _onFocusChanged() {
+    _syncChoices();
     final next = _focusNode.hasFocus;
     if (next != _focused && mounted) {
       setState(() => _focused = next);
@@ -139,6 +187,11 @@ class DesktopComposerState extends State<DesktopComposer> {
         _setControllerText(widget.initialDraft);
       }
     }
+    if (oldWidget.conversationId != widget.conversationId ||
+        oldWidget.cwd != widget.cwd ||
+        !listEquals(oldWidget.commands, widget.commands)) {
+      _syncChoices(reset: true);
+    }
   }
 
   void _setControllerText(String text) {
@@ -155,6 +208,8 @@ class DesktopComposerState extends State<DesktopComposer> {
       unawaited(handle.dismiss());
     }
     _openMenuHandles.clear();
+    _searchDelay?.cancel();
+    _choicesScroll.dispose();
     _controller.removeListener(_onTextChanged);
     _focusNode.removeListener(_onFocusChanged);
     _controller.dispose();
@@ -185,19 +240,61 @@ class DesktopComposerState extends State<DesktopComposer> {
     widget.onSend();
   }
 
+  bool get _canSteer =>
+      widget.onSteer != null &&
+      _canSend &&
+      widget.busy &&
+      widget.attachments.isEmpty &&
+      !_controller.text.trimLeft().startsWith('/');
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (_completionKey(event)) return KeyEventResult.handled;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isMetaPressed &&
+        event.logicalKey == LogicalKeyboardKey.keyS &&
+        !keys.isAltPressed &&
+        !keys.isShiftPressed &&
+        widget.onStash != null &&
+        _controller.value.composing.isCollapsed) {
+      if (event is KeyDownEvent) widget.onStash!();
+      return KeyEventResult.handled;
+    }
+    if (_controller.value.composing.isCollapsed &&
+        _controller.text.isEmpty &&
+        widget.attachments.isEmpty) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+          !keys.isMetaPressed &&
+          !keys.isShiftPressed) {
+        final take = keys.isAltPressed ? widget.onTakeQueued : widget.onRecall;
+        if (take != null) {
+          if (event is KeyDownEvent) take();
+          return KeyEventResult.handled;
+        }
+      }
+      if (event.logicalKey == LogicalKeyboardKey.enter &&
+          keys.isControlPressed &&
+          widget.onRunQueued != null) {
+        if (event is KeyDownEvent) widget.onRunQueued!();
+        return KeyEventResult.handled;
+      }
+    }
     if (event.logicalKey != LogicalKeyboardKey.enter ||
         !_controller.value.composing.isCollapsed) {
       return KeyEventResult.ignored;
     }
     final keyboard = HardwareKeyboard.instance;
     final metaOrCtrl = keyboard.isMetaPressed || keyboard.isControlPressed;
-    if (metaOrCtrl) {
-      if (event is KeyDownEvent) _triggerSend();
-      return KeyEventResult.handled;
-    }
-    if (!keyboard.isShiftPressed && widget.sendWithEnter) {
-      if (event is KeyDownEvent) _triggerSend();
+    if (metaOrCtrl || (!keyboard.isShiftPressed && widget.sendWithEnter)) {
+      final opposite =
+          keyboard.isMetaPressed &&
+          (widget.sendWithEnter || keyboard.isShiftPressed);
+      if (event is KeyDownEvent) {
+        if (_canSteer && widget.preferSteer != opposite) {
+          widget.onSteer!();
+        } else {
+          _triggerSend();
+        }
+      }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -222,33 +319,48 @@ class DesktopComposerState extends State<DesktopComposer> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
-          child: MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            child: Focus(
-              canRequestFocus: false,
-              onKeyEvent: _handleKeyEvent,
-              child: TextFieldTapRegion(
-                child: ChatComposerSurface(
-                  key: const ValueKey('chat-minimal-composer'),
-                  expanded: true,
-                  expandedRadius: 16,
-                  borderColor: borderColor,
-                  duration: Duration.zero,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (widget.attachments.isNotEmpty)
-                        _buildAttachmentsStrip(),
-                      _buildEditor(context, palette, enabled),
-                      _buildBottomToolbar(
-                        context,
-                        palette: palette,
-                        enabled: enabled,
-                        showModelSelector: showModelSelector,
+          child: OverlayPortal(
+            controller: _portal,
+            overlayChildBuilder: _completionOverlay,
+            child: CompositedTransformTarget(
+              link: _link,
+              key: _anchor,
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: _handleKeyEvent,
+                  child: TextFieldTapRegion(
+                    child: ChatComposerSurface(
+                      key: const ValueKey('chat-minimal-composer'),
+                      expanded: true,
+                      expandedRadius: 16,
+                      borderColor: borderColor,
+                      duration: Duration.zero,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (widget.attachments.isNotEmpty)
+                            _buildAttachmentsStrip(),
+                          LayoutBuilder(
+                            builder: (context, box) => _buildEditor(
+                              context,
+                              palette,
+                              enabled,
+                              compact: box.maxWidth < 328,
+                            ),
+                          ),
+                          _buildBottomToolbar(
+                            context,
+                            palette: palette,
+                            enabled: enabled,
+                            showModelSelector: showModelSelector,
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -288,8 +400,9 @@ class DesktopComposerState extends State<DesktopComposer> {
   Widget _buildEditor(
     BuildContext context,
     dynamic palette,
-    bool enabled,
-  ) {
+    bool enabled, {
+    required bool compact,
+  }) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
@@ -322,9 +435,24 @@ class DesktopComposerState extends State<DesktopComposer> {
             focusedBorder: InputBorder.none,
             disabledBorder: InputBorder.none,
             contentPadding: const EdgeInsets.symmetric(vertical: 2),
-            hintText: enabled
-                ? '输入消息，或粘贴文件路径给 Agent…'
-                : '请先选择项目目录或新建会话',
+            hintMaxLines: 1,
+            hintText:
+                widget.activity ??
+                (widget.busy && widget.queueEnabled
+                    ? widget.preferSteer &&
+                              widget.onSteer != null &&
+                              widget.attachments.isEmpty
+                          ? '补充到当前任务…'
+                          : compact
+                          ? '追加到队列…'
+                          : '追加消息，当前任务结束后发送…'
+                    : !enabled
+                    ? '请先选择项目目录或新建会话'
+                    : compact
+                    ? '输入消息…'
+                    : widget.cwd.isEmpty
+                    ? '输入消息，发送时选择项目…'
+                    : '输入消息，@ 引用文件，/ 选择命令…'),
             hintStyle: TextStyle(
               fontSize: 14,
               height: 1.45,
@@ -357,7 +485,7 @@ class DesktopComposerState extends State<DesktopComposer> {
       if (widget.onPresetChanged != null && widget.presets.isNotEmpty)
         _buildSelectorChip(
           context: context,
-          tooltip: '选择 Agent CLI 预设',
+          tooltip: '切换提供商',
           leading: AgentBrandIcon(
             agentId: widget.presetId ?? activePreset?.id ?? 'xiaowan-acp',
             size: 13.5,
@@ -376,11 +504,25 @@ class DesktopComposerState extends State<DesktopComposer> {
                     _ChoiceMenuEntry(
                       value: preset.id,
                       label: preset.name,
-                      subtitle: preset.shortCommandLabel,
+                      subtitle: preset.id.startsWith('provider-')
+                          ? preset.description
+                          : preset.shortCommandLabel,
                       selected: preset.id == selected,
                     ),
                 ],
+                trailingEntries: [
+                  if (widget.onProviders != null)
+                    const _ChoiceMenuEntry(
+                      value: '__providers__',
+                      label: '管理模型提供商…',
+                      dividerBefore: true,
+                    ),
+                ],
                 onSelected: (id) {
+                  if (id == '__providers__') {
+                    widget.onProviders?.call();
+                    return;
+                  }
                   final match = widget.presets
                       .where((p) => p.id == id)
                       .firstOrNull;
@@ -419,7 +561,10 @@ class DesktopComposerState extends State<DesktopComposer> {
             ),
           ),
         ),
-      if (showModelSelector) _buildModelChip(context),
+      if (widget.modelControl != null)
+        widget.modelControl!
+      else if (showModelSelector)
+        _buildModelChip(context),
       if (widget.modeOptions.isNotEmpty && widget.onModeChanged != null)
         _buildSelectorChip(
           context: context,
@@ -459,6 +604,15 @@ class DesktopComposerState extends State<DesktopComposer> {
           active: widget.workspaceOpen,
           onPressed: widget.onOpenWorkspace,
         ),
+      if (widget.onBrowseStash != null)
+        DesktopToolbarIconButton(
+          key: const ValueKey('desktop-stash'),
+          icon: LucideIcons.archiveRestore,
+          tooltip: '暂存的草稿 (⌘S)',
+          size: 28,
+          iconSize: 15,
+          onPressed: widget.onBrowseStash,
+        ),
       if (widget.onDispatch != null && enabled)
         _DesktopCompactChipButton(
           key: const ValueKey('desktop-dispatch-button'),
@@ -487,11 +641,31 @@ class DesktopComposerState extends State<DesktopComposer> {
               children: leftItems,
             ),
           ),
+          if (widget.contextControl != null) widget.contextControl!,
+          if (_canSteer)
+            DesktopToolbarIconButton(
+              key: const ValueKey('desktop-steer-button'),
+              icon: LucideIcons.cornerDownLeft,
+              tooltip: '补充到当前任务（${_shortcut(true)}）',
+              onPressed: widget.onSteer,
+            ),
+          if (widget.busy && widget.queueEnabled && _canSend)
+            DesktopToolbarIconButton(
+              key: const ValueKey('desktop-enqueue-button'),
+              icon: LucideIcons.listPlus,
+              tooltip: _canSteer ? '追加到队列（${_shortcut(false)}）' : '追加到队列',
+              onPressed: _triggerSend,
+            ),
           const SizedBox(width: 6),
           _buildSendOrStopButton(context),
         ],
       ),
     );
+  }
+
+  String _shortcut(bool steer) {
+    if (widget.preferSteer == steer) return widget.sendWithEnter ? '↵' : '⌘↵';
+    return widget.sendWithEnter ? '⌘↵' : '⇧⌘↵';
   }
 
   Widget _buildSendOrStopButton(BuildContext context) {
@@ -838,11 +1012,7 @@ class _AttachmentChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            LucideIcons.fileText,
-            size: 13,
-            color: palette.textSecondary,
-          ),
+          Icon(LucideIcons.fileText, size: 13, color: palette.textSecondary),
           const SizedBox(width: 5),
           Flexible(
             child: Text(
@@ -867,11 +1037,7 @@ class _AttachmentChip extends StatelessWidget {
               key: removeKey,
               onTap: onRemove,
               borderRadius: BorderRadius.circular(999),
-              child: Icon(
-                LucideIcons.x,
-                size: 12,
-                color: palette.textTertiary,
-              ),
+              child: Icon(LucideIcons.x, size: 12, color: palette.textTertiary),
             ),
           ),
         ],

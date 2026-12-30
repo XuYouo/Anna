@@ -73,7 +73,7 @@ List<String> desktopAgentSearchDirectories() {
   void addAll(Iterable<String> candidates) {
     for (final candidate in candidates) {
       final trimmed = candidate.trim();
-      if (trimmed.isEmpty || directories.contains(trimmed)) continue;
+      if (!trimmed.startsWith('/') || directories.contains(trimmed)) continue;
       directories.add(trimmed);
     }
   }
@@ -93,6 +93,46 @@ String _expandTilde(String path) {
   return home + path.substring(1);
 }
 
+/// Resolve only executables shipped inside this app, never a credential-bearing
+/// command of the same name found on a project or user PATH.
+String? bundledDesktopAgent(String name) {
+  if (!const {
+    'omnibot-pi-acp',
+    'claude-agent-acp',
+    'codex-acp',
+  }.contains(name)) {
+    return null;
+  }
+  final root = File(Platform.resolvedExecutable).parent.parent;
+  final launcher = File('${root.path}/Resources/agents/bin/$name');
+  if (!launcher.existsSync()) return null;
+  final cli = switch (name) {
+    'codex-acp' => 'codex',
+    'claude-agent-acp' => 'claude',
+    _ => null,
+  };
+  if (cli != null && resolveDesktopAgentExecutable(cli) == null) return null;
+  return launcher.path;
+}
+
+String get desktopAgentRegistryDirectory =>
+    '${Platform.environment['HOME']}/Library/Application Support/com.omnimind.omnibot.macos/Agents';
+
+/// Only packaged launchers and installed registry Node packages are managed. User-supplied commands
+/// keep their own execution environment and need no runtime download.
+bool desktopAgentNeedsNode(String executable) {
+  if (executable.startsWith('$desktopAgentRegistryDirectory/') &&
+      executable.contains('/node_modules/')) {
+    return true;
+  }
+  final bin = File(Platform.resolvedExecutable).parent.parent.path;
+  return const [
+    'omnibot-pi-acp',
+    'codex-acp',
+    'claude-agent-acp',
+  ].any((name) => executable == '$bin/Resources/agents/bin/$name');
+}
+
 /// Resolves a bare executable name against the inherited PATH and the known
 /// macOS GUI install directories. Absolute or relative paths are returned
 /// expanded but otherwise unchanged, so a caller-provided binary always wins.
@@ -105,6 +145,8 @@ String? resolveDesktopAgentExecutable(String executable) {
   if (expanded.contains(Platform.pathSeparator)) {
     return expanded;
   }
+  final bundled = bundledDesktopAgent(expanded);
+  if (bundled != null) return bundled;
   // 73 == 0o111: any execute bit set. Dart has no octal literal syntax.
   const executeBits = 73;
   for (final directory in desktopAgentSearchDirectories()) {
@@ -135,24 +177,39 @@ String? resolveDesktopAgentExecutable(String executable) {
 Future<Process> startDesktopAgent(
   String executable,
   List<String> args,
-  String cwd,
-) async {
+  String cwd, {
+  Map<String, String> environment = const {},
+  bool Function()? canStart,
+}) async {
   final resolved = resolveDesktopAgentExecutable(executable);
   if (resolved == null) {
-    throw StateError(
-      'Executable "$executable" was not found in PATH or the known macOS '
-      'GUI agent install directories '
-      '(${desktopAgentSearchDirectories().join(', ')}).',
-    );
+    final requiredCli = switch (executable) {
+      'claude-agent-acp' => 'claude',
+      'codex-acp' => 'codex',
+      _ => executable,
+    };
+    throw StateError('未找到「$requiredCli」。请安装所需的命令行工具，或在设置中选择模型提供商并检查本地命令。');
   }
+  final node = desktopAgentNeedsNode(resolved)
+      ? await DesktopNodeRuntime.shared.ensureReady()
+      : null;
+  if (canStart?.call() == false) throw StateError('会话已关闭');
   final normalizedCwd = cwd.trim();
   return Process.start(
     resolved,
     List<String>.from(args),
     workingDirectory: normalizedCwd.isEmpty ? null : normalizedCwd,
     environment: <String, String>{
-      ...Platform.environment,
-      'PATH': desktopAgentSearchDirectories().join(':'),
+      ...environment,
+      if (node != null) ...{
+        'OMNI_AGENT_NODE': node.path,
+        'NODE_OPTIONS': '',
+        'NODE_PATH': '',
+      },
+      'PATH': <String>{
+        if (node != null) File(node.path).parent.path,
+        ...desktopAgentSearchDirectories(),
+      }.join(':'),
     },
   );
 }

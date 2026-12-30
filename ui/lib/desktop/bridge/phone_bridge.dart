@@ -4,6 +4,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:ui/desktop/bridge/bridge_server.dart';
 import 'package:ui/desktop/bridge/tailnet_sidecar.dart';
+import 'package:ui/desktop/runtime/desktop_runtime.dart' show startDesktopAgent;
+
+export 'bridge_server.dart' show StartDesktopAgentFn;
 
 export 'package:ui/desktop/bridge/phone_bridge_page.dart'
     show PhoneBridgePage, showPhoneBridge;
@@ -100,18 +103,23 @@ class PhoneBridge extends ChangeNotifier {
   /// show what is being shared.
   String? _cwd;
   List<String>? _args;
+  String? _providerId;
+  String? get providerId => running ? _providerId : null;
 
   Future<void> start({
     required String cwd,
     required String executable,
     required List<String> args,
     String hostname = 'omnibot-mac',
+    StartDesktopAgentFn? spawnAgent,
+    String? providerId,
   }) async {
     if (_disposed) return;
     final generation = ++_generation;
     await _teardown();
     if (generation != _generation) return;
     _cwd = cwd;
+    _providerId = providerId;
     _args = List<String>.of(args);
     _setStatus(const PhoneBridgeStatus(phase: PhoneBridgePhase.starting));
 
@@ -123,6 +131,7 @@ class PhoneBridge extends ChangeNotifier {
         cwd: cwd,
         executable: executable,
         args: _args!,
+        spawnAgent: spawnAgent ?? startDesktopAgent,
       );
       await instance.start();
       server = instance;

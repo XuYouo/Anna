@@ -21,6 +21,7 @@ import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
+import 'package:ui/desktop/tools/desktop_mcp.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 
@@ -1203,7 +1204,7 @@ void main() {
       expect(claude.installed, isFalse);
       expect(claude.usable, isFalse);
       expect(claude.message, contains('claude-agent-acp'));
-      expect(claude.installCommand, contains('claude-agent-acp'));
+      expect(claude.installCommand, contains('@anthropic-ai/claude-code'));
 
       final codex = await c.probeCliPreset(c.presetById('codex'), force: true);
       expect(codex.installed, isFalse);
@@ -1232,8 +1233,17 @@ class _EmptyResumeRuntime extends FakeDesktopRuntime {
     required List<String> args,
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
+    bool importHistory = false,
+    DesktopToolHandler? toolHandler,
+    DesktopProcessResources? resources,
+    Map<String, String> environment = const {},
+    List<Map<String, dynamic>> mcpServers = const [],
+    DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
     await super.open(
+      environment: environment,
+      mcpServers: mcpServers,
+      permissionPolicy: permissionPolicy,
       conversationId: conversationId,
       cwd: cwd,
       executable: executable,

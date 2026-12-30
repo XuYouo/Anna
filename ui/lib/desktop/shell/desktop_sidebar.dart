@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/shell/desktop_navigation.dart';
+import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/features/home/widgets/conversation_context_menu.dart';
 import 'package:ui/features/home/widgets/home_conversation_avatar_colors.dart';
@@ -153,6 +156,9 @@ class DesktopSidebarCallbacks {
   final void Function(String cwd) onRemoveProject;
   final VoidCallback onToggleSidebar;
   final VoidCallback onOpenSettings;
+  final void Function(String id, List<String> paths)? onDropFiles;
+  final VoidCallback? onSchedules;
+  final VoidCallback? onPhoneBridge;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
   const DesktopSidebarCallbacks({
@@ -174,8 +180,25 @@ class DesktopSidebarCallbacks {
     required this.onRemoveProject,
     required this.onToggleSidebar,
     required this.onOpenSettings,
+    this.onDropFiles,
+    this.onSchedules,
+    this.onPhoneBridge,
     required this.onThemeModeChanged,
   });
+}
+
+enum _ConversationScope {
+  all('全部会话', LucideIcons.messagesSquare),
+  working('运行中', LucideIcons.activity),
+  waiting('等待确认', LucideIcons.shield),
+  queue('有待发消息', LucideIcons.listChecks),
+  unread('有新回复', LucideIcons.messageCircle),
+  errors('出现错误', LucideIcons.circleAlert),
+  pinned('已置顶', LucideIcons.pin);
+
+  const _ConversationScope(this.label, this.icon);
+  final String label;
+  final IconData icon;
 }
 
 class DesktopSidebar extends StatefulWidget {
@@ -184,6 +207,7 @@ class DesktopSidebar extends StatefulWidget {
   final List<AgentCliPreset> presets;
   final String? selectedConversationId;
   final Set<String> busyIds;
+  final Set<String> queuedIds;
   final Set<String> attentionIds;
   final Set<String> errorIds;
   final Set<String> permissionIds;
@@ -191,6 +215,8 @@ class DesktopSidebar extends StatefulWidget {
   final ThemeMode themeMode;
   final int runningCount;
   final bool phoneBridgeRunning;
+  final bool showingSchedules;
+  final int scheduleCount;
   final DesktopSidebarCallbacks callbacks;
 
   const DesktopSidebar({
@@ -200,6 +226,7 @@ class DesktopSidebar extends StatefulWidget {
     required this.presets,
     required this.selectedConversationId,
     required this.busyIds,
+    this.queuedIds = const {},
     required this.attentionIds,
     required this.errorIds,
     required this.permissionIds,
@@ -207,6 +234,8 @@ class DesktopSidebar extends StatefulWidget {
     required this.themeMode,
     required this.runningCount,
     required this.phoneBridgeRunning,
+    this.showingSchedules = false,
+    this.scheduleCount = 0,
     required this.callbacks,
   });
 
@@ -218,6 +247,56 @@ class DesktopSidebarState extends State<DesktopSidebar> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   bool _archivedExpanded = false;
+  _ConversationScope _scope = _ConversationScope.all;
+  bool get _filtering => _scope != _ConversationScope.all;
+
+  bool _inScope(_ConversationScope scope, DesktopConversationRecord record) =>
+      switch (scope) {
+        _ConversationScope.all => true,
+        _ConversationScope.working => widget.busyIds.contains(record.id),
+        _ConversationScope.waiting => widget.permissionIds.contains(record.id),
+        _ConversationScope.queue => widget.queuedIds.contains(record.id),
+        _ConversationScope.unread => widget.attentionIds.contains(record.id),
+        _ConversationScope.errors => widget.errorIds.contains(record.id),
+        _ConversationScope.pinned => record.pinned,
+      };
+
+  Future<void> _showScope(BuildContext context) async {
+    final anchor = glassPopupAnchorFromContext(context);
+    if (anchor == null) return;
+    final records = widget.conversations.where((item) => !item.archived);
+    final result = await showOmniMenu<_ConversationScope>(
+      context: context,
+      sourceContext: context,
+      anchor: anchor,
+      width: 208,
+      items: [
+        for (final scope in _ConversationScope.values)
+          OmniPopupMenuItem<_ConversationScope>(
+            value: scope,
+            key: ValueKey('scope-${scope.name}'),
+            selected: scope == _scope,
+            child: Row(
+              children: [
+                Expanded(child: _menuRowContent(scope.icon, scope.label)),
+                if (scope == _scope)
+                  const Icon(LucideIcons.check, size: 14)
+                else if (scope != _ConversationScope.all)
+                  Text(
+                    '${records.where((r) => _inScope(scope, r)).length}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.omniPalette.textTertiary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (mounted && result != null) setState(() => _scope = result);
+  }
+
   String _query = '';
 
   @override
@@ -248,11 +327,30 @@ class DesktopSidebarState extends State<DesktopSidebar> {
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
     final cb = widget.callbacks;
+    final primaryIds = {
+      for (final c in widget.conversations)
+        if (!c.archived) c.id,
+    };
+    // Side questions live on their parent's tab strip. Keep them reachable
+    // on search, manual pin, promotion and when they need attention.
     final activeConversations = widget.conversations
-        .where((c) => !c.archived)
+        .where(
+          (c) =>
+              !c.archived &&
+              _inScope(_scope, c) &&
+              (_filtering ||
+                  c.thread.kind != DesktopThreadKind.side ||
+                  !primaryIds.contains(c.thread.parentId) ||
+                  c.pinned ||
+                  _query.trim().isNotEmpty ||
+                  c.id == widget.selectedConversationId ||
+                  widget.attentionIds.contains(c.id) ||
+                  widget.permissionIds.contains(c.id) ||
+                  widget.errorIds.contains(c.id)),
+        )
         .toList(growable: false);
     final archivedConversations = widget.conversations
-        .where((c) => c.archived)
+        .where((c) => !_filtering && c.archived)
         .toList(growable: false);
 
     final projects = <DesktopProjectGroup>[...widget.projects];
@@ -278,7 +376,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final listPadding = constraints.maxWidth < 240 ? 4.0 : 8.0;
+        final listPadding = constraints.maxWidth < 230 ? 6.0 : 9.0;
         return Material(
           color: desktopSidebarColor(context),
           child: SizedBox.expand(
@@ -286,29 +384,119 @@ class DesktopSidebarState extends State<DesktopSidebar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(context, palette),
-                _buildPrimaryActions(context, palette),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  padding: EdgeInsets.fromLTRB(listPadding, 3, listPadding, 9),
                   child: HomeDrawerSearchField(
                     key: const ValueKey('sidebar-search-field'),
                     controller: _searchController,
                     focusNode: _searchFocusNode,
                     isSearching: false,
                     textColor: palette.textPrimary,
-                    hintText: '搜索会话…',
+                    hintText: '搜索会话',
+                    compact: true,
+                    suffix: IconButton(
+                      tooltip: '搜索全部记录 (⌘K)',
+                      onPressed: cb.onOpenSearch,
+                      padding: EdgeInsets.zero,
+                      icon: Text(
+                        '⌘K',
+                        style: TextStyle(
+                          color: palette.textTertiary,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                Divider(height: 1, color: palette.borderSubtle),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: listPadding),
+                  child: Column(
+                    children: [
+                      _NewConversationSplitButton(
+                        onPressed: cb.onNewConversation,
+                        presets: widget.presets,
+                        onSelectPreset: cb.onNewConversationWithPreset,
+                      ),
+                      if (cb.onSchedules != null)
+                        DesktopNavigationRow(
+                          actionKey: const ValueKey('sidebar-schedules'),
+                          icon: LucideIcons.calendarClock,
+                          label: '定时任务',
+                          selected: widget.showingSchedules,
+                          onTap: cb.onSchedules!,
+                          shortcut: widget.scheduleCount == 0
+                              ? null
+                              : widget.scheduleCount.toString(),
+                        ),
+                      DesktopNavigationSection(
+                        _filtering ? '项目 · ${_scope.label}' : '项目',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_filtering)
+                              DesktopToolbarIconButton(
+                                key: const ValueKey('clear-sidebar-filter'),
+                                icon: LucideIcons.x,
+                                tooltip: '清除筛选',
+                                onPressed: () => setState(
+                                  () => _scope = _ConversationScope.all,
+                                ),
+                                size: 26,
+                                iconSize: 14,
+                              ),
+                            OmniCircleButton.popup(
+                              key: const ValueKey('sidebar-filter'),
+                              icon: LucideIcons.listFilter,
+                              tooltip: '筛选会话',
+                              size: 26,
+                              iconSize: 15,
+                              foregroundColor: _filtering
+                                  ? palette.accentPrimary
+                                  : palette.textSecondary,
+                              surfaceOpacity: 0,
+                              onOpen: (ctx) => unawaited(_showScope(ctx)),
+                            ),
+                            DesktopToolbarIconButton(
+                              key: const ValueKey('open-directory-button'),
+                              icon: LucideIcons.folderPlus,
+                              tooltip: '打开目录 (⌘O)',
+                              onPressed: cb.onOpenDirectory,
+                              size: 26,
+                              iconSize: 15,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 Expanded(
                   child: ListView(
                     key: const ValueKey('sidebar-scroll-list'),
                     padding: EdgeInsets.fromLTRB(
                       listPadding,
-                      6,
+                      0,
                       listPadding,
                       16,
                     ),
                     children: [
+                      if (projects.isNotEmpty &&
+                          (_filtering || _query.trim().isNotEmpty) &&
+                          _filtered(activeConversations).isEmpty &&
+                          _filtered(archivedConversations).isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          child: Text(
+                            '暂无符合条件的会话',
+                            style: TextStyle(
+                              color: palette.textTertiary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       if (projects.isEmpty)
                         _buildEmptyProjects(
                           context,
@@ -324,7 +512,9 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                               .toList(growable: false),
                           avatarColorIndices,
                         ),
-                      if (archivedConversations.isNotEmpty) ...[
+                      if (archivedConversations.isNotEmpty &&
+                          (_query.trim().isEmpty ||
+                              _filtered(archivedConversations).isNotEmpty)) ...[
                         const SizedBox(height: 8),
                         _ArchivedHeader(
                           count: _filtered(archivedConversations).length,
@@ -345,7 +535,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
                     ],
                   ),
                 ),
-                _buildFooter(context, palette, cb),
+                _buildFooter(cb),
               ],
             ),
           ),
@@ -418,34 +608,6 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     );
   }
 
-  Widget _buildPrimaryActions(BuildContext context, OmniThemePalette palette) {
-    final cb = widget.callbacks;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: _NewConversationSplitButton(
-              onPressed: cb.onNewConversation,
-              presets: widget.presets,
-              onSelectPreset: cb.onNewConversationWithPreset,
-            ),
-          ),
-          const SizedBox(width: 6),
-          OmniCircleButton(
-            key: const ValueKey('open-directory-button'),
-            icon: LucideIcons.folderPlus,
-            tooltip: '打开目录 (⌘O)',
-            onPressed: cb.onOpenDirectory,
-            size: 32,
-            iconSize: 16,
-            foregroundColor: palette.textPrimary,
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildEmptyProjects(
     BuildContext context,
     OmniThemePalette palette,
@@ -484,66 +646,45 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     );
   }
 
-  Widget _buildFooter(
-    BuildContext context,
-    OmniThemePalette palette,
-    DesktopSidebarCallbacks cb,
-  ) {
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: palette.borderSubtle)),
-      ),
-      child: Row(
+  Widget _buildFooter(DesktopSidebarCallbacks cb) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(9, 4, 9, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: widget.runningCount > 0
-                  ? const Color(0xFF3B9B5C)
-                  : palette.textTertiary.withValues(alpha: 0.5),
-              shape: BoxShape.circle,
+          if (widget.runningCount > 0)
+            DesktopNavigationRow(
+              actionKey: const ValueKey('sidebar-working'),
+              icon: LucideIcons.activity,
+              label: '${widget.runningCount} 个 Agent 运行中',
+              selected: _scope == _ConversationScope.working,
+              onTap: () {
+                _searchController.clear();
+                setState(() {
+                  _scope = _scope == _ConversationScope.working
+                      ? _ConversationScope.all
+                      : _ConversationScope.working;
+                });
+              },
             ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              widget.runningCount > 0
-                  ? '${widget.runningCount} 个 Agent 运行中'
-                  : '空闲',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: palette.textSecondary),
+          if (cb.onPhoneBridge != null)
+            DesktopNavigationRow(
+              actionKey: const ValueKey('sidebar-phone-bridge'),
+              icon: LucideIcons.smartphone,
+              label: '手机互联',
+              shortcut: widget.phoneBridgeRunning ? '已开启' : null,
+              onTap: cb.onPhoneBridge!,
             ),
-          ),
-          if (widget.phoneBridgeRunning)
-            Tooltip(
-              message: '手机桥接运行中',
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Icon(
-                  LucideIcons.smartphone,
-                  size: 13,
-                  color: palette.brandPrimary,
-                ),
-              ),
-            ),
-          _ThemeMenu(
-            themeMode: widget.themeMode,
-            onChanged: cb.onThemeModeChanged,
-          ),
-          const SizedBox(width: 2),
-          OmniCircleButton(
-            key: const ValueKey('sidebar-settings-button'),
+          DesktopNavigationRow(
+            actionKey: const ValueKey('sidebar-settings-button'),
             icon: LucideIcons.settings,
-            tooltip: 'Agent 与快捷键设置 (⌘,)',
-            onPressed: cb.onOpenSettings,
-            size: 28,
-            iconSize: 15,
-            foregroundColor: palette.textSecondary,
-            surfaceOpacity: 0,
+            label: '设置',
+            onTap: cb.onOpenSettings,
+            trailing: _ThemeMenu(
+              themeMode: widget.themeMode,
+              onChanged: cb.onThemeModeChanged,
+            ),
           ),
         ],
       ),
@@ -558,7 +699,7 @@ class DesktopSidebarState extends State<DesktopSidebar> {
   ) {
     final cb = widget.callbacks;
     final filtered = _filtered(groupConversations);
-    final queryActive = _query.trim().isNotEmpty;
+    final queryActive = _filtering || _query.trim().isNotEmpty;
     final expanded = !project.collapsed || queryActive;
     if (queryActive && filtered.isEmpty) {
       return const SizedBox.shrink();
@@ -612,27 +753,37 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     required Map<String, int> avatarColorIndices,
   }) {
     final conversation = _desktopConversationModel(record);
-    return _ConversationRow(
-      key: ValueKey('sidebar-conv-${record.id}'),
-      record: record,
-      conversation: conversation,
-      avatarColorIndex:
-          avatarColorIndices[record.id] ??
-          HomeConversationAvatarColors.indexFor(record.id),
-      selected: record.id == widget.selectedConversationId,
-      busy: widget.busyIds.contains(record.id),
-      attention: widget.attentionIds.contains(record.id),
-      hasError: widget.errorIds.contains(record.id),
-      needsPermission: widget.permissionIds.contains(record.id),
-      sessionActive: widget.activeSessionIds.contains(record.id),
-      onTap: () => widget.callbacks.onSelectConversation(record.id),
-      onRename: (title) =>
-          widget.callbacks.onRenameConversation(record.id, title),
-      onMenuAction: (value, startRename) => _handleConversationMenuAction(
-        value,
-        record,
-        widget.callbacks,
-        startRename,
+    final onDrop = widget.callbacks.onDropFiles;
+    return DesktopFileDropTarget(
+      key: ValueKey('sidebar-drop-${record.id}'),
+      compact: true,
+      onDrop: onDrop == null || record.archived
+          ? null
+          : (files) => onDrop(record.id, files),
+      child: _ConversationRow(
+        key: ValueKey('sidebar-conv-${record.id}'),
+        record: record,
+        conversation: conversation,
+        avatarColorIndex:
+            avatarColorIndices[record.id] ??
+            HomeConversationAvatarColors.indexFor(record.id),
+        selected:
+            !widget.showingSchedules &&
+            record.id == widget.selectedConversationId,
+        busy: widget.busyIds.contains(record.id),
+        attention: widget.attentionIds.contains(record.id),
+        hasError: widget.errorIds.contains(record.id),
+        needsPermission: widget.permissionIds.contains(record.id),
+        sessionActive: widget.activeSessionIds.contains(record.id),
+        onTap: () => widget.callbacks.onSelectConversation(record.id),
+        onRename: (title) =>
+            widget.callbacks.onRenameConversation(record.id, title),
+        onMenuAction: (value, startRename) => _handleConversationMenuAction(
+          value,
+          record,
+          widget.callbacks,
+          startRename,
+        ),
       ),
     );
   }
@@ -749,58 +900,20 @@ class _NewConversationSplitButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    final onPrimary = Theme.of(context).colorScheme.onPrimary;
-    return Material(
-      color: palette.accentPrimary,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              key: const ValueKey('new-conversation-button'),
-              onTap: onPressed,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(LucideIcons.squarePen, size: 14, color: onPrimary),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        '新建会话',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: onPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Container(
-            width: 1,
-            height: 18,
-            color: onPrimary.withValues(alpha: 0.2),
-          ),
-          OmniCircleButton.popup(
-            key: const ValueKey('new-conversation-preset-menu'),
-            icon: LucideIcons.chevronDown,
-            tooltip: '选择 Agent 新建会话',
-            size: 30,
-            iconSize: 14,
-            foregroundColor: onPrimary,
-            surfaceOpacity: 0,
-            onOpen: (sourceContext) =>
-                unawaited(_showPresetMenu(sourceContext)),
-          ),
-        ],
+    return DesktopNavigationRow(
+      actionKey: const ValueKey('new-conversation-button'),
+      label: '新建会话',
+      icon: LucideIcons.squarePen,
+      onTap: onPressed,
+      trailing: OmniCircleButton.popup(
+        key: const ValueKey('new-conversation-preset-menu'),
+        icon: LucideIcons.chevronDown,
+        tooltip: '选择 Agent 新建会话',
+        size: 26,
+        iconSize: 14,
+        foregroundColor: palette.textSecondary,
+        surfaceOpacity: 0,
+        onOpen: (ctx) => unawaited(_showPresetMenu(ctx)),
       ),
     );
   }
@@ -934,26 +1047,27 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
           onTap: widget.onToggle,
           borderRadius: BorderRadius.circular(10),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 7, 4, 7),
+            padding: const EdgeInsets.fromLTRB(10, 3, 2, 3),
             child: Row(
               children: [
-                AnimatedRotation(
-                  turns: widget.expanded ? 0 : -0.25,
-                  duration: _kSectionToggleDuration,
-                  curve: Curves.easeInOutCubicEmphasized,
+                AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : _kSectionToggleDuration,
                   child: Icon(
-                    LucideIcons.chevronDown,
-                    size: 14,
-                    color: palette.textTertiary,
+                    _hover
+                        ? (widget.expanded
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronRight)
+                        : (widget.expanded
+                              ? LucideIcons.folderOpen
+                              : LucideIcons.folder),
+                    key: ValueKey((_hover, widget.expanded)),
+                    size: 16,
+                    color: palette.textSecondary,
                   ),
                 ),
-                const SizedBox(width: 2),
-                Icon(
-                  LucideIcons.folder,
-                  size: 14,
-                  color: palette.textSecondary,
-                ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Tooltip(
                     message: project.cwd,
@@ -962,30 +1076,20 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
                         color: palette.textPrimary,
                       ),
                     ),
                   ),
                 ),
-                if (widget.count > 0) ...[
-                  Text(
-                    '${widget.count}',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: palette.textTertiary,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                ],
                 OmniCircleButton(
                   key: ValueKey('project-add-${project.cwd}'),
                   icon: LucideIcons.plus,
                   tooltip: '新建会话',
                   onPressed: widget.onAdd,
-                  size: 22,
-                  iconSize: 13,
+                  size: 26,
+                  iconSize: 14,
                   foregroundColor: palette.textSecondary,
                   surfaceOpacity: 0,
                 ),
@@ -993,8 +1097,8 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   key: ValueKey('project-menu-${project.cwd}'),
                   icon: LucideIcons.ellipsis,
                   tooltip: '项目菜单',
-                  size: 22,
-                  iconSize: 13,
+                  size: 26,
+                  iconSize: 14,
                   foregroundColor: palette.textSecondary,
                   surfaceOpacity: 0,
                   onOpen: (sourceContext) =>
@@ -1206,6 +1310,7 @@ class _ConversationRowState extends State<_ConversationRow> {
               conversation: widget.conversation,
               avatarColorIndex: widget.avatarColorIndex,
               title: _title,
+              compact: true,
               isExecuting: widget.busy,
             ),
           ),
@@ -1367,62 +1472,85 @@ class _ConversationRowState extends State<_ConversationRow> {
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    final bg = widget.selected
-        ? palette.accentPrimary.withValues(alpha: 0.08)
-        : (_hover
-              ? palette.textPrimary.withValues(alpha: 0.04)
-              : Colors.transparent);
     final status = _buildTrailingStatus(context, palette);
+    final updated = widget.conversation.updatedDate.toLocal();
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final timestamp = DateUtils.isSameDay(updated, now)
+        ? '${two(updated.hour)}:${two(updated.minute)}'
+        : '${updated.month}/${updated.day}';
+    const radius = BorderRadius.all(Radius.circular(8));
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (details) =>
-            unawaited(_openContextMenu(details.globalPosition)),
+        onSecondaryTapUp: (event) =>
+            unawaited(_openContextMenu(event.globalPosition)),
         child: Opacity(
           opacity: _contextMenuOpen ? 0 : 1,
-          child: Material(
-            color: bg,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(12),
-              splashColor: palette.accentPrimary.withValues(alpha: 0.08),
-              highlightColor: palette.accentPrimary.withValues(alpha: 0.04),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          HomeConversationTileContent(
-                            conversation: widget.conversation,
-                            avatarColorIndex: widget.avatarColorIndex,
-                            title: _title,
-                            titleWidget: _renaming
-                                ? _buildRenameField(context, palette)
-                                : Text(
-                                    _title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                            badge: status,
-                            isExecuting: widget.busy,
-                          ),
-                          Positioned(
-                            top: 0,
-                            bottom: 0,
-                            right: 0,
-                            child: Center(
-                              child: _buildMoreButton(context, palette),
+          child: Semantics(
+            selected: widget.selected,
+            child: Material(
+              color: widget.selected
+                  ? palette.textPrimary.withValues(
+                      alpha: context.isDarkTheme ? 0.085 : 0.07,
+                    )
+                  : Colors.transparent,
+              animationDuration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              borderRadius: radius,
+              child: InkWell(
+                onTap: widget.onTap,
+                borderRadius: radius,
+                hoverColor: palette.textPrimary.withValues(alpha: .045),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 23, right: 9),
+                  child: HomeConversationTileContent(
+                    compact: true,
+                    conversation: widget.conversation,
+                    avatarColorIndex: widget.avatarColorIndex,
+                    title: _title,
+                    titleWidget: _renaming
+                        ? _buildRenameField(context, palette)
+                        : Text(
+                            _title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: widget.selected
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    isExecuting: widget.busy,
+                    badge: status,
+                    trailing: _renaming
+                        ? null
+                        : SizedBox(
+                            width: 34,
+                            height: 28,
+                            child: Stack(
+                              alignment: Alignment.centerRight,
+                              children: [
+                                if (!_hover)
+                                  Text(
+                                    timestamp,
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                      fontSize: 11,
+                                      color: palette.textTertiary,
+                                    ),
+                                  ),
+                                _buildMoreButton(context, palette),
+                              ],
+                            ),
+                          ),
+                  ),
                 ),
               ),
             ),

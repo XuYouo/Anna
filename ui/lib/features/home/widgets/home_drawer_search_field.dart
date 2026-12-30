@@ -11,6 +11,8 @@ class HomeDrawerSearchField extends StatelessWidget {
     required this.isSearching,
     required this.textColor,
     this.hintText,
+    this.compact = false,
+    this.suffix,
   });
 
   final TextEditingController controller;
@@ -18,6 +20,8 @@ class HomeDrawerSearchField extends StatelessWidget {
   final bool isSearching;
   final Color textColor;
   final String? hintText;
+  final bool compact;
+  final Widget? suffix;
 
   bool get _hasQuery => controller.text.trim().isNotEmpty;
 
@@ -43,13 +47,14 @@ class HomeDrawerSearchField extends StatelessWidget {
         ? palette.accentPrimary.withValues(alpha: 0.65)
         : palette.borderSubtle.withValues(alpha: isDark ? 0.65 : 0.85);
 
+    final height = compact ? 32.0 : 38.0;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      height: 38,
+      height: height,
       decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(12),
+        color: compact && !hasFocus ? Colors.transparent : backgroundColor,
+        borderRadius: BorderRadius.circular(compact ? 9 : 12),
         border: Border.all(color: borderColor, width: hasFocus ? 1.1 : 0.75),
       ),
       child: TextField(
@@ -57,6 +62,7 @@ class HomeDrawerSearchField extends StatelessWidget {
         focusNode: focusNode,
         onTapOutside: (_) => focusNode.unfocus(),
         textInputAction: TextInputAction.search,
+        textAlignVertical: compact ? TextAlignVertical.center : null,
         style: TextStyle(
           fontSize: 13,
           color: textColor,
@@ -79,16 +85,22 @@ class HomeDrawerSearchField extends StatelessWidget {
           focusedErrorBorder: InputBorder.none,
           filled: false,
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-          prefixIconConstraints: const BoxConstraints(
-            minWidth: 36,
-            minHeight: 38,
+          contentPadding: compact
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(vertical: 10),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: compact ? 34 : 36,
+            minHeight: height,
           ),
-          suffixIconConstraints: const BoxConstraints(
+          suffixIconConstraints: BoxConstraints(
             minWidth: 34,
-            minHeight: 38,
+            minHeight: height,
           ),
-          prefixIcon: Icon(LucideIcons.search, size: 18, color: iconColor),
+          prefixIcon: Icon(
+            LucideIcons.search,
+            size: compact ? 15 : 18,
+            color: iconColor,
+          ),
           suffixIcon: isSearching
               ? Padding(
                   padding: const EdgeInsets.all(10),
@@ -108,6 +120,7 @@ class HomeDrawerSearchField extends StatelessWidget {
                   key: const ValueKey('home-search-clear'),
                   tooltip: context.l10n.homeDrawerClearSearch,
                   splashRadius: 16,
+                  padding: compact ? EdgeInsets.zero : null,
                   onPressed: controller.clear,
                   icon: Icon(
                     LucideIcons.x,
@@ -115,7 +128,7 @@ class HomeDrawerSearchField extends StatelessWidget {
                     color: palette.textSecondary,
                   ),
                 )
-              : null,
+              : suffix,
         ),
       ),
     );

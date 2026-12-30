@@ -157,6 +157,57 @@ class AgentEventReducer {
     return result;
   }
 
+  /// An explicit import of an empty conversation may use native session
+  /// items even when the agent does not expose a turn identity. Never use
+  /// content, timing or order as a substitute for a missing message ID.
+  void importAcpHistory({
+    required ChatConversationRuntimeState runtime,
+    required String sessionId,
+    required List<Map<String, dynamic>> updates,
+  }) {
+    if (sessionId.isEmpty ||
+        runtime.messages.isNotEmpty ||
+        runtime.isAiResponding)
+      return;
+    final items = <(int, String), StringBuffer>{};
+    for (final update in updates) {
+      final role = switch (update['sessionUpdate']) {
+        'user_message_chunk' => 1,
+        'agent_message_chunk' => 2,
+        _ => null,
+      };
+      final id = _firstString([update['messageId'], update['message_id']]);
+      final block = _asStringMap(update['content']);
+      if (role == null ||
+          id == null ||
+          block?['type'] != 'text' ||
+          block?['text'] is! String)
+        continue;
+      items.putIfAbsent((role, id), StringBuffer.new).write(block!['text']);
+    }
+    final messages = <ChatMessageModel>[];
+    for (final entry in items.entries) {
+      if (entry.value.isEmpty) continue;
+      final (role, messageId) = entry.key;
+      final id = 'history:${jsonEncode([sessionId, role, messageId])}';
+      messages.add(
+        ChatMessageModel(
+          id: id,
+          user: role,
+          type: 1,
+          content: {
+            'id': id,
+            'text': entry.value.toString(),
+            'messageId': messageId,
+            'sessionId': sessionId,
+          },
+        ),
+      );
+    }
+    if (messages.isNotEmpty)
+      runtime.messages.replaceAllMessages(messages.reversed.toList());
+  }
+
   AgentReduceResult _reduceNormalized({
     required ChatConversationRuntimeState runtime,
     required Map<String, dynamic> event,
@@ -828,7 +879,20 @@ class AgentEventReducer {
             ? delta
             : (runtime.currentAcpUserMessages[entryId] ?? '') + delta;
         runtime.currentAcpUserMessages[entryId] = text;
-        final messageId = '$entryId-agent-user';
+        final requestId = isSteering
+            ? _string(params['steeringRequestId'])
+            : null;
+        final acknowledged = requestId == null || requestId.isEmpty
+            ? null
+            : runtime.messages
+                  .where(
+                    (m) =>
+                        m.user == 1 &&
+                        m.streamMeta?['steeringRequestId'] == requestId &&
+                        m.streamMeta?['sessionId'] == sessionId,
+                  )
+                  .firstOrNull;
+        final messageId = acknowledged?.id ?? '$entryId-agent-user';
 
         // ChatPage inserts the user bubble before opening ACP. Live ACP user
         // echoes must converge on that bubble, not create a second one. The
@@ -4206,7 +4270,7 @@ class AgentEventReducer {
       if (cardData == null ||
           (cardData['type'] != 'agent_tool_summary' &&
               cardData['type'] != kAgentRequestCardType) ||
-          !_cardBelongsToTask(cardData!, normalizedTaskId)) {
+          !_cardBelongsToTask(cardData, normalizedTaskId)) {
         continue;
       }
       final cardToolCallId = _string(cardData['toolCallId'])?.trim();
@@ -5499,7 +5563,7 @@ Map<String, dynamic> _projectAcpToolCall(
     'toolCallId': update['toolCallId'],
     if (sessionId != null) 'sessionId': sessionId,
     if (turnId != null) 'turnId': turnId,
-    if (projectedType != null) 'type': projectedType,
+    'type': projectedType,
     'title': update['title'],
     if (update['title'] != null) 'toolTitle': update['title'],
     'status': update['status'],

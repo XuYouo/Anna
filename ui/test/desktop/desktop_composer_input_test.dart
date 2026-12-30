@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,6 +59,8 @@ void main() {
     bool sending = false,
     VoidCallback? onSend,
     VoidCallback? onCancel,
+    VoidCallback? onSteer,
+    bool preferSteer = false,
     bool sendWithEnter = true,
     ValueChanged<AgentCliPreset>? onPresetChanged,
     ValueChanged<String>? onModelChanged,
@@ -65,6 +69,9 @@ void main() {
     VoidCallback? onOpenWorkspace,
     VoidCallback? onDispatch,
     FocusNode? externalFocusNode,
+    List<Map<String, dynamic>> commands = const [],
+    String cwd = '/work/app',
+    ValueChanged<String>? onMention,
   }) {
     return DesktopComposer(
       key: key,
@@ -78,6 +85,9 @@ void main() {
       sending: sending,
       onSend: onSend ?? () {},
       onCancel: onCancel ?? () {},
+      onSteer: onSteer,
+      preferSteer: preferSteer,
+      queueEnabled: true,
       sendWithEnter: sendWithEnter,
       presets: kDefaultAgentCliPresets,
       presetId: 'claude-code',
@@ -93,9 +103,70 @@ void main() {
       workspaceOpen: false,
       onDispatch: onDispatch,
       externalFocusNode: externalFocusNode,
-      cwd: '/work/app',
+      cwd: cwd,
+      commands: commands,
+      onMention: onMention,
     );
   }
+
+  testWidgets('运行中按偏好选择排队或即时补充，另一快捷键反转一次，附件和命令只排队', (tester) async {
+    final actions = <String>[];
+    for (final enter in [true, false]) {
+      for (final steering in [true, false]) {
+        await tester.pumpWidget(
+          wrap(
+            buildComposer(
+              busy: true,
+              sendWithEnter: enter,
+              preferSteer: steering,
+              onSend: () => actions.add('queue'),
+              onSteer: () => actions.add('steer'),
+            ),
+          ),
+        );
+        final field = find.byKey(const ValueKey('desktop-composer-field'));
+        await tester.enterText(field, '新要求');
+        await tester.pump();
+        Future<void> key(bool opposite) async {
+          final meta = opposite || !enter;
+          final shift = opposite && !enter;
+          if (meta) await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          if (shift) {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          if (meta) await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump();
+        }
+
+        await key(false);
+        await key(true);
+        expect(actions, steering ? ['steer', 'queue'] : ['queue', 'steer']);
+        actions.clear();
+        await tester.enterText(field, '/review path');
+        await tester.pump();
+        await key(false);
+        await key(true);
+        expect(actions, ['queue', 'queue']);
+        actions.clear();
+      }
+    }
+    await tester.pumpWidget(
+      wrap(
+        buildComposer(
+          busy: true,
+          preferSteer: true,
+          attachments: [DesktopAttachment.fromPath('/tmp/image.png')],
+          onSend: () => actions.add('queue'),
+          onSteer: () => actions.add('steer'),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField).first, '检查附件');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(actions, ['queue']);
+  });
 
   Future<void> pumpComposer(
     WidgetTester tester, {
@@ -152,9 +223,124 @@ void main() {
     );
   }
 
-  testWidgets('桌面紧凑输入卡复用共享 ChatComposerSurface 与紧凑桌面按钮比例', (
-    tester,
-  ) async {
+  testWidgets('技能在正文中按原名补全，列表等长时也跟随智能体刷新', (tester) async {
+    var draft = '';
+    Widget composer(String skill) => wrap(
+      buildComposer(
+        initialDraft: draft,
+        commands: [
+          {'name': skill, 'description': '检查完整性'},
+          {'name': 'review'},
+        ],
+        onDraftChanged: (v) => draft = v,
+      ),
+    );
+    await tester.pumpWidget(composer(r'$check'));
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    await tester.enterText(field, r'先用 $ch');
+    await tester.pumpAndSettle();
+    expect(find.text(r'$check'), findsOneWidget);
+    expect(find.text('/review'), findsNothing);
+    await tester.pumpWidget(composer(r'$change'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$check'), findsNothing);
+    expect(find.text(r'$change'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(draft, r'先用 $change ');
+    await tester.enterText(field, r'/$');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('composer-suggestions')), findsNothing);
+  });
+
+  testWidgets('斜杠提示包含 Agent 命令，Tab 补全，方向键切换，Esc 关闭，中文输入不触发发送', (tester) async {
+    var draft = '';
+    var submitted = 0;
+    await tester.pumpWidget(
+      wrap(
+        buildComposer(
+          commands: const [
+            {'name': 'review', 'description': '检查当前改动'},
+          ],
+          onDraftChanged: (s) => draft = s,
+          onSend: () => submitted++,
+        ),
+      ),
+    );
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    await tester.enterText(field, '/re');
+    await tester.pumpAndSettle();
+    expect(find.text('/review'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(draft, '/review ');
+    expect(submitted, 0);
+    await tester.enterText(field, '/c');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(draft, '/context ');
+    expect(submitted, 0);
+    await tester.enterText(field, '/co');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('composer-suggestions')), findsNothing);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '/co',
+        selection: TextSelection.collapsed(offset: 3),
+        composing: TextRange(start: 1, end: 3),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(submitted, 0);
+    await tester.enterText(field, '/compact');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(submitted, 1);
+  });
+
+  testWidgets('@ 引用真实项目文件，保留正文，切换会话取消旧查找', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('omni_completion_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    File('${temp.path}/guide.md').writeAsStringSync('notes');
+    var draft = '';
+    final attached = <String>[];
+    Widget body(String id) => wrap(
+      buildComposer(
+        conversationId: id,
+        cwd: temp.path,
+        onDraftChanged: (text) => draft = text,
+        onMention: attached.add,
+      ),
+    );
+    await tester.pumpWidget(body('one'));
+    final field = find.byKey(const ValueKey('desktop-composer-field'));
+    await tester.enterText(field, '请读 @gui');
+    await tester.pump(const Duration(milliseconds: 120));
+    for (var i = 0; i < 30 && find.text('guide.md').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('composer-suggestions')), findsOneWidget);
+    await tester.tap(find.text('guide.md').first);
+    await tester.pumpAndSettle();
+    expect(draft, '请读 ');
+    expect(attached.single, '${temp.resolveSymbolicLinksSync()}/guide.md');
+    await tester.enterText(field, '@guide');
+    await tester.pumpWidget(body('other'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('composer-suggestions')), findsNothing);
+    expect(attached, hasLength(1));
+  });
+
+  testWidgets('桌面紧凑输入卡复用共享 ChatComposerSurface 与紧凑桌面按钮比例', (tester) async {
     await pumpComposer(tester);
     await tester.pumpAndSettle();
 

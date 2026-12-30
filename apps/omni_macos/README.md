@@ -1,20 +1,21 @@
 # OmniBot macOS 宿主 (`apps/omni_macos`)
 
-独立 Flutter macOS 应用，通过 path dependency 复用 `../../ui`（包名 `ui`），不修改 `ui`，也不影响 Android 构建。
+独立 Flutter macOS 宿主通过 path dependency 复用 `../../ui`（包名 `ui`）。桌面工作台位于 `ui/lib/desktop/`，复用手机和平板的消息、输入、菜单与导航组件。参阅 [Mac 工作台使用指南](../../docs/macos-workbench.zh-CN.md)。
 
 ## 基本信息
 
 - Dart 入口：`lib/main.dart`，调用 `package:ui/desktop/desktop_app.dart` 的 `runOmniDesktop()`。
 - 应用名称：`OmniBot`（`PRODUCT_NAME`、`CFBundleName`、`CFBundleDisplayName`、窗口标题）。
 - Bundle Identifier：`com.omnimind.omnibot.macos`（`macos/Runner/Configs/AppInfo.xcconfig`）。
-- 最低系统版本：macOS 12.0（`MACOSX_DEPLOYMENT_TARGET`）。
+- 最低系统版本为 macOS 13.0，和终端库、[Go 1.27 的最低要求](https://go.dev/doc/go1.27#darwin) 一致。
 - 窗口尺寸：最小内容尺寸 `960x640`，默认内容尺寸 `1280x800`（`macos/Runner/MainFlutterWindow.swift`，带 frame 持久化与屏幕边界保护）。
 - 品牌图标：`macos/Runner/Assets.xcassets/AppIcon.appiconset`。
 
 ## 构建环境
 
 - Flutter 3.50.1+ / Dart 3.13+（`ui` 要求 `flutter: ">=3.50.1"`、`sdk: ^3.13.0`）。系统 PATH 中的旧版 Flutter 不可直接使用，请用 `FLUTTER_BIN` 指定。
-- Xcode（支持 SwiftPM 插件集成）、Go（编译 sidecar）。
+- 构建机需要支持 SwiftPM 的 Xcode。网络组件的 Go 版本见 [go.mod](../../tools/omni-tailnet/go.mod)。
+- 构建机需安装 Node.js 22.19.0 或以上版本及 npm。首次构建会下载锁文件中的依赖，后续构建复用 `build/agent-cache/`。用户机器上的 Node 查找和下载由应用在运行时处理。
 
 Flutter SDK 查找顺序（`scripts/build.sh`）：`FLUTTER_BIN` 环境变量 -> 本目录或仓库根目录 `local.properties` 的 `flutter.sdk` -> `$HOME/.local/share/flutter/bin/flutter` -> PATH 中的 `flutter`。
 
@@ -55,6 +56,34 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 
 离线环境下 `flutter pub get` 可加 `--offline`（需依赖已在本地 pub 缓存中）。
 
+## ACP 与本地运行环境
+
+`scripts/embed_agents.sh` 根据 `agents/package-lock.json` 和 `../../tools/pi-acp/package-lock.json` 准备 ACP 适配器。脚本通过 `npm ci --ignore-scripts` 安装，直接编译已有的共享 TypeScript 入口，移除开发依赖，将包、启动器和许可文件放在 `Contents/Resources/agents/`。发布包不含 Node 二进制。`scripts/build.sh` 检查启动器、许可文件、锁文件、程序入口和内置智能体健康状态。
+
+- `DesktopNodeRuntime` 在需要启动内置 Node 适配器时检查本机程序和私有缓存。缺少兼容版本时，按架构下载已锁定版本，校验压缩包和解压出的程序。升级版本时同步更新两种架构的大小、两项摘要和下载集成测试。
+- `ProviderKeychain.swift` 为模型密钥提供钥匙串读写。桌面和手机桥接使用同一个模型启动服务。`lib/desktop_pty.dart` 注入 macOS 终端后端，原生 PTY 库只由本宿主依赖。
+- 内置 Codex 与 Claude Code 适配器使用用户本机 CLI。常规 ACP 配置使用 Dart 客户端通过标准输入输出通信。依赖版本和协议设计见 [第三方说明](../../docs/third-party/desktop-references.md)。
+
+## 验证
+
+构建脚本会检查主程序、内嵌框架和网络组件的芯片架构及最低系统版本。可用 `bash scripts/verify_macos_binaries.sh /path/to/OmniBot.app` 复查解压后的应用。
+
+在 `apps/omni_macos` 中构建 Release 后运行以下命令。跨进程用例连接回环模型服务，并在独立临时目录中运行已安装的 CLI。
+
+```bash
+export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
+"$FLUTTER_BIN" test --no-pub test/desktop_pty_test.dart
+export OMNI_DESKTOP_ADAPTERS_DIR="$PWD/build/macos/Build/Products/Release/OmniBot.app/Contents/Resources/agents/bin"
+export OMNI_DESKTOP_PI_BIN="$OMNI_DESKTOP_ADAPTERS_DIR/omnibot-pi-acp"
+cd ../../ui
+"$FLUTTER_BIN" pub get
+"$FLUTTER_BIN" test --no-pub test/desktop
+```
+
+安装了对应程序时，可额外启用 `OMNI_DESKTOP_OPENCODE_E2E=1`。`OMNI_NODE_DOWNLOAD_E2E=1` 和 `OMNI_REGISTRY_E2E=1` 启用需要网络的下载和安装验证。如本机已启动支持 `GET /v1/models` 和流式 `POST /v1/chat/completions` 的免密推理服务，可在上述测试命令前加 `OMNI_DESKTOP_LOCAL_INFERENCE_PORT=端口号`。测试只访问该端口的 `127.0.0.1`，选列表第一个模型，先发送四位数字，再重建控制器与进程并检查第二轮是否能回忆该数字。测试用上下文为 16384，输出上限为 256。
+
+双节点桥接验收从 `tools/omni-tailnet` 单独运行，见使用指南。
+
 ## Sidecar、许可证与签名
 
 `macos/Runner.xcodeproj` 的 Runner target 在 `macos_assemble.sh embed` 后执行 `scripts/embed_omni_tailnet.sh`：
@@ -75,4 +104,4 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 
 ## `ui` 模块资源与插件处理
 
-`ui` 作为 path dependency 时，Flutter 默认把其资源打包到 `flutter_assets/packages/ui/...`，而 `ui` 内部按 `assets/...` 与 `shaders/...` 无前缀路径加载。本工程通过目录内的 `assets -> ../../ui/assets`、`shaders -> ../../ui/shaders` 符号链接（`scripts/prepare_resources.sh` 自动维护）在宿主 `pubspec.yaml` 中声明同名根级 `assets:` 与 `shaders:`，由 Flutter 官方打包器生成根级资源、编译后 shader 及对应 `AssetManifest` 条目。macOS 插件（当前 11 个原生插件）由 Flutter 3.50.1 通过 SwiftPM 集成并自动注册，插件资源 bundle 由 Xcode 放入 `Contents/Resources/`。
+`ui` 作为 path dependency 时，Flutter 默认把其资源打包到 `flutter_assets/packages/ui/...`，而 `ui` 内部按 `assets/...` 与 `shaders/...` 无前缀路径加载。本工程通过目录内的 `assets -> ../../ui/assets`、`shaders -> ../../ui/shaders` 符号链接（`scripts/prepare_resources.sh` 自动维护）在宿主 `pubspec.yaml` 中声明同名根级 `assets:` 与 `shaders:`，由 Flutter 官方打包器生成根级资源、编译后 shader 及对应 `AssetManifest` 条目。macOS 插件由 Flutter 通过 SwiftPM 集成并自动注册，插件资源 bundle 由 Xcode 放入 `Contents/Resources/`。

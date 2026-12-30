@@ -1,11 +1,22 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_controller.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
+import 'package:ui/desktop/conversations/thread_controls.dart';
+import 'package:ui/desktop/providers/provider_page.dart';
+import 'package:ui/desktop/shell/desktop_settings_page.dart';
+import 'package:ui/desktop/schedule/schedule_page.dart';
+import 'package:ui/desktop/schedule/desktop_schedule.dart';
+import 'package:ui/desktop/shell/workbench_sheet.dart';
+import 'package:ui/desktop/shell/desktop_message_actions.dart';
+import 'package:ui/desktop/shell/question_sheet.dart';
+import 'package:ui/desktop/workspace/interactive_terminal.dart';
+import 'package:ui/features/home/pages/chat/widgets/acp_config_button.dart';
+import 'package:ui/widgets/settings_ui.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/bridge/phone_bridge.dart';
@@ -15,8 +26,13 @@ import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/shell/desktop_message_item.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
+import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
+import 'package:ui/desktop/workspace/workspace_review_view.dart';
+import 'package:ui/desktop/workspace/workspace_git.dart'
+    show WorkspaceTurnReviews;
+import 'package:ui/widgets/navigation/page_route.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_tablet_layout.dart';
@@ -26,6 +42,8 @@ import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/widgets/omni_header_body.dart';
+
+part 'workbench_actions.dart';
 
 typedef ShowDispatchDialogFn = Future<List<DispatchTarget>?> Function(
   BuildContext context, {
@@ -54,6 +72,18 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     with ChatTabletLayout<DesktopWorkbenchPage> {
   final ScrollController _messageScrollController = ScrollController();
   final FocusNode _composerFocusNode = FocusNode();
+  final _sideKey = GlobalKey<DesktopComposerState>();
+  final _sideScroll = ScrollController();
+  final _sideFocus = FocusNode();
+  final _terminals = DesktopTerminalPool();
+  final _workspaceTab = ValueNotifier<int>(0);
+
+  void _showPaneIndex(int index) {
+    if (mounted && !_isWorkspaceViewport()) {
+      setState(() => _narrowPaneIndex = index);
+    }
+  }
+
   final FocusNode _workbenchFocusNode = FocusNode();
   final GlobalKey<DesktopComposerState> _composerKey =
       GlobalKey<DesktopComposerState>();
@@ -64,6 +94,84 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   String _homeDraft = '';
   bool _homeActionInFlight = false;
   int _narrowPaneIndex = 1;
+  bool _schedulesOpen = false;
+  bool _schedulesVisited = false;
+  final _scheduleKey = GlobalKey<DesktopSchedulePageState>();
+
+  void _showChatPane() {
+    if (!mounted) return;
+    if (_scheduleKey.currentState?.hasProposal == true) {
+      _scheduleKey.currentState!.finish(false);
+      return;
+    }
+    setState(() {
+      _schedulesOpen = false;
+      _narrowPaneIndex = 1;
+    });
+    _syncPanesFromController();
+  }
+
+  void _showSchedulePane() {
+    if (!mounted) return;
+    if (_schedulesOpen) {
+      _scheduleKey.currentState?.back();
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _schedulesVisited = true;
+      _schedulesOpen = true;
+      _narrowPaneIndex = 1;
+    });
+    _syncPanesFromController();
+    _workbenchFocusNode.requestFocus();
+  }
+
+  Future<bool> _proposeSchedule(
+    String id,
+    String prompt, {
+    String? title,
+    DesktopTiming? timing,
+  }) async {
+    if (!mounted || _scheduleKey.currentState?.editing == true) return false;
+    if (!_schedulesOpen) _showSchedulePane();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_schedulesOpen) return false;
+    return await _scheduleKey.currentState?.propose(
+          id,
+          prompt,
+          title: title,
+          timing: timing,
+        ) ??
+        false;
+  }
+
+  Widget _mainDestination(Widget chat, {required bool leftHidden}) {
+    return IndexedStack(
+      index: _schedulesOpen ? 1 : 0,
+      sizing: StackFit.expand,
+      children: [
+        ExcludeFocus(
+          excluding: _schedulesOpen,
+          child: TickerMode(enabled: !_schedulesOpen, child: chat),
+        ),
+        if (_schedulesVisited)
+          ExcludeFocus(
+            excluding: !_schedulesOpen,
+            child: TickerMode(
+              enabled: _schedulesOpen,
+              child: DesktopSchedulePage(
+                key: _scheduleKey,
+                controller: controller,
+                onBack: _showChatPane,
+                onShowSidebar: leftHidden ? _toggleLeftPaneUser : null,
+                onOpenConversation: _selectMain,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 
   DesktopWorkbenchController get controller => widget.controller;
 
@@ -75,22 +183,68 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         controller.workspacePanelOpen &&
         controller.selectedConversation != null;
     try {
-      loadHdPadPanePreferences();
+      loadHdPadPanePreferences(defaultRightWidth: 360);
     } catch (_) {}
     controller.onNotice = _showSnack;
+    controller.confirmAgentAction = (parent, title, details) async {
+      if (!mounted) return false;
+      final name = controller.recordById(parent)?.title ?? '会话';
+      return confirmWorkbenchAction(
+        context,
+        title: title,
+        message: '来自「$name」\n\n$details',
+        action: '批准',
+      );
+    };
+    controller.proposeSchedule = (id, prompt, timing, title) async {
+      if (!mounted) return false;
+      return _proposeSchedule(id, prompt, title: title, timing: timing);
+    };
     controller.addListener(_handleControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncPanesFromController(initial: true);
     });
   }
 
+  bool? _wideLayout;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final width =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.viewPaddingOf(context).horizontal;
+    final wide = width >= HdPadPaneLayoutResolver.threePaneMinWidth;
+    if (_wideLayout != null && wide != _wideLayout) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        // Keep a side conversation reachable. Files can be reopened from the
+        // header when a resize leaves room for only two panes.
+        if (!wide &&
+            !_schedulesOpen &&
+            !controller.sidebarCollapsed &&
+            controller.workspacePanelOpen &&
+            controller.sideConversation == null) {
+          controller.setWorkspacePanelOpen(false);
+        }
+        _syncPanesFromController(initial: true);
+      });
+    }
+    _wideLayout = wide;
+  }
+
   @override
   void dispose() {
-    if (identical(controller.onNotice, _showSnack)) {
+    if (controller.onNotice == _showSnack) {
       controller.onNotice = null;
     }
+    controller.confirmAgentAction = null;
+    controller.proposeSchedule = null;
     controller.removeListener(_handleControllerChanged);
     _messageScrollController.dispose();
+    _sideFocus.dispose();
+    _sideScroll.dispose();
+    _terminals.dispose();
+    _workspaceTab.dispose();
     _workbenchFocusNode.dispose();
     _composerFocusNode.dispose();
     super.dispose();
@@ -118,22 +272,26 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         MediaQuery.sizeOf(context).width -
         MediaQuery.viewPaddingOf(context).horizontal;
 
-    if (initial || controller.sidebarCollapsed != _lastSyncedSidebarCollapsed) {
-      _lastSyncedSidebarCollapsed = controller.sidebarCollapsed;
-      final isCollapsed =
-          currentPadLayout(availableWidth: paneWidth).leftWidth == 0;
-      if (controller.sidebarCollapsed != isCollapsed) {
-        toggleHdPadLeftPaneCollapsed();
-      }
-    }
-
     final wantWorkspaceOpen =
+        !_schedulesOpen &&
         controller.workspacePanelOpen &&
         controller.selectedConversation != null;
-    if (initial || wantWorkspaceOpen != _lastSyncedWorkspaceOpen) {
+    final workspaceChanged = wantWorkspaceOpen != _lastSyncedWorkspaceOpen;
+    if (initial ||
+        workspaceChanged ||
+        controller.sidebarCollapsed != _lastSyncedSidebarCollapsed) {
+      _lastSyncedSidebarCollapsed = controller.sidebarCollapsed;
       _lastSyncedWorkspaceOpen = wantWorkspaceOpen;
-      final isOpen = currentPadLayout(availableWidth: paneWidth).rightWidth > 0;
-      if (wantWorkspaceOpen != isOpen) {
+      final collapseLeft =
+          controller.sidebarCollapsed ||
+          (wantWorkspaceOpen &&
+              paneWidth < HdPadPaneLayoutResolver.threePaneMinWidth);
+      if (collapseLeft !=
+          (currentPadLayout(availableWidth: paneWidth).leftWidth == 0)) {
+        toggleHdPadLeftPaneCollapsed();
+      }
+      if (wantWorkspaceOpen !=
+          (currentPadLayout(availableWidth: paneWidth).rightWidth > 0)) {
         toggleHdPadRightPaneCollapsed();
       }
     }
@@ -189,7 +347,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (controller.sidebarCollapsed != leftCollapsed) {
       controller.setSidebarCollapsed(leftCollapsed);
     }
-    if (controller.workspacePanelOpen != rightOpen) {
+    if (!_schedulesOpen && controller.workspacePanelOpen != rightOpen) {
       controller.setWorkspacePanelOpen(rightOpen);
     }
   }
@@ -214,8 +372,26 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isMetaPressed) {
       switch (event.logicalKey) {
+        case LogicalKeyboardKey.keyL:
+          if (keyboard.isShiftPressed &&
+              controller.selectedConversationId != null) {
+            unawaited(_newRelated(controller.selectedConversationId!));
+            return KeyEventResult.handled;
+          }
+          break;
+        case LogicalKeyboardKey.backquote:
+          _presentWorkspace(2);
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.keyG:
+          if (keyboard.isShiftPressed) {
+            _presentWorkspace(1);
+            return KeyEventResult.handled;
+          }
+          break;
         case LogicalKeyboardKey.keyN:
-          unawaited(_createConversationFlow());
+          unawaited(
+            keyboard.isShiftPressed ? _scratch() : _createConversationFlow(),
+          );
           return KeyEventResult.handled;
         case LogicalKeyboardKey.keyO:
           unawaited(_openDirectoryFlow());
@@ -232,11 +408,18 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       }
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      final selected = controller.selectedConversation;
+      if (_schedulesOpen) {
+        _scheduleKey.currentState?.back();
+        return KeyEventResult.handled;
+      }
+      final selected = _sideFocus.hasFocus
+          ? controller.sideConversation
+          : controller.selectedConversation;
       final session = selected == null
           ? null
           : controller.runtime.lookup(selected.id);
-      if (selected != null && session != null && session.busy) {
+      if (selected != null &&
+          (session?.busy == true || controller.isSending(selected.id))) {
         unawaited(controller.cancel(selected.id));
         return KeyEventResult.handled;
       }
@@ -247,7 +430,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   Future<void> _createConversationFlow() async {
     final id = await controller.createConversation(startSession: true);
     if (id != null && mounted) {
-      setState(() => _narrowPaneIndex = 1);
+      _showChatPane();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _composerFocusNode.requestFocus();
       });
@@ -261,7 +444,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     );
     if (id != null && mounted) {
       controller.setDefaultPreset(preset.id);
-      setState(() => _narrowPaneIndex = 1);
+      _showChatPane();
     }
   }
 
@@ -277,7 +460,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         _adoptHomeDraft(id);
         unawaited(controller.ensureSessionOpen(id));
       }
-      setState(() => _narrowPaneIndex = 1);
+      _showChatPane();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _composerFocusNode.requestFocus();
       });
@@ -308,11 +491,14 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       if (id == null || !mounted) return;
       _homeDraft = '';
       controller.setDraft(id, text, notify: false);
-      setState(() => _narrowPaneIndex = 1);
-      final ok = await controller.sendMessage(id, text);
+      _showChatPane();
+      _homeActionInFlight = false;
+      final ok = await controller.submitComposer(id, text);
       if (!ok) {
         _showSnack('消息未发出，草稿已保留在会话中');
-      } else if (mounted) {
+      } else if (mounted &&
+          controller.selectedConversationId == id &&
+          !_sideFocus.hasFocus) {
         _composerFocusNode.requestFocus();
       }
     } catch (error) {
@@ -320,6 +506,67 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     } finally {
       _homeActionInFlight = false;
       if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _receiveFiles(
+    String? conversationId,
+    List<String> paths, {
+    bool side = false,
+  }) async {
+    if (paths.isEmpty || _homeActionInFlight) return;
+    final home = conversationId == null;
+    if (home) setState(() => _homeActionInFlight = true);
+    try {
+      final attachments = <DesktopAttachment>[];
+      String? project;
+      for (final path in paths.toSet()) {
+        final stat = await FileStat.stat(path);
+        if (stat.type == FileSystemEntityType.directory) {
+          if (home && project == null) {
+            project = path;
+          } else {
+            attachments.add(
+              DesktopAttachment(
+                name: desktopFileName(path),
+                path: path,
+                kind: DesktopAttachmentKind.directory,
+              ),
+            );
+          }
+        } else if (stat.type == FileSystemEntityType.file) {
+          attachments.add(DesktopAttachment.fromPath(path, size: stat.size));
+        }
+      }
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      if (attachments.isEmpty && project == null) {
+        _showSnack('未找到可用的本地文件');
+        return;
+      }
+      var id = conversationId;
+      if (id == null) {
+        if (controller.selectedConversation != null) return;
+        id = project == null
+            ? await controller.startScratch(draft: _homeDraft)
+            : await controller.createConversation(
+                cwd: project,
+                initialDraft: _homeDraft,
+              );
+        if (!mounted || id == null) return;
+        _homeDraft = '';
+      }
+      if (controller.recordById(id)?.archived != false) return;
+      controller.addAttachmentList(id, attachments);
+      if (!side &&
+          (controller.selectedConversationId != id || _schedulesOpen)) {
+        _showChatPane();
+        controller.selectConversation(id, ensureOpen: false);
+      }
+      _focusThread(id);
+    } catch (error) {
+      if (mounted) _showSnack('无法添加文件，${workbenchError(error)}');
+    } finally {
+      if (mounted && home) setState(() => _homeActionInFlight = false);
     }
   }
 
@@ -338,7 +585,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       if (id == null || !mounted) return;
       _adoptHomeDraft(id);
       unawaited(controller.ensureSessionOpen(id));
-      setState(() => _narrowPaneIndex = 1);
+      _showChatPane();
       await controller.pickAndAddAttachments(id);
     } catch (error) {
       _showSnack('添加附件失败：$error');
@@ -349,25 +596,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   Future<void> _openSettings() async {
-    final result = await showDesktopSettingsDialog(
-      context,
-      initialPreferences: controller.currentPreferences(),
-      effectivePresets: controller.effectivePresets,
-      customPresets: controller.customPresets,
-      presetOverrides: controller.presetOverrides,
-      onPickExecutable:
-          controller.pickExecutableHandler ??
-          () async {
-            final file = await FilePicker.pickFile(
-              dialogTitle: '选择 Agent 可执行文件',
-            );
-            return file?.path;
-          },
-    );
-    if (result != null && mounted) {
-      await controller.applySettingsResult(result);
-      _showSnack('设置已保存');
-    }
+    await openDesktopSettings(context, controller: controller);
   }
 
   Future<void> _openQuickSearch() async {
@@ -376,9 +605,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       conversations: controller.conversations,
       projects: controller.projects,
       busyIds: controller.busyConversationIds,
+      transcript: controller.findTranscript,
     );
     if (selected != null && mounted) {
-      setState(() => _narrowPaneIndex = 1);
+      _showChatPane();
       controller.selectConversation(selected);
     }
   }
@@ -394,13 +624,35 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       _showSnack('请先打开一个项目目录后再使用手机桥接');
       return;
     }
-    final executable =
-        record?.executable ??
-        controller.presetById(controller.defaultPresetId).executable;
-    final args =
-        record?.args ?? controller.presetById(controller.defaultPresetId).args;
+    final executable = record!.executable;
+    final args = record.args;
+    final profile = controller.providerFor(record.presetId);
+    if (controller.launcherMissing(record)) {
+      _showSnack('请先选择可用的模型提供商');
+      return;
+    }
+    final workbench = controller;
     await showPhoneBridge(
       context,
+      providerId: record.presetId,
+      spawnAgent: profile == null
+          ? (exe, arguments, folder) => startDesktopAgent(
+              exe,
+              arguments,
+              folder,
+              environment: workbench.registryFlagsFor(record),
+            )
+          : (_, _, cwd) {
+              if (workbench.providerFor(profile.id)?.revision !=
+                  profile.revision) {
+                throw StateError('模型配置已更改，请重新配对');
+              }
+              return workbench.providerService.startBridgeAgent(
+                profile,
+                record.modelId,
+                cwd,
+              );
+            },
       bridge: controller.phoneBridge,
       cwd: cwd,
       executable: executable,
@@ -499,6 +751,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       ),
     );
     if (confirmed == true && mounted) {
+      _terminals.closeProject(cwd);
       await controller.removeProject(cwd);
     }
   }
@@ -606,6 +859,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       presets: controller.effectivePresets,
       selectedConversationId: controller.selectedConversationId,
       busyIds: controller.busyConversationIds,
+      queuedIds: controller.queuedConversationIds,
       attentionIds: controller.attentionIds,
       errorIds: controller.errorConversationIds,
       permissionIds: controller.permissionConversationIds,
@@ -613,6 +867,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       themeMode: controller.themeMode,
       runningCount: controller.runningAgentCount,
       phoneBridgeRunning: controller.phoneBridge.running,
+      showingSchedules: _schedulesOpen,
+      scheduleCount: controller.schedules
+          .where((job) => job.enabled || job.pending)
+          .length,
       callbacks: _buildSidebarCallbacks(),
     );
   }
@@ -624,15 +882,14 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           unawaited(_createConversationWithPresetFlow(preset)),
       onNewConversationInProject: (cwd) => unawaited(
         controller.createConversation(cwd: cwd, startSession: true).then((_) {
-          if (mounted) setState(() => _narrowPaneIndex = 1);
+          if (mounted) _showChatPane();
         }),
       ),
       onOpenDirectory: () => unawaited(_openDirectoryFlow()),
       onOpenSearch: () => unawaited(_openQuickSearch()),
+      onDropFiles: (id, paths) => unawaited(_receiveFiles(id, paths)),
       onSelectConversation: (id) {
-        if (_narrowPaneIndex == 0 && !_isWorkspaceViewport()) {
-          setState(() => _narrowPaneIndex = 1);
-        }
+        _showChatPane();
         controller.selectConversation(id);
       },
       onRenameConversation: controller.renameConversation,
@@ -656,6 +913,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       onRemoveProject: (cwd) => unawaited(_confirmRemoveProject(cwd)),
       onToggleSidebar: _toggleLeftPaneUser,
       onOpenSettings: () => unawaited(_openSettings()),
+      onSchedules: _showSchedulePane,
+      onPhoneBridge: () => unawaited(_openPhoneBridgePage()),
       onThemeModeChanged: controller.setThemeMode,
     );
   }
@@ -667,25 +926,28 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     bool rightHidden,
   ) {
     final record = controller.selectedConversation;
-    return ColoredBox(
-      color: context.omniPalette.pageBackground,
-      child: OmniHeaderBody(
-        header: _buildChatHeader(
-          record: record,
-          leftHidden: leftHidden,
-          rightHidden: rightHidden,
-          padHeader: true,
-        ),
-        body: OmniContentWidth(
-          maxWidth: 840,
-          child: _buildChatColumnBody(
+    return _mainDestination(
+      ColoredBox(
+        color: context.omniPalette.pageBackground,
+        child: OmniHeaderBody(
+          header: _buildChatHeader(
             record: record,
-            session: record == null
-                ? null
-                : controller.runtime.lookup(record.id),
+            leftHidden: leftHidden,
+            rightHidden: rightHidden,
+            padHeader: true,
+          ),
+          body: OmniContentWidth(
+            maxWidth: 840,
+            child: _buildChatColumnBody(
+              record: record,
+              session: record == null
+                  ? null
+                  : controller.runtime.lookup(record.id),
+            ),
           ),
         ),
       ),
+      leftHidden: leftHidden,
     );
   }
 
@@ -711,7 +973,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       workspacePaneVisible: record != null && padHeader && !rightHidden,
       onMenuTap: _toggleLeftPaneUser,
       onConversationPaneTap: padHeader ? _toggleLeftPaneUser : null,
-      onWorkspacePaneTap: record == null ? null : _toggleRightPaneUser,
+      onWorkspacePaneTap: record == null ? null : _toggleFiles,
+      onProviders: () => unawaited(_openProviders(record?.id)),
+      onSideChat: record == null
+          ? null
+          : () => unawaited(_newRelated(record.id)),
+      onSchedules: leftHidden ? _showSchedulePane : null,
       onNewConversation: () => unawaited(_createConversationFlow()),
       actions: [
         if (record != null) ...[
@@ -722,19 +989,35 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           ),
           ChatAppBarAction(
             label: '并行派发',
-            icon: LucideIcons.send,
+            icon: LucideIcons.layers2,
             onSelected: (_) => _dispatchFromComposer(),
+          ),
+          ChatAppBarAction(
+            label: '会话与工具…',
+            icon: LucideIcons.panelsTopLeft,
+            onSelected: (_) => _showThreadTools(record),
+          ),
+        ] else ...[
+          ChatAppBarAction(
+            label: '打开目录',
+            icon: LucideIcons.folderOpen,
+            onSelected: (_) => _openDirectoryFlow(),
+          ),
+          ChatAppBarAction(
+            label: '新建会话',
+            icon: LucideIcons.squarePen,
+            onSelected: (_) => _createConversationFlow(),
+          ),
+          ChatAppBarAction(
+            label: '新建独立会话',
+            icon: LucideIcons.folderPlus,
+            onSelected: (_) => _scratch(),
           ),
         ],
         ChatAppBarAction(
-          label: '打开目录',
-          icon: LucideIcons.folderOpen,
-          onSelected: (_) => _openDirectoryFlow(),
-        ),
-        ChatAppBarAction(
-          label: '新建会话',
-          icon: LucideIcons.squarePen,
-          onSelected: (_) => _createConversationFlow(),
+          label: '模型提供商',
+          icon: LucideIcons.boxes,
+          onSelected: (_) => _openProviders(record?.id),
         ),
         ChatAppBarAction(
           label: '手机桥接配对',
@@ -757,16 +1040,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         currentPadLayout().rightWidth <= 0) {
       return const SizedBox.shrink();
     }
-    return WorkspacePanel(
-      key: ValueKey('workspace-panel-${record.cwd}'),
-      cwd: record.cwd,
-      embedded: true,
-      onAttach: (path) {
-        controller.addAttachmentPath(record.id, path);
-        _showSnack('已添加文件引用：${desktopFileName(path)}');
-      },
-      onClose: _closeWorkspacePane,
-    );
+    return _workspaceContent(record);
   }
 
   Widget _buildNarrowWorkspace(BuildContext context) {
@@ -781,17 +1055,20 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       index: pageIndex,
       children: [
         _buildSidebar(),
-        ColoredBox(
-          color: context.omniPalette.pageBackground,
-          child: OmniHeaderBody(
-            header: _buildChatHeader(
-              record: record,
-              leftHidden: true,
-              rightHidden: true,
-              padHeader: false,
+        _mainDestination(
+          ColoredBox(
+            color: context.omniPalette.pageBackground,
+            child: OmniHeaderBody(
+              header: _buildChatHeader(
+                record: record,
+                leftHidden: true,
+                rightHidden: true,
+                padHeader: false,
+              ),
+              body: _buildChatColumnBody(record: record, session: session),
             ),
-            body: _buildChatColumnBody(record: record, session: session),
           ),
+          leftHidden: true,
         ),
         if (record != null)
           Column(
@@ -824,18 +1101,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                   );
                 },
               ),
-              Expanded(
-                child: WorkspacePanel(
-                  key: ValueKey('workspace-panel-${record.cwd}'),
-                  cwd: record.cwd,
-                  embedded: true,
-                  onAttach: (path) {
-                    controller.addAttachmentPath(record.id, path);
-                    _showSnack('已添加文件引用：${desktopFileName(path)}');
-                  },
-                  onClose: _closeWorkspacePane,
-                ),
-              ),
+              Expanded(child: _workspaceContent(record)),
             ],
           )
         else
@@ -847,6 +1113,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   Widget _buildChatColumnBody({
     required DesktopConversationRecord? record,
     required DesktopSession? session,
+    bool side = false,
   }) {
     final palette = context.omniPalette;
     final messages = record == null
@@ -855,206 +1122,357 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final usingCached =
         record != null && controller.isUsingCachedHistory(record.id);
     final busy = session?.busy ?? false;
+    final connecting = record != null && controller.isConnecting(record.id);
+    final compacting = record != null && controller.isCompacting(record.id);
+    final queued = record != null && controller.queuedFor(record.id).isNotEmpty;
+    final sharedModel =
+        record != null &&
+        session != null &&
+        session.isReady &&
+        session.configOptions.isNotEmpty;
+    final modeInConfig =
+        session?.configOptions.any(
+          (item) => (item['category'] ?? item['id']) == 'mode',
+        ) ==
+        true;
+    final decision = session?.permission;
     final approval = record == null ? null : controller.approvalFor(record.id);
     final homeGreeting = HomeGreetingSettingsService.notifier.value;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (record?.archived == true)
-          _InfoBanner(
-            color: palette.textSecondary,
-            icon: LucideIcons.archive,
-            text: '此会话已归档，历史记录仍可查看。',
-            actions: [
-              TextButton(
-                onPressed: () =>
-                    controller.setConversationArchived(record!.id, false),
-                child: const Text('取消归档', style: TextStyle(fontSize: 12)),
+    return DesktopFileDropTarget(
+      onDrop: record?.archived == true
+          ? null
+          : (paths) => unawaited(_receiveFiles(record?.id, paths, side: side)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!side) const NodeTransferProgress(),
+          if (!side && record != null)
+            RelatedThreadBar(
+              controller: controller,
+              record: record,
+              reveal: _revealSide,
+              select: _selectMain,
+            ),
+          if (record?.archived == true)
+            _InfoBanner(
+              color: palette.textSecondary,
+              icon: LucideIcons.archive,
+              text: '此会话已归档，历史记录仍可查看。',
+              actions: [
+                TextButton(
+                  onPressed: () =>
+                      controller.setConversationArchived(record!.id, false),
+                  child: const Text('取消归档', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          if (!side && _dispatchBannerVisible)
+            _InfoBanner(
+              color: const Color(0xFFD99A2B),
+              icon: LucideIcons.triangleAlert,
+              text: '部分并行会话派发失败，提示词已保存在对应会话的草稿中。',
+              actions: [
+                TextButton(
+                  key: const ValueKey('view-failed-dispatch-button'),
+                  onPressed: () {
+                    final failedIds = controller.dispatchFailedConversationIds;
+                    if (failedIds.isEmpty) return;
+                    final first = failedIds.first;
+                    controller.clearDispatchFailures();
+                    controller.selectConversation(first);
+                    _composerKey.currentState?.requestComposerFocus();
+                  },
+                  child: const Text('查看草稿', style: TextStyle(fontSize: 12)),
+                ),
+                IconButton(
+                  tooltip: '关闭提示',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  onPressed: controller.clearDispatchFailures,
+                  icon: const Icon(LucideIcons.x, size: 16),
+                ),
+              ],
+            ),
+          if (record != null && _errorMessageFor(record, session) != null)
+            _ErrorBanner(
+              message: _errorMessageFor(record, session)!,
+              onProvider: () => _openProviders(record.id),
+              onRetry: controller.launcherMissing(record)
+                  ? null
+                  : () => unawaited(
+                      controller.ensureSessionOpen(record.id, force: true),
+                    ),
+              onFreshStart: controller.launcherMissing(record)
+                  ? null
+                  : () => unawaited(_recoverConversation(record)),
+              carryHistory: controller.messagesFor(record.id).isNotEmpty,
+            ),
+          if (usingCached && connecting)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '本地缓存历史 · 正在连接或恢复会话',
+                    style: TextStyle(fontSize: 11, color: palette.textTertiary),
+                  ),
+                ),
               ),
-            ],
+            ),
+          Expanded(
+            child: ChatMessageList(
+              key: ValueKey('message-list-${record?.id ?? 'home'}'),
+              messages: messages,
+              scrollController: side ? _sideScroll : _messageScrollController,
+              onBeforeTaskExecute: () async {},
+              onCancelTask: record == null
+                  ? null
+                  : (_) => unawaited(controller.cancel(record.id)),
+              onLatestUserMessageEditTap: record == null
+                  ? null
+                  : (message) => _recallMessage(record.id, message),
+              messageDecorator: record == null
+                  ? null
+                  : (message, row) => DesktopMessageActions(
+                      message: message,
+                      onQuote: (selected) => _quote(record.id, selected),
+                      onReview: message == null
+                          ? null
+                          : () => _reviewTurn(record, message),
+                      onRecall: () {
+                        if (message != null) _recallMessage(record.id, message);
+                      },
+                      onSide: (selected) => _newRelated(
+                        record.id,
+                        throughMessageId: message?.id,
+                        prompt: selected == null ? null : _quotedText(selected),
+                      ),
+                      onFork: () {
+                        if (message != null) {
+                          unawaited(_forkAt(record.id, message));
+                        }
+                      },
+                      child: row,
+                    ),
+              onUserMessageLongPressStart: record == null
+                  ? null
+                  : (message, details) =>
+                        unawaited(_messageActions(record.id, message)),
+              useAcpPresentation: true,
+              activeAgentTurnIds: _resolveActiveTurnIds(session),
+              activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
+              showEmptyGreeting: homeGreeting.greetingEnabled,
+              emptyGreetingQuickPrompts: homeGreeting.quickPrompts,
+              emptyGreetingPinnedQuickPromptIds:
+                  homeGreeting.pinnedQuickPromptIds,
+              onQuickPromptSelected: (prompt) {
+                if (side && record != null) {
+                  _draftMessage(record.id, prompt.resolvePrompt(context));
+                } else {
+                  unawaited(_applyQuickPrompt(prompt));
+                }
+              },
+              emptyGreetingAgentName: record == null
+                  ? controller.presetById(controller.defaultPresetId).name
+                  : presetLabelFor(record),
+              emptyGreetingAgentWorkspaceName: record == null
+                  ? null
+                  : _workspaceDisplayName(record.cwd),
+              onEmptyGreetingAgentWorkspaceTap: record == null
+                  ? null
+                  : () => unawaited(_openDirectoryFlow()),
+            ),
           ),
-        if (_dispatchBannerVisible)
-          _InfoBanner(
-            color: const Color(0xFFD99A2B),
-            icon: LucideIcons.triangleAlert,
-            text: '部分并行会话派发失败，提示词已保存在对应会话的草稿中。',
-            actions: [
-              TextButton(
-                key: const ValueKey('view-failed-dispatch-button'),
-                onPressed: () {
-                  final failedIds = controller.dispatchFailedConversationIds;
-                  if (failedIds.isEmpty) return;
-                  final first = failedIds.first;
-                  controller.clearDispatchFailures();
-                  controller.selectConversation(first);
-                  _composerKey.currentState?.requestComposerFocus();
+          if (decision?.question != null && record != null)
+            DesktopQuestionBar(
+              key: ObjectKey(decision!),
+              runtime: controller.runtime,
+              conversationId: record.id,
+              request: decision,
+            ),
+          if (approval != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+              child: DesktopApprovalCard(
+                key: ObjectKey(decision),
+                request: approval,
+                onReply: (optionId) async {
+                  if (!identical(
+                    controller.runtime.lookup(record!.id)?.permission,
+                    decision,
+                  )) {
+                    _showSnack('该审批请求已失效');
+                    return;
+                  }
+                  await _replyPermission(record.id, optionId);
                 },
-                child: const Text('查看草稿', style: TextStyle(fontSize: 12)),
-              ),
-              IconButton(
-                tooltip: '关闭提示',
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                onPressed: controller.clearDispatchFailures,
-                icon: const Icon(LucideIcons.x, size: 16),
-              ),
-            ],
-          ),
-        if (record != null && _errorMessageFor(record, session) != null)
-          _ErrorBanner(
-            message: _errorMessageFor(record, session)!,
-            onRetry: () =>
-                unawaited(controller.ensureSessionOpen(record.id, force: true)),
-            onFreshStart: () => unawaited(_createFreshConversationFrom(record)),
-          ),
-        if (usingCached)
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 2),
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: palette.surfaceSecondary,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '本地缓存历史 · 正在连接或恢复会话',
-                  style: TextStyle(fontSize: 11, color: palette.textTertiary),
-                ),
               ),
             ),
+          if (queued) DesktopQueueStrip(controller: controller, id: record.id),
+          DesktopComposer(
+            key: side ? _sideKey : _composerKey,
+            commands: session?.commands ?? const [],
+            onMention: record == null
+                ? null
+                : (path) => controller.addAttachmentPath(record.id, path),
+            queueEnabled: record != null,
+            activity: compacting
+                ? '正在生成压缩摘要…'
+                : connecting
+                ? '正在连接 Agent…'
+                : null,
+            contextControl: record == null
+                ? null
+                : DesktopContextButton(
+                    controller: controller,
+                    record: record,
+                    open: () => unawaited(
+                      showDesktopContext(context, controller, record.id),
+                    ),
+                  ),
+            modelControl: !sharedModel
+                ? null
+                : AcpConfigButton(
+                    key: ValueKey('acp-config-${record.id}'),
+                    load: () async => controller.configFor(record.id),
+                    refresh: () async => controller.configFor(record.id),
+                    write: (sessionId, key, value) => controller.changeConfig(
+                      record.id,
+                      sessionId,
+                      key,
+                      value,
+                    ),
+                    isRunning: busy || connecting || compacting || queued,
+                    modelLabel: session.currentModelId,
+                    presentationIdentity: (
+                      record.id,
+                      session.sessionId,
+                      record.presetId,
+                    ),
+                    configureModel: (_) => _openProviders(record.id),
+                  ),
+            conversationId: record?.id ?? _homeDraftKey,
+            initialDraft: record == null
+                ? _homeDraft
+                : controller.draftFor(record.id),
+            onDraftChanged: (value) {
+              if (record != null) {
+                controller.setDraft(record.id, value, notify: false);
+              } else {
+                _homeDraft = value;
+              }
+            },
+            attachments: record == null
+                ? const <DesktopAttachment>[]
+                : controller.attachmentsFor(record.id),
+            onAddAttachments: () =>
+                unawaited(_addAttachmentsForConversation(record)),
+            onRemoveAttachment: (path) {
+              if (record != null) {
+                controller.removeAttachment(record.id, path);
+              }
+            },
+            busy: busy || record != null && controller.isSending(record.id),
+            sending:
+                (record == null && _homeActionInFlight) ||
+                compacting ||
+                record != null && controller.isSteering(record.id),
+            onSteer:
+                record == null || session?.supportsSteering != true || !busy
+                ? null
+                : () => _steer(record.id),
+            onRecall: record == null
+                ? null
+                : () {
+                    final previous = messages
+                        .where((m) => m.user == 1)
+                        .firstOrNull;
+                    if (previous != null) _recallMessage(record.id, previous);
+                  },
+            onTakeQueued: !queued
+                ? null
+                : () {
+                    final latest = controller.queuedFor(record.id).lastOrNull;
+                    if (latest != null) {
+                      controller.returnQueuedToDraft(record.id, latest.id);
+                    }
+                  },
+            onRunQueued: !queued
+                ? null
+                : () {
+                    final first = controller.queuedFor(record.id).firstOrNull;
+                    if (first != null) {
+                      controller.prioritizeQueued(record.id, first.id);
+                    }
+                  },
+            onSend: record == null
+                ? () => unawaited(_sendFromHome())
+                : () => unawaited(_sendFromComposer(record.id)),
+            onCancel: () {
+              if (record != null) unawaited(controller.cancel(record.id));
+            },
+            sendWithEnter: controller.sendWithEnter,
+            preferSteer: controller.preferSteer,
+            onStash: record == null ? null : () => _useStash(record.id),
+            onBrowseStash:
+                record == null || controller.stashedDrafts(record.id).isEmpty
+                ? null
+                : () => _useStash(record.id, browse: true),
+            presets: controller.presetsOrderedByAvailability,
+            onProviders: () => unawaited(_openProviders(record?.id)),
+            presetId: record?.presetId ?? controller.defaultPresetId,
+            onPresetChanged: (preset) =>
+                unawaited(_choosePreset(record?.id, preset)),
+            modelOptions: record == null
+                ? const <DesktopChoiceOption>[]
+                : controller.modelOptionsFor(record.id),
+            selectedModelId: record == null
+                ? null
+                : controller.currentModelIdFor(record.id),
+            onModelChanged: record == null
+                ? null
+                : (modelId) =>
+                      unawaited(controller.setModel(record.id, modelId)),
+            onCustomModel: record == null
+                ? null
+                : () => unawaited(_showCustomModelDialog(record.id)),
+            modeOptions: record == null || modeInConfig
+                ? const <DesktopChoiceOption>[]
+                : controller.modeOptionsFor(record.id),
+            selectedModeId: record == null
+                ? null
+                : controller.currentModeIdFor(record.id),
+            onModeChanged: record == null
+                ? null
+                : (modeId) => unawaited(controller.setMode(record.id, modeId)),
+            onOpenWorkspace: _toggleFiles,
+            workspaceOpen:
+                record != null &&
+                (_isWorkspaceViewport()
+                    ? currentPadLayout().rightWidth > 0
+                    : _narrowPaneIndex == 2),
+            showWorkspaceButton: record != null && !side,
+            onPickDirectory: record == null
+                ? () => unawaited(_openDirectoryFlow())
+                : null,
+            pickDirectoryEnabled: !_homeActionInFlight,
+            onDispatch: record == null || side
+                ? null
+                : () => unawaited(_dispatchFromComposer()),
+            externalFocusNode: side ? _sideFocus : _composerFocusNode,
+            cwd: record?.cwd ?? '',
           ),
-        Expanded(
-          child: ChatMessageList(
-            key: ValueKey('message-list-${record?.id ?? 'home'}'),
-            messages: messages,
-            scrollController: _messageScrollController,
-            onBeforeTaskExecute: () async {},
-            onCancelTask: record == null
-                ? null
-                : (_) => unawaited(controller.cancel(record.id)),
-            onLatestUserMessageEditTap: record == null
-                ? null
-                : (message) => _fillComposer(message.text ?? '', focus: true),
-            useAcpPresentation: true,
-            activeAgentTurnIds: _resolveActiveTurnIds(session),
-            activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
-            showEmptyGreeting: homeGreeting.greetingEnabled,
-            emptyGreetingQuickPrompts: homeGreeting.quickPrompts,
-            emptyGreetingPinnedQuickPromptIds:
-                homeGreeting.pinnedQuickPromptIds,
-            onQuickPromptSelected: (prompt) =>
-                unawaited(_applyQuickPrompt(prompt)),
-            emptyGreetingAgentName: record == null
-                ? controller.presetById(controller.defaultPresetId).name
-                : presetLabelFor(record),
-            emptyGreetingAgentWorkspaceName: record == null
-                ? null
-                : _workspaceDisplayName(record.cwd),
-            onEmptyGreetingAgentWorkspaceTap: record == null
-                ? null
-                : () => unawaited(_openDirectoryFlow()),
-          ),
-        ),
-        if (approval != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
-            child: DesktopApprovalCard(
-              key: ValueKey(
-                'sticky-permission-${record!.id}-${approval.requestId}-${approval.options.length}',
-              ),
-              request: approval,
-              onReply: (optionId) => _replyPermission(record.id, optionId),
-            ),
-          ),
-        DesktopComposer(
-          key: _composerKey,
-          conversationId: record?.id ?? _homeDraftKey,
-          initialDraft: record == null
-              ? _homeDraft
-              : controller.draftFor(record.id),
-          onDraftChanged: (value) {
-            if (record != null) {
-              controller.setDraft(record.id, value, notify: false);
-            } else {
-              _homeDraft = value;
-            }
-          },
-          attachments: record == null
-              ? const <DesktopAttachment>[]
-              : controller.attachmentsFor(record.id),
-          onAddAttachments: () =>
-              unawaited(_addAttachmentsForConversation(record)),
-          onRemoveAttachment: (path) {
-            if (record != null) {
-              controller.removeAttachment(record.id, path);
-            }
-          },
-          busy: busy,
-          sending:
-              _homeActionInFlight ||
-              (record != null && controller.isSending(record.id)),
-          onSend: record == null
-              ? () => unawaited(_sendFromHome())
-              : () => unawaited(_sendFromComposer(record.id)),
-          onCancel: () {
-            if (record != null) unawaited(controller.cancel(record.id));
-          },
-          sendWithEnter: controller.sendWithEnter,
-          presets: controller.effectivePresets,
-          presetId: record?.presetId ?? controller.defaultPresetId,
-          onPresetChanged: (preset) {
-            if (record != null) {
-              controller.updateConversationPreset(record.id, preset);
-              controller.setDefaultPreset(preset.id);
-              _showSnack('已切换为 ${preset.name}，将在下次连接该会话时生效');
-            } else {
-              controller.setDefaultPreset(preset.id);
-            }
-          },
-          modelOptions: record == null
-              ? const <DesktopChoiceOption>[]
-              : controller.modelOptionsFor(record.id),
-          selectedModelId: record == null
-              ? null
-              : controller.currentModelIdFor(record.id),
-          onModelChanged: record == null
-              ? null
-              : (modelId) => unawaited(controller.setModel(record.id, modelId)),
-          onCustomModel: record == null
-              ? null
-              : () => unawaited(_showCustomModelDialog(record.id)),
-          modeOptions: record == null
-              ? const <DesktopChoiceOption>[]
-              : controller.modeOptionsFor(record.id),
-          selectedModeId: record == null
-              ? null
-              : controller.currentModeIdFor(record.id),
-          onModeChanged: record == null
-              ? null
-              : (modeId) => unawaited(controller.setMode(record.id, modeId)),
-          onOpenWorkspace: _toggleRightPaneUser,
-          workspaceOpen:
-              record != null &&
-              (_isWorkspaceViewport()
-                  ? currentPadLayout().rightWidth > 0
-                  : _narrowPaneIndex == 2),
-          showWorkspaceButton: record != null,
-          onPickDirectory: record == null
-              ? () => unawaited(_openDirectoryFlow())
-              : null,
-          pickDirectoryEnabled: !_homeActionInFlight,
-          onDispatch: record == null
-              ? null
-              : () => unawaited(_dispatchFromComposer()),
-          externalFocusNode: _composerFocusNode,
-          cwd: record?.cwd ?? '',
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1113,6 +1531,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   String presetLabelFor(DesktopConversationRecord record) {
+    if (controller.launcherMissing(record)) return '选择提供商';
     return controller.effectivePresets
             .where((p) => p.id == record.presetId)
             .map((p) => p.name)
@@ -1133,9 +1552,34 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     return openError.isEmpty ? null : openError;
   }
 
-  Future<void> _createFreshConversationFrom(
-    DesktopConversationRecord source,
-  ) async {
+  Future<void> _recoverConversation(DesktopConversationRecord source) async {
+    final history = controller.messagesFor(source.id);
+    if (history.isNotEmpty) {
+      final preview = DesktopHandoff.compose(
+        history,
+        source.thread,
+        maxChars: controller.handoffBudget(source.presetId),
+      );
+      if (!await confirmWorkbenchAction(
+        context,
+        title: '携带历史重新连接？',
+        message: '将为当前会话建立新的连接，保留本地记录和草稿。下次发送时会附带以下内容。\n\n$preview',
+        action: '重新连接',
+      )) {
+        return;
+      }
+      if (!mounted ||
+          controller.recordById(source.id)?.presetId != source.presetId) {
+        return;
+      }
+      try {
+        await controller.resetContext(source.id, carryHistory: true);
+        await controller.ensureSessionOpen(source.id);
+      } catch (e) {
+        if (mounted) _showSnack(workbenchError(e));
+      }
+      return;
+    }
     final preset = controller.presetById(source.presetId);
     await controller.createConversation(
       cwd: source.cwd,
@@ -1148,16 +1592,26 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final text = controller.draftFor(conversationId);
     final attachments = controller.attachmentsFor(conversationId);
     if (text.trim().isEmpty && attachments.isEmpty) return;
-    final ok = await controller.sendMessage(
+    if (attachments.isEmpty &&
+        text.trimLeft().startsWith('/') &&
+        await _handleLocalCommand(conversationId, text)) {
+      return;
+    }
+    if (!mounted || controller.draftFor(conversationId) != text) return;
+    final submitted = controller.submitComposer(
       conversationId,
       text,
       attachments: attachments,
     );
-    if (!ok) {
-      _showSnack('消息未发出，草稿已恢复');
-    } else if (mounted) {
-      _composerFocusNode.requestFocus();
+    final key = controller.selectedConversationId == conversationId
+        ? _composerKey
+        : _sideKey;
+    if (controller.draftFor(conversationId).isEmpty &&
+        key.currentState?.widget.conversationId == conversationId) {
+      key.currentState?.setDraftText('');
+      key.currentState?.requestComposerFocus();
     }
+    if (!await submitted && mounted) _showSnack('消息未发出，草稿已保留');
   }
 }
 
@@ -1185,20 +1639,39 @@ class _InfoBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: palette.textPrimary),
-            ),
-          ),
-          ...actions,
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final stack =
+              box.maxWidth < (actions.length >= 3 ? 640 : 500) &&
+              actions.isNotEmpty;
+          final message = Row(
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Tooltip(
+                  message: text,
+                  child: Text(
+                    text,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: palette.textPrimary),
+                  ),
+                ),
+              ),
+              if (!stack) ...actions,
+            ],
+          );
+          if (!stack) return message;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              message,
+              Wrap(alignment: WrapAlignment.end, children: actions),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1206,12 +1679,16 @@ class _InfoBanner extends StatelessWidget {
 
 class _ErrorBanner extends StatelessWidget {
   final String message;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
+  final VoidCallback onProvider;
+  final bool carryHistory;
   final VoidCallback? onFreshStart;
 
   const _ErrorBanner({
     required this.message,
     required this.onRetry,
+    required this.onProvider,
+    required this.carryHistory,
     this.onFreshStart,
   });
 
@@ -1222,17 +1699,26 @@ class _ErrorBanner extends StatelessWidget {
       icon: LucideIcons.circleAlert,
       text: message,
       actions: [
+        TextButton(
+          key: const ValueKey('error-provider-button'),
+          onPressed: onProvider,
+          child: const Text('切换提供商', style: TextStyle(fontSize: 12)),
+        ),
         if (onFreshStart != null)
           TextButton(
             key: const ValueKey('fresh-open-button'),
             onPressed: onFreshStart,
-            child: const Text('新开会话上下文', style: TextStyle(fontSize: 12)),
+            child: Text(
+              carryHistory ? '携带历史重连' : '新开会话',
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
-        TextButton(
-          key: const ValueKey('retry-open-button'),
-          onPressed: onRetry,
-          child: const Text('重试连接', style: TextStyle(fontSize: 12)),
-        ),
+        if (onRetry != null)
+          TextButton(
+            key: const ValueKey('retry-open-button'),
+            onPressed: onRetry,
+            child: const Text('重试连接', style: TextStyle(fontSize: 12)),
+          ),
       ],
     );
   }

@@ -25,7 +25,7 @@
 
 - 上游实际形态：单个 Flutter 工程覆盖 Android、iOS、macOS、Windows、Linux（HarmonyOS 另仓）。用户自配模型 Provider（API Key 或订阅登录），无自己的账号体系，数据本地存储并可备份到 WebDAV/S3。会话可绑定 workspace：手机端在其 Linux 环境中执行（iOS 内置环境，Android 需安装环境），桌面端用原生 shell。
 - 借鉴点：一套 Flutter 代码承载手机与桌面多端入口；把会话与工作目录/环境绑定起来组织工具能力。
-- 本仓库差异：本仓库 Mac 工作台不充当自带模型 API Key 配置与订阅管理的 LLM 客户端，也不做手机本地 Linux 沙盒。桌面与手机桥接都通过官方 ACP stdio 驱动 Mac 本机已安装的 ACP CLI；手机端复用现有 Android App，通过 QR token 与 Tailscale 桥接远程驱动 Mac 进程，模型与工具配置归本机 CLI 自身所有。
+- 本仓库沿用独立的 macOS 宿主和共享 Flutter 视图。Mac 可连接本机 ACP 程序，也可在设置中配置 OpenAI 兼容、Responses 和 Anthropic 模型。模型密钥保存在系统钥匙串。Android 客户端通过二维码与 Tailscale 驱动 Mac 的独立会话。
 
 ## T3 Code
 
@@ -44,9 +44,24 @@
 - 多端共享：Web、桌面、手机客户端连同一个 environment server。server 持有权威运行状态、持久事件与投影，并通过单一有序推送路径广播更新；用户可在电脑发起 thread，再到手机上继续审批同一条线程。
 - 项目与 worktree：`New worktree` 为一个任务线程分配独立 Git 分支和工作目录，不复用项目主 checkout。共享同一 checkout 的线程共享分支，因此有线程运行时 T3 Code 会阻止切分支。支持在已有 worktree 中新建线程（`New thread in this worktree`）、空闲线程移动到其他项目目录、在 PR 分支上开 worktree 线程，以及多模型同提示各自开独立 thread/worktree。
 
-本仓库实现差异：
+### 本仓库实现
 
-- 进程与状态 owner：本仓库严格走单一 ACP 生命周期 `Conversation -> ACP Session -> Turn -> Item`。Mac 工作台 `DesktopRuntime` 在 Flutter 进程内为每个打开的会话直接 spawn 本机 ACP stdio 子进程，复用共享的 `AgentEventReducer` 与 `ChatConversationRuntimeCoordinator`。没有独立的 Node.js orchestration server、命令/事件溯源编排器，也没有以隐藏 Git ref 存储 checkpoint 的机制。
-- 项目与线程语义：本仓库的“项目”（`DesktopProjectGroup`）只是按归一化 `cwd` 分组的本地视图与持久化记录。同项目普通会话共享目录但各自独立 ACP 进程；手机桥接不是连到桌面会话的共享 server read model——每条通过鉴权的桥接 WS 都会新起一个 ACP 子进程和独立 ACP session，不接管桌面 live 会话。
-- worktree 粒度与生命周期：上游按“线程级可选工作区”建模；本仓库普通会话不建 worktree，只在「并行派发」对话框按批次选择 `isolatedWorktree` 或 `sharedDirectory`。`isolatedWorktree` 从已提交 `HEAD` 建到仓库旁 `<repo>-worktrees/` 目录、分支前缀 `omni-dispatch/`，不带未提交改动，且永不自动删除已建目录或分支。非 Git 或无 `HEAD` 仓库直接回退共享目录。
-- 远程连接与权限模型：上游远程围绕 server 地址与环境认证（局域网、Tailscale 或 T3 Connect）让多端看到同一批线程。本仓库手机桥接用「本机回环 BridgeServer + 双 tsnet sidecar（tailnet TCP `17321`）+ QR 配对随机 token」，并强制目录 realpath 限制、token 鉴权和 `session/new` 的 `mcpServers` 清空。工作台右侧只有本地 Git 状态/差异/提交面板（`workspace_git*.dart`），未引入 T3 Code 的多托管平台 token 账户、PR 合并与 CI 监听流水线。
+对照 [T3 Code 源码版本](https://github.com/pingdotgg/t3code/tree/7651953862dca9fbde8a8a3eb44d6a92ac65929a) 中的 [ACP](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/providers-acp.md)、[上下文交接](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/portable-handoffs.md)、[子智能体](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/subagents.md) 和 [差异审阅](https://github.com/pingdotgg/t3code/blob/7651953862dca9fbde8a8a3eb44d6a92ac65929a/docs/user/diffs.md)。
+
+- Flutter `DesktopRuntime` 为每个会话启动本机 ACP stdio 程序。`Conversation → ACP Session → Turn → Item` 由共享 `AgentEventReducer` 与 `ChatConversationRuntimeCoordinator` 处理。工作台持久化草稿、队列、会话书签与交接摘要。定时任务由 Mac 应用进程调度。MCP 工具按会话授权子任务、历史读取和计划提议。
+- 普通会话按工作目录分组。可以打开独立目录、移动会话、在已有工作树中创建会话，为派发和定时任务分配独立工作树。文件审阅支持工作区、提交、分支对比和按轮查看文本文件改动。单文件还原保留提交和聊天记录。多托管平台账户、远程 PR 管理和 CI 监听尚未集成。
+- 手机桥接经过本机回环服务、双 tsnet sidecar 和二维码令牌鉴权。配对目录限定文件接口范围，独立 WebSocket 创建新的 ACP 会话，桌面正在进行的会话仍归桌面所有。
+
+## macOS 依赖与许可
+
+| 依赖 | 用途及来源 |
+| --- | --- |
+| [acp_dart 0.6.1](https://pub.dev/packages/acp_dart/versions/0.6.1) | Dart ACP 客户端，MIT |
+| [mcp_dart 2.4.5](https://pub.dev/packages/mcp_dart/versions/2.4.5) | 会话工具服务，MIT |
+| [xterm 4.0.0](https://pub.dev/packages/xterm/versions/4.0.0) 和 [pty2 0.10.3](https://pub.dev/packages/pty2/versions/0.10.3) | 终端界面和 macOS PTY，MIT |
+| [codex-acp 2.18.0](https://github.com/agentclientprotocol/codex-acp) 和 [claude-agent-acp 0.120.1](https://github.com/agentclientprotocol/claude-agent-acp) | 由 `apps/omni_macos/agents/package-lock.json` 固定版本，Apache-2.0。构建时保留包内许可证 |
+| [本仓库 Pi ACP](../../tools/pi-acp/) | 按已有 TypeScript 源码与锁文件构建，保留 [AGPL-3.0-only](../../tools/pi-acp/LICENSE) |
+| [Node.js 22.24.0](https://nodejs.org/dist/v22.24.0/) | 可选用户级运行环境，按需下载。核对 [官方摘要](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) 并保留 LICENSE |
+| [ACP Registry](https://agentclientprotocol.com/get-started/registry) 与 [npm CLI](https://github.com/npm/cli) | 用户选择后安装第三方智能体，程序许可取决于各自发布者。缺少 npm 时可在私有目录准备固定版本的 npm |
+
+Flutter 组件的许可由构建系统汇总。适配器依赖及其许可证位于应用包 `Contents/Resources/agents/` 下。网络 sidecar 许可位于 `Contents/Resources/THIRD_PARTY_LICENSES.txt`。

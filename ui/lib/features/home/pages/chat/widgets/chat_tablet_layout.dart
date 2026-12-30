@@ -35,13 +35,13 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
   static const double _kHdPadDesktopDividerHitWidth = 9;
   static const double _kHdPadPaneCollapseWidthRatio = 0.12;
   static const double _kHdPadPaneCollapseMinWidthFactor = 0.72;
-  void loadHdPadPanePreferences() {
+  void loadHdPadPanePreferences({double? defaultRightWidth}) {
     _hdPadLeftPaneWidth = StorageService.getDouble(
       _hdPadLeftPaneWidthStorageKey,
     );
-    _hdPadRightPaneWidth = StorageService.getDouble(
-      _hdPadRightPaneWidthStorageKey,
-    );
+    _hdPadRightPaneWidth =
+        StorageService.getDouble(_hdPadRightPaneWidthStorageKey) ??
+        defaultRightWidth;
   }
 
   void persistHdPadPanePreferences() {

@@ -85,7 +85,7 @@ export function createPiAgent(config: LaunchConfig) {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, embeddedContext: true },
-          mcpCapabilities: { http: true, sse: false },
+          mcpCapabilities: { http: config.desktopMode !== "chat", sse: false },
           sessionCapabilities: { list: {}, close: {}, resume: {} },
         },
       };
@@ -94,16 +94,16 @@ export function createPiAgent(config: LaunchConfig) {
       ready();
       const cwd = checkCwd(params.cwd);
       const session = await open(SessionManager.create(cwd, config.sessionDir), client, params.mcpServers);
-      return { sessionId: session.id, modes: session.modes(), configOptions: session.configOptions() };
+      return { sessionId: session.id, ...await session.describe() };
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
       const session = await load(params.sessionId, params.cwd, params.mcpServers, client);
       await session.replay();
-      return { modes: session.modes(), configOptions: session.configOptions() };
+      return session.describe();
     })
     .onRequest(methods.agent.session.resume, async ({ params, client }) => {
       const session = await load(params.sessionId, params.cwd, params.mcpServers || [], client);
-      return { modes: session.modes(), configOptions: session.configOptions() };
+      return session.describe();
     })
     .onRequest(methods.agent.session.list, async ({ params }) => {
       ready();

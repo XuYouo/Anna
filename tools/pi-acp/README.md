@@ -1,9 +1,10 @@
 # Pi ACP for OmniBot
 
 This adapter exposes Pi's official **1.4.0 SDK** through ACP v1 over stdio. It
-runs in the existing Android terminal environment (Node **22.19+**, bash and
-ripgrep). The ACP TypeScript SDK is pinned to **2.0.0**, using its v1 entrypoint;
-the package version does not select ACP v2.
+runs in the Android terminal and in the macOS workbench (Node **22.19+**).
+The macOS host compiles the same sources through `scripts/embed_agents.sh`
+and resolves Node when the adapter launches. The ACP TypeScript SDK is pinned
+to **2.0.0** and uses its v1 entrypoint.
 
 The adapter is licensed under the [GNU Affero General Public License v3.0 only](LICENSE)
 (`AGPL-3.0-only`). Its official Pi and ACP dependencies retain their own licenses.
@@ -49,7 +50,7 @@ action after updating the app; checking for updates does not replace the launche
   and the shared ACP reducer. This package does not create another host event
   protocol or retry a prompt.
 - One ACP session owns one Pi `AgentSession`, model registry snapshot, and MCP extension. Pi owns the
-  model loop, built-in tools, skills, compaction and persisted context. ACP
+  model loop, built-in tools, skills and persisted context. ACP
   session IDs are Pi session IDs. Exact-ID load never resumes the latest file.
 - ACP message IDs are recorded through Pi custom entries before output starts.
   The following Pi message entry uses that ID during replay; native Pi entries
@@ -84,6 +85,15 @@ process launch; mutable model capabilities are scoped to each session.
 | `OMNIBOT_PI_PROVIDER_API` | Expected Pi API, such as `openai-completions` |
 | `OMNIBOT_PI_PROVIDER_BASE_URL` | Expected normalized Provider endpoint |
 | `OMNIBOT_PI_SKILL_PATHS` | Additional skill directories, separated by `:` |
+| `OMNIBOT_PI_DESKTOP_MODE` | The macOS host sends `workspace` or `chat`. Android leaves it unset. |
+
+The desktop host owns context compaction and decides when to request a summary.
+Both desktop modes disable SDK auto-compaction. Workspace mode loads local
+skills from the project's `.agents/skills` and `.pi/skills` directories with a
+budget for automatically included descriptions. Individual commands remain
+available as `/skill:name`. Chat mode disables tools, MCP, project instructions
+and automatic workspace context. The selected mode applies to new requests
+and leaves the conversation's existing history intact.
 
 Credentials and header values are kept in memory, outside model/session
 configuration files. OpenAI Chat Completions, Responses and Anthropic Messages

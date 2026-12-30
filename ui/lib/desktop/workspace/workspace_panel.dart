@@ -3,12 +3,14 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 
+import 'interactive_terminal.dart';
 import 'workspace_editor.dart';
 import 'workspace_file_tree.dart';
 import 'workspace_fs.dart';
 import 'workspace_git.dart';
 import 'workspace_git_pane.dart';
 import 'workspace_search.dart';
+import 'workspace_repository_page.dart';
 import 'workspace_terminal.dart';
 import 'workspace_terminal_pane.dart';
 import 'workspace_theme.dart';
@@ -23,6 +25,8 @@ export 'workspace_git.dart'
     show
         WorkspaceGit,
         WorkspaceGitStatus,
+        WorkspaceWorktree,
+        WorkspaceGitException,
         WorkspaceGitFileEntry,
         WorkspaceGitFileState,
         WorkspaceDiffLine,
@@ -71,6 +75,11 @@ class WorkspacePanel extends StatefulWidget {
     required this.onAttach,
     required this.onClose,
     this.initialWidth = 420,
+    this.terminals,
+    this.activeTab,
+    this.onOpenWorktree,
+    this.guard,
+    this.onAskAgent,
     this.embedded = false,
   });
 
@@ -85,6 +94,11 @@ class WorkspacePanel extends StatefulWidget {
 
   /// 初始面板宽度(仅 [embedded] 为 false 时生效),会被钳制到 370~520。
   final double initialWidth;
+  final DesktopTerminalPool? terminals;
+  final ValueNotifier<int>? activeTab;
+  final ValueChanged<WorkspaceWorktree>? onOpenWorktree;
+  final ValueChanged<String>? onAskAgent;
+  final WorkspaceMutationGuard? guard;
 
   /// 嵌入模式:尺寸完全由外层约束(宿主布局/拖拽控制宽度),
   /// 面板不渲染自身拖拽条;独立模式(false)则按 370~520 自持宽度。
@@ -156,7 +170,13 @@ class _WorkspacePanelState extends State<WorkspacePanel>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.activeTab?.value ?? 0,
+    );
+    widget.activeTab?.addListener(_selectTab);
+    _tabController.addListener(_notifyTab);
     _width = widget.initialWidth.clamp(
       WorkspaceStyle.panelMinWidth,
       WorkspaceStyle.panelMaxWidth,
@@ -164,8 +184,27 @@ class _WorkspacePanelState extends State<WorkspacePanel>
     _boot(widget.cwd);
   }
 
+  void _selectTab() {
+    final index = widget.activeTab?.value;
+    if (index != null && _tabController.index != index) {
+      _tabController.animateTo(index);
+    }
+  }
+
+  void _notifyTab() {
+    final state = widget.activeTab;
+    if (state != null && state.value != _tabController.index) {
+      state.value = _tabController.index;
+    }
+  }
+
   @override
   void didUpdateWidget(WorkspacePanel oldWidget) {
+    if (widget.activeTab != oldWidget.activeTab) {
+      oldWidget.activeTab?.removeListener(_selectTab);
+      widget.activeTab?.addListener(_selectTab);
+      _selectTab();
+    }
     super.didUpdateWidget(oldWidget);
     if (widget.cwd != oldWidget.cwd) {
       // 切换目录:整套控制器重建,绝不复用旧目录状态。
@@ -175,6 +214,7 @@ class _WorkspacePanelState extends State<WorkspacePanel>
 
   @override
   void dispose() {
+    widget.activeTab?.removeListener(_selectTab);
     _tabController.dispose();
     final bootstrap = _bootstrap;
     _bootstrap = null;
@@ -328,10 +368,8 @@ class _WorkspacePanelState extends State<WorkspacePanel>
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontSize: 13.5, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -394,11 +432,38 @@ class _WorkspacePanelState extends State<WorkspacePanel>
                   ),
                 ),
               )
-            : WorkspaceGitPane(key: ValueKey(widget.cwd), git: bootstrap.git!),
-        WorkspaceTerminalPane(
-          key: ValueKey(widget.cwd),
-          controller: bootstrap.terminal,
-        ),
+            : WorkspaceGitPane(
+                key: ValueKey(widget.cwd),
+                git: bootstrap.git!,
+                onOpenWorktree: widget.onOpenWorktree,
+                onAskAgent: widget.onAskAgent,
+                guard: (path, {required removing}) async {
+                  if (!mounted || _bootstrap != bootstrap) {
+                    throw const WorkspaceGitException('项目已切换');
+                  }
+                  if (!removing &&
+                      (bootstrap.editor.isDirty || bootstrap.editor.saving)) {
+                    throw const WorkspaceGitException('请先保存编辑器中的改动');
+                  }
+                  await widget.guard?.call(path, removing: removing);
+                },
+                onChanged: () {
+                  if (!mounted || _bootstrap != bootstrap) return;
+                  if (!bootstrap.editor.isDirty) bootstrap.editor.close();
+                  bootstrap.tree.refresh();
+                },
+              ),
+        if (widget.terminals != null && launchDesktopPty != null)
+          DesktopTerminalPane(
+            key: ValueKey('pty-${widget.cwd}'),
+            cwd: widget.cwd,
+            pool: widget.terminals!,
+          )
+        else
+          WorkspaceTerminalPane(
+            key: ValueKey('command-${widget.cwd}'),
+            controller: bootstrap.terminal,
+          ),
       ],
     );
   }

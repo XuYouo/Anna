@@ -22,17 +22,34 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
+import 'package:acp_dart/acp_dart.dart' as acp;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
+import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/tools/desktop_mcp.dart';
+import 'package:ui/desktop/bridge/fs_scope.dart';
+import 'package:ui/models/conversation_model.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_runtime_service.dart';
 
 part 'desktop_agent_process.dart';
+part 'desktop_node.dart';
 part 'desktop_acp_connection.dart';
 part 'desktop_session.dart';
+part 'desktop_prompt.dart';
+part 'desktop_question.dart';
+part 'desktop_login.dart';
+
+/// Resources scoped to the lifetime of exactly one agent process.
+abstract interface class DesktopProcessResources {
+  Future<void> close();
+}
 
 /// One desktop conversation's live ACP Agent process.
 ///
@@ -52,7 +69,7 @@ class DesktopRuntime extends ChangeNotifier {
   /// a stable synthetic negative id that can never collide with a database
   /// conversation id.
   final Map<String, int> _hostConversationIds = <String, int>{};
-  int _nextSyntheticHostId = -1;
+  static int _nextSyntheticHostId = -1;
 
   /// Confirmed item identities per shared conversation: ACP item id
   /// (`messageId` / `toolCallId`) -> the local turn that streamed it live.
@@ -103,6 +120,12 @@ class DesktopRuntime extends ChangeNotifier {
     required List<String> args,
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
+    bool importHistory = false,
+    DesktopToolHandler? toolHandler,
+    DesktopProcessResources? resources,
+    Map<String, String> environment = const {},
+    List<Map<String, dynamic>> mcpServers = const [],
+    DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
   }) async {
     final normalizedId = conversationId.trim();
     if (normalizedId.isEmpty) {
@@ -120,17 +143,42 @@ class DesktopRuntime extends ChangeNotifier {
     final runtime = _coordinator.ensureDesktopAcpRuntime(
       conversationId: hostConversationId,
     );
-    if (initialMessages != null &&
-        initialMessages.isNotEmpty &&
-        runtime.messages.isEmpty) {
+    if (initialMessages != null && initialMessages.isEmpty) {
+      // Null means reuse the coordinator. Only an explicit empty seed
+      // discards obsolete projections, never a load or reconnect.
+      runtime.messages.replaceAllMessages(const []);
+      _hostItemTurns.remove(hostConversationId);
+    } else if (initialMessages != null && runtime.messages.isEmpty) {
       runtime.messages.replaceAllMessages(initialMessages);
     }
+    // Only a conversation's messages survive a provider switch. Capabilities,
+    // model selection, usage and commands are scoped to the new ACP session.
+    final now = DateTime.now().millisecondsSinceEpoch;
+    runtime.conversation = ConversationModel(
+      id: hostConversationId,
+      agentCwd: normalizedCwd,
+      title: '',
+      status: 0,
+      messageCount: runtime.messages.length,
+      createdAt: now,
+      updatedAt: now,
+    );
+    runtime.acpConfigOptions = [];
+    runtime.availableAcpCommands = [];
+    runtime.currentAcpModeId = null;
+    runtime.acpSessionInfo = {};
     final session = DesktopSession._(
       conversationId: normalizedId,
       hostConversationId: hostConversationId,
       runtime: runtime,
       owner: this,
     );
+    session._resources = resources;
+    if (importHistory && runtime.messages.isEmpty && sessionId != null) {
+      session._importHistory = [];
+    }
+    if (toolHandler != null) session._tools = DesktopMcpHost(toolHandler);
+    session.permissionPolicy = permissionPolicy;
     _sessions[normalizedId] = session;
     notifyListeners();
     await session._start(
@@ -138,6 +186,8 @@ class DesktopRuntime extends ChangeNotifier {
       executable: executable,
       args: args,
       requestedSessionId: sessionId?.trim(),
+      environment: environment,
+      mcpServers: mcpServers,
     );
     if (identical(_sessions[normalizedId], session)) notifyListeners();
   }
@@ -146,10 +196,43 @@ class DesktopRuntime extends ChangeNotifier {
   ///
   /// There is no queue and no auto-resend: sending while a turn is active
   /// throws, and a failed turn stays failed until the user sends again.
-  Future<void> send(String conversationId, String text) async {
+  Future<void> send(
+    String conversationId,
+    String text, {
+    String? context,
+    List<DesktopAttachment> attachments = const [],
+    String? promptId,
+  }) async {
     final session = _requireSession(conversationId);
-    await session._send(text);
+    await session._send(
+      text,
+      context: context,
+      attachments: attachments,
+      promptId: promptId,
+    );
   }
+
+  Future<bool> steer(
+    String conversationId, {
+    required String expectedTurnId,
+    required String requestId,
+    required String text,
+  }) => _requireSession(conversationId)
+      ._steer(expectedTurnId: expectedTurnId, requestId: requestId, text: text);
+
+  Future<void> setConfig(
+    String conversationId,
+    String optionId,
+    Object value,
+  ) => _requireSession(conversationId)._setConfig(optionId, value);
+
+  Future<List<Map<String, dynamic>>> listSessions(
+    String conversationId,
+    String cwd,
+  ) => _requireSession(conversationId)._listSessions(cwd);
+
+  Future<void> deleteRemoteSession(String conversationId, String sessionId) =>
+      _requireSession(conversationId)._deleteRemoteSession(sessionId);
 
   /// Cancels the active turn: pending permission requests are answered with
   /// the official `cancelled` outcome and a `session/cancel` notification is
@@ -170,6 +253,29 @@ class DesktopRuntime extends ChangeNotifier {
     if (session == null) return;
     await session._teardown();
     notifyListeners();
+  }
+
+  void answerQuestion(
+    String conversationId,
+    DesktopPermissionRequest request, {
+    Map<String, dynamic>? content,
+    bool declined = false,
+  }) {
+    final session = _requireSession(conversationId);
+    final question = request.question;
+    if (!session.busy ||
+        question == null ||
+        !identical(session.permission, request)) {
+      throw StateError('此问题已失效');
+    }
+    final response = content != null
+        ? acp.CreateElicitationResponse.accept(
+            content: question.validate(content),
+          )
+        : declined
+        ? acp.CreateElicitationResponse.decline()
+        : acp.CreateElicitationResponse.cancel();
+    session._resolvePermission(response.toJson());
   }
 
   /// Answers a pending `session/request_permission` with the user's choice.
@@ -280,8 +386,19 @@ class DesktopRuntime extends ChangeNotifier {
         ? rawParams.map((key, value) => MapEntry(key.toString(), value))
         : <String, dynamic>{};
     final eventSessionId = params['sessionId']?.toString().trim() ?? '';
+    if (session.sessionId == null &&
+        !session._ready &&
+        method == 'session/update') {
+      final update = params['update'];
+      if (update is Map &&
+          _kSessionScopedUpdates.contains(update['sessionUpdate']) &&
+          session._setupUpdates.length < 64) {
+        session._setupUpdates.add(message);
+      }
+      return;
+    }
     final ownsEvent =
-        eventSessionId.isEmpty || eventSessionId == session.sessionId;
+        eventSessionId.isNotEmpty && eventSessionId == session.sessionId;
     if (!ownsEvent) {
       // Foreign session traffic on the same process receives no reservation
       // marker; the runtime's admission fence rejects it downstream.
@@ -308,6 +425,12 @@ class DesktopRuntime extends ChangeNotifier {
       update?['entryId'],
       update?['entry_id'],
     ]);
+    if (session._replaying &&
+        session._importHistory != null &&
+        !isSessionScoped) {
+      if (update != null) session._importHistory!.add(update);
+      return;
+    }
     if (session._replaying && turnScopedWithoutWireId) {
       // Official `session/load` replay. ACP v1 gives no wire turn id and a
       // replay has no host prompt reservation, so attribution may come only
@@ -381,9 +504,9 @@ class DesktopRuntime extends ChangeNotifier {
     // applyDesktopAcpEvent when the reducer handled the event). Without this,
     // streamed updates would not render before the PromptResponse terminal.
     notifyListeners();
-    if (!result.handled) {
+    if (!result.handled && !session._replaying) {
       debugPrint(
-        '[DesktopRuntime] unhandled $method for conversation '
+        '[DesktopRuntime] unhandled $method ($sessionUpdate) for conversation '
         '${session.conversationId}',
       );
     } else if (result.compatibilityWarning != null) {
@@ -403,22 +526,28 @@ class DesktopRuntime extends ChangeNotifier {
     DesktopSession session,
     String method,
     Map<String, dynamic> params,
+    acp.RequestContext? request,
   ) async {
     if (session._closed || session._failed) {
-      throw DesktopAcpRpcError(
-        code: -32603,
-        message: 'This ACP session is no longer active.',
-      );
+      throw acp.RequestError.resourceNotFound();
     }
-    switch (method) {
-      case 'session/request_permission':
-        return session._openPermissionRequest(params);
-      default:
-        throw DesktopAcpRpcError(
-          code: -32601,
-          message: 'This client does not implement or advertise "$method".',
-        );
+    if (method == 'elicitation/create') {
+      if (!session.busy ||
+          params['sessionId'] != session.sessionId ||
+          params['mode'] != 'form') {
+        return acp.CreateElicitationResponse.cancel().toJson();
+      }
+      return session._ask(params, request);
     }
+    if (method != 'session/request_permission') {
+      throw acp.RequestError.methodNotFound(method);
+    }
+    if (!session.busy || params['sessionId'] != session.sessionId) {
+      return {
+        'outcome': {'outcome': 'cancelled'},
+      };
+    }
+    return session._openPermissionRequest(params, request);
   }
 
   /// Terminal path when the process dies without an official close: the
@@ -484,15 +613,21 @@ class DesktopPermissionOption {
   final String description;
 }
 
-/// A pending Agent permission request awaiting [DesktopRuntime.reply].
+/// An active, session-scoped ACP request for approval or form input.
 class DesktopPermissionRequest {
   const DesktopPermissionRequest({
     required this.options,
     this.toolCallId,
     this.toolTitle,
     this.toolKind,
+    this.detail = '',
+    this.requestId,
+    this.question,
   });
 
+  final DesktopQuestion? question;
+  final String detail;
+  final String? requestId;
   final List<DesktopPermissionOption> options;
 
   /// Identity of the tool call this request belongs to, when provided.

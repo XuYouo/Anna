@@ -26,6 +26,10 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  acp_dart: ^0.6.1
+  crypto: ^3.0.7
+  mcp_dart: ^2.4.5
+  xterm: ^4.0.0
   shared_preferences: ^2.5.5
   intl: ^0.20.3
   flutter_markdown_plus: ^1.0.12

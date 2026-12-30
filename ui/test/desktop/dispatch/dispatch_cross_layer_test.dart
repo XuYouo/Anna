@@ -223,6 +223,10 @@ void main() {
     // Approval requests belong to separate processes/tool calls.
     final approvalA = controller.approvalFor(idA)!;
     final approvalB = controller.approvalFor(idB)!;
+    // Each fixture starts its own JSON-RPC sequence. The same wire id
+    // must still produce two distinct approval rows and independent replies.
+    expect(sessionA.permission!.requestId, isNotNull);
+    expect(sessionA.permission!.requestId, sessionB.permission!.requestId);
     expect(approvalA.requestId, isNotEmpty);
     expect(approvalA.requestId, isNot(approvalB.requestId));
 

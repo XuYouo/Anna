@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/theme/theme_context.dart';
 
 /// Shared desktop integrated titlebar / toolbar height across left sidebar,
@@ -73,6 +74,9 @@ class DesktopWindowChrome extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  Future<void> setBackgroundSchedules(bool enabled) =>
+      _channel.invokeMethod<void>('backgroundSchedules', enabled);
+
   Future<void> _syncInitialFullScreenState() async {
     try {
       final value = await _channel.invokeMethod<bool>('isFullScreen');
@@ -86,6 +90,28 @@ class DesktopWindowChrome extends ChangeNotifier {
   }
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (call.method == 'fileDrag' || call.method == 'fileDrop') {
+      final input = call.arguments;
+      if (input is! Map || input['x'] is! num || input['y'] is! num) {
+        return DesktopFileDropTarget.dispatch(null);
+      }
+      final point = Offset(
+        (input['x'] as num).toDouble(),
+        (input['y'] as num).toDouble(),
+      );
+      if (call.method == 'fileDrag') {
+        return DesktopFileDropTarget.dispatch(point);
+      }
+      final raw = input['paths'];
+      final paths = raw is List
+          ? raw
+                .whereType<String>()
+                .where((path) => path.startsWith('/'))
+                .toSet()
+                .toList()
+          : <String>[];
+      return DesktopFileDropTarget.dispatch(point, paths: paths);
+    }
     if (call.method == 'onFullScreenChanged') {
       final next = call.arguments == true;
       if (next != _isFullScreen) {
@@ -149,8 +175,10 @@ class DesktopWindowDragArea extends StatelessWidget {
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             excludeFromSemantics: true,
-            onPanStart: (_) => unawaited(DesktopWindowChrome.instance.startDragging()),
-            onDoubleTap: () => unawaited(DesktopWindowChrome.instance.toggleZoom()),
+            onPanStart: (_) =>
+                unawaited(DesktopWindowChrome.instance.startDragging()),
+            onDoubleTap: () =>
+                unawaited(DesktopWindowChrome.instance.toggleZoom()),
             child: const SizedBox.expand(),
           ),
         ),

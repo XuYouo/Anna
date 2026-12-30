@@ -19,6 +19,8 @@ class HomeConversationTileContent extends StatelessWidget {
     this.badge,
     this.isExecuting = false,
     this.avatarColorIndex,
+    this.compact = false,
+    this.trailing,
   });
 
   final ConversationModel conversation;
@@ -29,6 +31,10 @@ class HomeConversationTileContent extends StatelessWidget {
   final Widget? badge;
   final bool isExecuting;
   final int? avatarColorIndex;
+
+  /// For dense sidebars with a single-line title and an optional timestamp.
+  final bool compact;
+  final Widget? trailing;
 
   static final _whitespace = RegExp(r'\s+');
 
@@ -102,6 +108,73 @@ class HomeConversationTileContent extends StatelessWidget {
     );
     final locale = Localizations.localeOf(context);
     final english = locale.languageCode != 'zh';
+    if (compact) {
+      final preview = _preview(english);
+      final name = conversation.agentId?.trim() ?? '';
+      return Tooltip(
+        message: preview == title ? title : '$title\n$preview',
+        waitDuration: const Duration(milliseconds: 700),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 32),
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: 16,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    leading ??
+                        AgentBrandIcon(
+                          agentId: name,
+                          tint: palette.textSecondary,
+                          size: 14,
+                          fallbackColor: palette.textSecondary,
+                        ),
+                    if (isExecuting)
+                      PositionedDirectional(
+                        end: -2,
+                        bottom: -2,
+                        child: Semantics(
+                          label: english ? 'Running' : '进行中',
+                          child: Container(
+                            key: const ValueKey(
+                              'home-conversation-executing-dot',
+                            ),
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: palette.brandPrimary,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: palette.pageBackground),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.3,
+                    fontWeight: FontWeight.w400,
+                    color: palette.textPrimary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  child: titleWidget ?? Text(title),
+                ),
+              ),
+              if (badge != null) ...[const SizedBox(width: 6), badge!],
+              if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+            ],
+          ),
+        ),
+      );
+    }
     final titleStyle = TextStyle(
       fontSize: 16,
       height: 1.25,

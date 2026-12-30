@@ -62,10 +62,7 @@ fi
 bash "$SCRIPT_DIR/prepare_resources.sh"
 (cd "$HOST_DIR" && "$FLUTTER" pub get)
 
-TARGET_ARGS=()
-if [ -n "${OMNI_ENTRYPOINT:-}" ]; then
-  TARGET_ARGS=(-t "$OMNI_ENTRYPOINT")
-fi
+TARGET_ARGS=(-t "${OMNI_ENTRYPOINT:-lib/main.dart}")
 
 (cd "$HOST_DIR" && "$FLUTTER" build macos "--$MODE" "${TARGET_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
@@ -97,5 +94,25 @@ else
   echo "[build] Warning: built with --skip-sidecar; $APP_BUNDLE has no embedded Go sidecar." >&2
 fi
 
+AGENTS="$APP_BUNDLE/Contents/Resources/agents"
+for tool in codex-acp claude-agent-acp omnibot-pi-acp; do
+  if [ ! -x "$AGENTS/bin/$tool" ]; then
+    echo "error: embedded agent launcher missing: $tool" >&2
+    exit 1
+  fi
+done
+for path in package-lock.json pi/package-lock.json pi/LICENSE pi/dist/index.js \
+            node_modules/@agentclientprotocol/{codex-acp,claude-agent-acp}/{dist/index.js,LICENSE}; do
+  if [ ! -s "$AGENTS/$path" ]; then
+    echo "error: incomplete agent package: $path" >&2
+    exit 1
+  fi
+done
+if [ -e "$APP_BUNDLE/Contents/Helpers/node" ]; then
+  echo 'error: obsolete Node.js binary found in app bundle' >&2
+  exit 1
+fi
+OMNI_AGENT_NODE="$(command -v node)" "$AGENTS/bin/omnibot-pi-acp" --health
+bash "$SCRIPT_DIR/verify_macos_binaries.sh" "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 echo "[build] Built and verified $APP_BUNDLE"

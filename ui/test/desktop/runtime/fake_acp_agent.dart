@@ -221,17 +221,56 @@ class _FakeAgent {
     switch (method) {
       case 'initialize':
         if (script == 'crashBoot') exit(3);
+        if (script == 'questions' &&
+            params['clientCapabilities']?['elicitation']?['form'] is! Map) {
+          _respondError(id, -32602, 'Missing form capability');
+          return;
+        }
         if (script == 'slowInit') {
           await Future<void>.delayed(const Duration(milliseconds: 300));
         }
         _respond(id, <String, dynamic>{
           'protocolVersion': 1,
+          if (script == 'login' &&
+              params['clientCapabilities']?['auth']?['terminal'] == true)
+            'authMethods': [
+              {'id': 'browser', 'name': 'Sign in'},
+              {
+                'id': 'terminal-id',
+                'type': 'terminal',
+                'name': 'Terminal',
+                'args': ['--login', 'one argument'],
+                'env': {'LOGIN': 'yes'},
+              },
+            ],
           'agentCapabilities': _capabilities,
           'agentInfo': <String, dynamic>{
             'name': 'fake-acp-agent',
             'version': '1.0',
           },
         });
+        return;
+      case 'authenticate':
+        if (script != 'login' || params['methodId'] != 'browser') {
+          _respondError(id, -32602, 'unsupported login');
+          return;
+        }
+        Future<String> ask(String url) async {
+          final answer = await request('elicitation/create', {
+            'mode': 'url',
+            'requestId': id,
+            'message': 'Sign in',
+            'elicitationId': 'abc',
+            'url': url,
+          });
+          return answer['action'] as String;
+        }
+        if (await ask('file:///tmp/x') != 'decline' ||
+            await ask('https://auth.example.test/authorize') != 'accept') {
+          _respondError(id, -32000, 'not authenticated');
+          return;
+        }
+        _respond(id, {});
         return;
       case 'session/new':
         _sessionId = 'fake-session-${++_nextId - 100}';
@@ -322,6 +361,47 @@ class _FakeAgent {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         _respond(id, <String, dynamic>{
+          'stopReason': _cancelRequested ? 'cancelled' : 'end_turn',
+        });
+        return;
+      case 'questions':
+        Future<Map<String, dynamic>> ask(String session, String title) =>
+            request('elicitation/create', {
+              'sessionId': session,
+              'mode': 'form',
+              'message': title,
+              'toolCallId': 'choice',
+              'requestedSchema': {
+                'type': 'object',
+                'properties': {
+                  'plan': {
+                    'type': 'string',
+                    'oneOf': [
+                      {'const': 'lite', 'title': '轻量'},
+                      {'const': 'full', 'title': '完整'},
+                    ],
+                  },
+                  'dirs': {
+                    'type': 'array',
+                    'items': {
+                      'type': 'string',
+                      'enum': ['a', 'b'],
+                    },
+                    'minItems': 1,
+                  },
+                  'count': {'type': 'integer', 'minimum': 1, 'maximum': 4},
+                  'save': {'type': 'boolean', 'default': true},
+                },
+                'required': ['plan', 'dirs', 'count'],
+              },
+            });
+        final foreign = await ask('other', 'never');
+        final answers = await Future.wait([
+          ask(_sessionId!, '先选择方案'),
+          ask(_sessionId!, '确认下一项'),
+        ]);
+        _sendChunk(jsonEncode([foreign, ...answers]));
+        _respond(id, {
           'stopReason': _cancelRequested ? 'cancelled' : 'end_turn',
         });
         return;

@@ -1,0 +1,572 @@
+part of '../desktop_controller.dart';
+
+extension DesktopProviders on DesktopWorkbenchController {
+  List<DesktopProvider> get providers => List.unmodifiable(_providers);
+  DesktopProvider? providerFor(String id) =>
+      _providers.where((p) => p.id == id).firstOrNull;
+
+  int handoffBudget(String presetId) =>
+      providerFor(presetId)?.handoffBudget ?? 32000;
+
+  Map<String, String> registryFlagsFor(DesktopConversationRecord record) {
+    final preset = _customPresets
+        .where(
+          (p) => p.id == record.presetId && p.executable == record.executable,
+        )
+        .firstOrNull;
+    return preset?.registryFlags ?? const {};
+  }
+
+  Future<void> addRegistryAgent(AgentCliPreset item) async {
+    final using = conversations.where((r) => r.presetId == item.id);
+    if (using.any(
+          (r) => isThreadOccupied(r.id) || queuedFor(r.id).isNotEmpty,
+        ) ||
+        phoneBridge.providerId == item.id) {
+      throw StateError('请先结束此智能体的活动会话、桥接与队列');
+    }
+    await applySettings(
+      themeModeName: themeMode.name,
+      sendWithEnterValue: sendWithEnter,
+      defaultPresetIdValue: defaultPresetId,
+      customPresetsValue: [
+        for (final p in customPresets)
+          if (p.id != item.id) p,
+        item,
+      ],
+      presetOverridesValue: presetOverrides,
+    );
+    await probeCliPreset(item, force: true);
+  }
+
+  void _restoreProviders() {
+    for (final raw in store.loadWorkbenchItems('providers')) {
+      try {
+        final item = DesktopProvider.fromJson(raw);
+        if (providerFor(item.id) == null) _providers.add(item);
+      } catch (_) {
+        continue;
+      }
+    }
+  }
+
+  Future<void> _pauseProviderSchedules(
+    String id, {
+    List<String>? validModels,
+  }) async {
+    bool affected(DesktopSchedule job) =>
+        job.presetId == id &&
+        (job.enabled || job.pending) &&
+        (validModels == null ||
+            job.modelId != null && !validModels.contains(job.modelId));
+    if (!schedules.any(affected)) return;
+    await _commitSchedules((jobs) {
+      for (final job in jobs.values.where(affected).toList()) {
+        if (job.pending || _claiming.contains(job.id)) {
+          throw StateError('请先完成或停止使用此提供商的定时任务');
+        }
+        jobs[job.id] = job.scheduled(next: null);
+      }
+    });
+    onNotice?.call('受影响的定时任务已暂停，请检查配置后再启用');
+  }
+
+  bool _forgetProviderBookmarks(String id, {List<String>? validModels}) {
+    var changed = false;
+    for (final r in _conversations.toList()) {
+      final saved = r.thread.bookmarks[id];
+      if (saved == null ||
+          validModels != null && validModels.contains(saved.model)) {
+        continue;
+      }
+      final bookmarks = {...r.thread.bookmarks}..remove(id);
+      _updateRecord(
+        r.id,
+        (item) =>
+            item.copyWith(thread: item.thread.copyWith(bookmarks: bookmarks)),
+      );
+      changed = true;
+    }
+    return changed;
+  }
+
+  Future<void> saveProvider(
+    DesktopProvider profile, {
+    String? key,
+    bool makeDefault = false,
+  }) async {
+    profile.validate();
+    final old = providerFor(profile.id);
+    if (old != null && old.revision >= profile.revision) {
+      throw StateError('提供商已更改，请重新打开后保存');
+    }
+    final using = conversations
+        .where((record) => record.presetId == profile.id)
+        .toList();
+    if (using.any((r) => isThreadOccupied(r.id))) {
+      throw StateError('该提供商有会话正在运行，请等本轮结束再修改');
+    }
+    if (using.any((r) => queuedFor(r.id).isNotEmpty)) {
+      throw StateError('请先处理该提供商的消息队列');
+    }
+    if (phoneBridge.providerId == profile.id) {
+      throw StateError('该提供商还在为手机提供服务，请先停止桥接');
+    }
+    final routeChanged =
+        old != null &&
+        (old.api != profile.api || old.baseUrl != profile.baseUrl);
+    final valid = routeChanged ? null : profile.models;
+    if (profile.hasCredential && key == null) {
+      await providerService.credential(profile);
+    }
+    if (old != null) {
+      await _pauseProviderSchedules(profile.id, validModels: valid);
+    }
+    if (key != null || old?.hasCredential == true && !profile.hasCredential) {
+      await providerService.saveCredential(profile, key);
+    }
+    final next = [
+      for (final p in _providers)
+        if (p.id != profile.id) p,
+      profile,
+    ];
+    await store.saveWorkbenchItems('providers', [
+      for (final p in next) p.toJson(),
+    ]);
+    _providers
+      ..clear()
+      ..addAll(next);
+    final invalidated = _forgetProviderBookmarks(
+      profile.id,
+      validModels: valid,
+    );
+    if (makeDefault) setDefaultPreset(profile.id);
+    for (final record in using) {
+      final missingModel =
+          record.modelId != null && !profile.models.contains(record.modelId);
+      if (runtime.lookup(record.id) != null) await closeSession(record.id);
+      if (old != null &&
+          old.tools != profile.tools &&
+          record.permissionPolicy != DesktopPermissionPolicy.ask) {
+        setPermissionPolicy(record.id, DesktopPermissionPolicy.ask);
+      }
+      if (routeChanged || missingModel) {
+        final history = messagesFor(record.id);
+        _updateRecord(
+          record.id,
+          (r) => r.copyWith(
+            clearSessionId: true,
+            modeId: 'on-request',
+            modelId: profile.models.first,
+            permissionPolicy: DesktopPermissionPolicy.ask,
+            thread: r.thread.copyWith(
+              config: const {},
+              pendingContext: DesktopHandoff.compose(
+                history,
+                r.thread,
+                maxChars: profile.handoffBudget,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    if (using.isNotEmpty || invalidated) _persistConversations();
+    _changed();
+  }
+
+  Future<void> removeProvider(String id) async {
+    final item = providerFor(id);
+    if (item == null) return;
+    final using = conversations.where((r) => r.presetId == id).toList();
+    if (using.any((r) => isThreadOccupied(r.id))) {
+      throw StateError('请先停止该提供商正在运行的会话');
+    }
+    if (using.any((r) => queuedFor(r.id).isNotEmpty)) {
+      throw StateError('请先处理该提供商的消息队列');
+    }
+    if (phoneBridge.providerId == id) throw StateError('请先停止使用此提供商的手机桥接');
+    await _pauseProviderSchedules(id);
+    for (final r in using) {
+      await closeSession(r.id);
+    }
+    if (item.hasCredential) await providerService.credentials.remove(id);
+    final next = _providers.where((p) => p.id != id).toList();
+    await store.saveWorkbenchItems('providers', [
+      for (final p in next) p.toJson(),
+    ]);
+    _providers
+      ..clear()
+      ..addAll(next);
+    if (_forgetProviderBookmarks(id)) _persistConversations();
+    if (defaultPresetId == id) {
+      setDefaultPreset(
+        _pickBestInstalledPreset()?.id ?? effectivePresets.first.id,
+      );
+    }
+    for (final r in using) {
+      openErrors[r.id] = '提供商「${item.name}」已移除，请选择其他提供商继续';
+    }
+    _resolvedExecutableCache.clear();
+    _changed();
+  }
+
+  /// Probe the real ACP handshake in the target directory, without sending a
+  /// billable model request, replacing a chat, or touching the active runtime.
+  Future<({int models, String? model, List<String> modes})> checkProvider(
+    AgentCliPreset preset,
+    String cwd,
+  ) async {
+    final runtime = DesktopRuntime();
+    final profile = providerFor(preset.id);
+    final launch = profile == null
+        ? null
+        : await providerService.launch(profile, null);
+    const id = 'provider-check';
+    try {
+      await runtime.open(
+        conversationId: id,
+        cwd: cwd,
+        executable: launch?.executable ?? preset.executable,
+        args: profile == null ? preset.args : const [],
+        resources: launch,
+        environment: launch?.environment ?? preset.registryFlags,
+      );
+      final session = runtime.lookup(id);
+      if (session == null || !session.isReady) {
+        throw StateError(session?.error ?? 'Agent 未能建立会话');
+      }
+      return (
+        models: session.models.length,
+        model: session.currentModelId,
+        modes: session.modes.map((m) => m.name).toList(),
+      );
+    } finally {
+      await runtime.disposeAll();
+      await launch?.close();
+      runtime.dispose();
+    }
+  }
+
+  /// An explicit live check uses an empty temporary workspace and a fresh
+  /// process, never a user's current conversation. No tool is approved.
+  Future<Duration> testProviderModel(
+    DesktopProvider profile,
+    String model,
+  ) async {
+    if (providerFor(profile.id) != profile || !profile.models.contains(model)) {
+      throw StateError('模型提供商已经变化，请重新选择');
+    }
+    final temp = await Directory.systemTemp.createTemp('omni-model-check-');
+    final probe = DesktopRuntime();
+    const id = 'model-check';
+    DesktopProviderLaunch? launch;
+    var requestedTool = false;
+    void guard() {
+      final session = probe.lookup(id);
+      if (session?.permission != null && !requestedTool) {
+        requestedTool = true;
+        unawaited(probe.cancel(id));
+      }
+    }
+
+    try {
+      probe.addListener(guard);
+      launch = await providerService.launch(profile, model);
+      await probe.open(
+        conversationId: id,
+        cwd: temp.path,
+        executable: launch.executable,
+        args: const [],
+        resources: launch,
+        environment: launch.environment,
+      );
+      final session = probe.lookup(id);
+      if (session == null || !session.isReady) {
+        throw StateError(session?.error ?? 'Agent 未能建立会话');
+      }
+      if (session.currentModelId != model) await probe.setModel(id, model);
+      if (session.currentModeId != 'on-request') {
+        await probe.setMode(id, 'on-request');
+      }
+      if (session.currentModeId != 'on-request' ||
+          session.currentModelId != model) {
+        throw StateError('Agent 未确认模型或审批模式');
+      }
+      final watch = Stopwatch()..start();
+      await probe
+          .send(id, 'Reply with just OK. Do not use tools.')
+          .timeout(
+            const Duration(seconds: 75),
+            onTimeout: () async {
+              await probe.cancel(id);
+              throw StateError('模型请求超时');
+            },
+          );
+      watch.stop();
+      if (requestedTool) throw StateError('测试请求尝试使用工具，已停止');
+      if (session.error != null ||
+          session.lastStopReason != 'end_turn' ||
+          DesktopHandoff.latestAnswer(session.messages) == null) {
+        throw StateError(session.error ?? '模型未返回文字回复');
+      }
+      return watch.elapsed;
+    } finally {
+      probe.removeListener(guard);
+      await probe.disposeAll();
+      probe.dispose();
+      await launch?.close();
+      try {
+        await temp.delete(recursive: true);
+      } on FileSystemException {
+        /* temporary workspace */
+      }
+    }
+  }
+
+  Future<void> _changeLauncher(
+    DesktopConversationRecord record,
+    AgentCliPreset? preset,
+  ) async {
+    final id = record.id;
+    _switching.add(id);
+    try {
+      if (runtime.lookup(id) != null) await closeSession(id);
+      final pending = DesktopHandoff.compose(messagesFor(id), record.thread);
+      _updateRecord(
+        id,
+        (r) => r.copyWith(
+          executable: preset?.executable ?? '',
+          args: preset?.args ?? const [],
+          clearSessionId: true,
+          clearModelId: true,
+          clearModeId: true,
+          permissionPolicy: DesktopPermissionPolicy.ask,
+          thread: r.thread.copyWith(config: const {}, pendingContext: pending),
+        ),
+      );
+      if (preset == null) {
+        openErrors[id] = '本地命令已移除，请选择其他提供商继续';
+      } else {
+        openErrors.remove(id);
+      }
+    } finally {
+      _switching.remove(id);
+    }
+  }
+
+  bool _canUseMode(String id, String value) {
+    final record = recordById(id);
+    if (record != null &&
+        providerFor(record.presetId) != null &&
+        value != 'on-request') {
+      return false;
+    }
+    if (record?.thread.kind != DesktopThreadKind.delegated) return true;
+    final parent = recordById(record?.thread.parentId);
+    if (parent?.presetId == record?.presetId && parent?.modeId == value) {
+      return true;
+    }
+    if (!const {
+      'plan',
+      'default',
+      'on-request',
+      'read-only',
+      'ask',
+    }.contains(value)) {
+      onNotice?.call('子智能体不能自行扩大权限');
+      return false;
+    }
+    return true;
+  }
+
+  bool isThreadOccupied(String id) =>
+      isSending(id) ||
+      _steeringIds.contains(id) ||
+      runtime.lookup(id)?.busy == true ||
+      _switching.contains(id) ||
+      _configuring.contains(id) ||
+      _compacting.contains(id) ||
+      _closing.contains(id) ||
+      _openingFutures.containsKey(id) ||
+      _dequeueing.contains(id);
+
+  bool isConnecting(String id) =>
+      _openingFutures.containsKey(id) || _switching.contains(id);
+
+  /// Selecting a new driver is an explicit session boundary. Never offer an
+  /// ID issued by one CLI to a different CLI, including during cold restore.
+  Future<bool> updateConversationPreset(
+    String id,
+    AgentCliPreset preset, {
+    String? model,
+  }) async {
+    final record = recordById(id);
+    if (record == null) return false;
+    if (record.presetId == preset.id &&
+        record.executable == preset.executable &&
+        DesktopWorkbenchController._stringListEquals(
+          record.args,
+          preset.args,
+        )) {
+      return model == null ? true : setModel(id, model);
+    }
+    if (isThreadOccupied(id) || queuedFor(id).isNotEmpty) {
+      onNotice?.call('请先结束当前任务并处理队列，再切换提供商');
+      return false;
+    }
+    _switching.add(id);
+    _changed();
+    try {
+      final live = runtime.lookup(id);
+      final history = messagesFor(id);
+      final bookmarks = {...record.thread.bookmarks};
+      if (!launcherMissing(record) &&
+          record.hasResumableSession &&
+          record.canResume != false &&
+          history.isNotEmpty &&
+          record.thread.pendingContext.isEmpty) {
+        bookmarks[record.presetId] = DesktopSessionBookmark(
+          id: record.sessionId!,
+          lastItemId: history.first.id,
+          model: live?.currentModelId ?? record.modelId,
+          mode: live?.currentModeId ?? record.modeId,
+          config: record.thread.config,
+        );
+      }
+      final savedTarget = bookmarks.remove(preset.id);
+      final target = record.presetId == preset.id ? null : savedTarget;
+      final profile = providerFor(preset.id);
+      final saved = target?.model;
+      final selected =
+          model ??
+          (profile != null && !profile.models.contains(saved)
+              ? profile.models.first
+              : saved);
+      final context = DesktopHandoff.compose(
+        history,
+        record.thread,
+        maxChars: handoffBudget(preset.id),
+        sinceItemId: target?.lastItemId,
+      );
+      if (live != null) await closeSession(id);
+      if (_disposed || recordById(id) == null) return false;
+      _updateRecord(
+        id,
+        (r) => r.copyWith(
+          presetId: preset.id,
+          executable: preset.executable,
+          args: preset.args,
+          sessionId: target?.id,
+          clearSessionId: target == null,
+          canResume: target == null ? null : true,
+          modelId: selected,
+          clearModelId: selected == null,
+          modeId: profile != null ? 'on-request' : target?.mode,
+          clearModeId: profile == null && target?.mode == null,
+          thread: r.thread.copyWith(
+            bookmarks: bookmarks,
+            pendingContext: context,
+            config: target?.config ?? const {},
+          ),
+          permissionPolicy: DesktopPermissionPolicy.ask,
+        ),
+      );
+      openErrors.remove(id);
+      _persistConversations();
+      _changed();
+      final next = await ensureSessionOpen(id);
+      return next?.isReady == true && openErrors[id] == null;
+    } finally {
+      _switching.remove(id);
+      _changed();
+    }
+  }
+
+  void setPermissionPolicy(String id, DesktopPermissionPolicy policy) {
+    final record = recordById(id);
+    if (record == null) return;
+    if (record.thread.kind == DesktopThreadKind.delegated) {
+      final parent = recordById(record.thread.parentId);
+      if (policy.index > (parent?.permissionPolicy.index ?? 0)) {
+        onNotice?.call('子智能体的审批范围不能超过父会话');
+        return;
+      }
+    }
+    _updateRecord(id, (r) => r.copyWith(permissionPolicy: policy));
+    runtime.lookup(id)?.permissionPolicy = policy;
+    for (final child in childrenOf(
+      id,
+    ).where((c) => c.thread.kind == DesktopThreadKind.delegated)) {
+      if (child.permissionPolicy.index > policy.index) {
+        setPermissionPolicy(child.id, policy);
+      }
+    }
+    _persistConversations();
+    _changed();
+  }
+
+  Map<String, dynamic> configFor(String id) {
+    final session = runtime.lookup(id);
+    if (session == null || !session.isReady) {
+      throw StateError(openErrors[id] ?? 'Agent 尚未连接');
+    }
+    final managed = providerFor(recordById(id)?.presetId ?? '') != null;
+    return {
+      'sessionId': session.sessionId,
+      'configOptions': [
+        for (final option in session.configOptions)
+          if (!managed || (option['category'] ?? option['id']) != 'mode')
+            option,
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> changeConfig(
+    String id,
+    String sessionId,
+    String key,
+    Object value,
+  ) async {
+    final session = runtime.lookup(id);
+    if (session == null ||
+        session.sessionId != sessionId ||
+        isThreadOccupied(id)) {
+      throw StateError('会话正在运行或已切换');
+    }
+    final option = session.configOptions
+        .where((o) => o['id'] == key)
+        .firstOrNull;
+    if (option == null) throw StateError('Agent 已移除此选项');
+    if (queuedFor(id).isNotEmpty) throw StateError('请先处理待发队列');
+    if ((option['category'] ?? key) == 'mode' &&
+        !_canUseMode(id, value.toString())) {
+      throw StateError('该模式超出当前会话的权限设置');
+    }
+    _configuring.add(id);
+    _changed();
+    try {
+      await runtime.setConfig(id, key, value);
+      if (runtime.lookup(id) != session) throw StateError('会话已切换');
+      _updateRecord(
+        id,
+        (r) => r.copyWith(
+          modelId: session.currentModelId,
+          modeId: session.currentModeId,
+          thread: r.thread.copyWith(
+            config: {
+              ...r.thread.config,
+              if (!const {'mode', 'model'}.contains(option['category'] ?? key))
+                key: value,
+            },
+          ),
+        ),
+      );
+      _persistConversations();
+      return configFor(id);
+    } finally {
+      _configuring.remove(id);
+      _changed();
+    }
+  }
+}

@@ -8,6 +8,16 @@ class _DesktopPendingPermission {
 
   final DesktopPermissionRequest request;
   final Completer<Map<String, dynamic>> completer;
+
+  void cancel() {
+    if (!completer.isCompleted) {
+      completer.complete(
+        request.question == null
+            ? DesktopSession._cancelled
+            : acp.CreateElicitationResponse.cancel().toJson(),
+      );
+    }
+  }
 }
 
 /// The live view of one desktop conversation's ACP session.
@@ -27,6 +37,7 @@ class DesktopSession {
 
   /// The caller's conversation id (string form).
   final String conversationId;
+  DesktopProcessResources? _resources;
 
   /// The shared coordinator's conversation id this session projects into.
   final int hostConversationId;
@@ -35,17 +46,50 @@ class DesktopSession {
   final DesktopRuntime _owner;
 
   DesktopAcpConnection? _connection;
+  DesktopMcpHost? _tools;
   String? _sessionId;
   bool _busy = false;
   bool _closed = false;
   bool _ready = false;
   bool _replaying = false;
+  List<Map<String, dynamic>>? _importHistory;
   bool _failed = false;
   String? _error;
   String? _activeTaskId;
   Map<String, dynamic> _agentCapabilities = <String, dynamic>{};
 
-  _DesktopPendingPermission? _pendingPermission;
+  final List<_DesktopPendingPermission> _permissions = [];
+  _DesktopPendingPermission? get _pendingPermission => _permissions.firstOrNull;
+  final List<Map<String, dynamic>> _setupUpdates = [];
+  DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask;
+  int get pendingPermissionCount => _permissions.length;
+  List<Map<String, dynamic>> get commands =>
+      List.unmodifiable(_runtime.availableAcpCommands);
+  int? get contextUsed =>
+      _runtime.conversation?.latestPromptTokensUpdatedAt == 0
+      ? null
+      : _runtime.conversation?.latestPromptTokens;
+  int? get contextLimit =>
+      contextUsed == null ? null : _runtime.conversation?.promptTokenThreshold;
+  Map<String, dynamic> _lastUsage = const {};
+  Map<String, dynamic> get lastUsage => Map.unmodifiable(_lastUsage);
+  String? _lastStopReason;
+  String? get lastStopReason => _lastStopReason;
+  String? _modeConfigId;
+  String? get activePromptId => _activeTaskId;
+
+  /// Reserved by the host at admission, never inferred from the latest row.
+  String? _lastPromptMessageId;
+  String? get lastPromptMessageId => _lastPromptMessageId;
+  bool _supportsSteering = false;
+  bool get supportsSteering => _supportsSteering;
+  bool get steeringInputPending => _runtime.isSteeringInputPending;
+  bool get supportsLoad => _agentCapabilities['loadSession'] == true;
+  bool supports(String name) =>
+      _normalizeStringKeyMap(_agentCapabilities['sessionCapabilities'])
+          ?.containsKey(name) ==
+      true;
+  bool get resumable => supportsLoad || supports('resume');
 
   List<DesktopConfigChoice> _modes = const <DesktopConfigChoice>[];
   List<DesktopConfigChoice> _models = const <DesktopConfigChoice>[];
@@ -108,10 +152,14 @@ class DesktopSession {
     required String executable,
     required List<String> args,
     required String? requestedSessionId,
+    required Map<String, String> environment,
+    required List<Map<String, dynamic>> mcpServers,
   }) async {
     try {
       final connection = await DesktopAcpConnection.start(
+        canStart: () => !_closed && !_failed,
         executable: executable,
+        environment: environment,
         args: args,
         cwd: cwd,
       );
@@ -123,37 +171,34 @@ class DesktopSession {
       }
       connection.onNotification = (message) =>
           _owner._handleAgentNotification(this, message);
-      connection.onRequest = (method, params) =>
-          _owner._handleAgentRequest(this, method, params);
+      connection.onRequest = (method, params, request) =>
+          _owner._handleAgentRequest(this, method, params, request);
       connection.onClosed = (error) =>
           _owner._handleConnectionClosed(this, error);
 
-      final initResult = await connection.request(
-        'initialize',
-        <String, dynamic>{
-          'protocolVersion': 1,
-          // No fs, no terminal: the Agent manages project files itself; this
-          // host never reads or writes arbitrary filesystem paths on its
-          // behalf, so the capability is simply not advertised.
-          'clientCapabilities': <String, dynamic>{},
-          'clientInfo': <String, dynamic>{
-            'name': 'OmnibotApp Desktop',
-            'title': 'Omnibot Desktop',
-            'version': '1.0.0',
-          },
-        },
-      );
+      final initResult = await connection.initialize();
       _applyInitializeResult(initResult);
-      if (!_acceptsInitializeResult(initResult)) {
-        throw StateError(
-          'This Agent speaks an ACP protocol version this client does not '
-          'support; the connection was closed.',
-        );
-      }
 
+      final httpMcp =
+          _normalizeStringKeyMap(
+            _agentCapabilities['mcpCapabilities'],
+          )?['http'] ==
+          true;
+      final tools = _tools;
+      final localTools = httpMcp && tools != null ? await tools.open() : null;
+      if (_closed || _failed) return;
       final setupParams = <String, dynamic>{
         'cwd': cwd,
-        'mcpServers': <Map<String, dynamic>>[],
+        'mcpServers': [
+          ?localTools,
+          for (final server in mcpServers)
+            if (server['type'] != 'http' ||
+                _normalizeStringKeyMap(
+                      _agentCapabilities['mcpCapabilities'],
+                    )?['http'] ==
+                    true)
+              server,
+        ],
       };
       if (requestedSessionId != null && requestedSessionId.isNotEmpty) {
         final loadSupported = _agentCapabilities['loadSession'] == true;
@@ -184,7 +229,27 @@ class DesktopSession {
         final result = await connection.request('session/new', setupParams);
         _applySessionSetup(result);
       }
+      if (_sessionId == null ||
+          (requestedSessionId != null &&
+              requestedSessionId.isNotEmpty &&
+              _sessionId != requestedSessionId)) {
+        throw StateError('Agent 返回了无效的会话标识');
+      }
       _ready = !_closed && !_failed;
+      if (_ready) {
+        if (_importHistory != null) {
+          _owner._coordinator.importDesktopAcpHistory(
+            conversationId: hostConversationId,
+            sessionId: _sessionId!,
+            updates: _importHistory!,
+          );
+          _importHistory = null;
+        }
+        for (final update in _setupUpdates) {
+          _owner._handleAgentNotification(this, update);
+        }
+      }
+      _setupUpdates.clear();
     } on Object catch (error) {
       // The session never secured its identity: stop claiming the requested
       // id so the dead session cannot be mistaken for a live connection.
@@ -192,13 +257,6 @@ class DesktopSession {
       _fail(error);
       await _kill();
     }
-  }
-
-  /// This client speaks ACP v1 exactly. An Agent that answered with another
-  /// version cannot be driven by this runtime.
-  bool _acceptsInitializeResult(Object? result) {
-    final version = _normalizeStringKeyMap(result)?['protocolVersion'];
-    return version is num && version.toInt() == 1;
   }
 
   Future<void> _loadSession({
@@ -231,6 +289,9 @@ class DesktopSession {
     if (map == null) return;
     final capabilities = _normalizeStringKeyMap(map['agentCapabilities']);
     _agentCapabilities = capabilities ?? <String, dynamic>{};
+    final meta = _normalizeStringKeyMap(map['_meta']);
+    _supportsSteering =
+        _normalizeStringKeyMap(meta?['steering'])?['supported'] == true;
   }
 
   void _applySessionSetup(Object? result, {String? requestedSessionId}) {
@@ -274,7 +335,8 @@ class DesktopSession {
 
   void _absorbConfigOptions(List<Map<String, dynamic>> options) {
     for (final option in options) {
-      final category = (option['category']?.toString() ?? '')
+      final category = (option['category'] ?? option['id'] ?? '')
+          .toString()
           .toLowerCase()
           .trim();
       final rawChoices = option['options'];
@@ -286,6 +348,7 @@ class DesktopSession {
           ? ((rawCurrent['value'] ?? rawCurrent['id'])?.toString().trim() ?? '')
           : (rawCurrent?.toString().trim() ?? '');
       if (category == 'mode') {
+        _modeConfigId = option['id']?.toString();
         _modes = parsed;
         if (currentId.isNotEmpty) _currentModeId = currentId;
       } else if (category == 'model') {
@@ -305,6 +368,24 @@ class DesktopSession {
       final choice = rawChoice.map(
         (key, value) => MapEntry(key.toString(), value),
       );
+      if (choice['options'] is List) {
+        final group = (choice['name'] ?? choice['group'] ?? '')
+            .toString()
+            .trim();
+        for (final sub in _parseConfigChoices(choice['options'])) {
+          choices.add(
+            DesktopConfigChoice(
+              id: sub.id,
+              name: sub.name,
+              description: [
+                if (group.isNotEmpty) group,
+                if (sub.description.isNotEmpty) sub.description,
+              ].join(' · '),
+            ),
+          );
+        }
+        continue;
+      }
       final id = (choice['value'] ?? choice['id'] ?? choice['modelId'])
           ?.toString()
           .trim();
@@ -329,14 +410,21 @@ class DesktopSession {
     _absorbConfigOptions(_runtime.acpConfigOptions);
   }
 
-  Future<void> _send(String text) async {
+  Object? _readingAttachments;
+
+  Future<void> _send(
+    String text, {
+    String? context,
+    required List<DesktopAttachment> attachments,
+    String? promptId,
+  }) async {
     if (text.trim().isEmpty) {
       throw ArgumentError.value(text, 'text', 'Prompt text is empty.');
     }
     if (_closed) {
       throw StateError('This desktop Agent session is closed.');
     }
-    if (_busy) {
+    if (_busy || _readingAttachments != null) {
       throw StateError(
         'A prompt is already active for conversation "$conversationId"; '
         'desktop runtimes never queue or auto-resend prompts.',
@@ -350,13 +438,42 @@ class DesktopSession {
       );
     }
 
+    final List<acp.ContentBlock> blocks;
+    if (attachments.isEmpty && context == null) {
+      blocks = [acp.TextContentBlock(text: text)];
+    } else {
+      final read = Object();
+      _readingAttachments = read;
+      try {
+        blocks = await _promptBlocks(
+          text: text,
+          context: context,
+          attachments: attachments,
+          capabilities: _agentCapabilities,
+        );
+        if (_readingAttachments != read) throw StateError('已取消发送');
+      } finally {
+        if (_readingAttachments == read) _readingAttachments = null;
+      }
+    }
+    if (_closed ||
+        _busy ||
+        !_ready ||
+        connection != _connection ||
+        sessionId != _sessionId) {
+      throw StateError('会话已改变，请检查后重新发送');
+    }
     final baseId =
+        promptId ??
         'desktop-$hostConversationId-${DateTime.now().microsecondsSinceEpoch}';
     final taskId = '$baseId-ai';
     final userMessageId = '$baseId-user';
+    _lastPromptMessageId = userMessageId;
     _activeTaskId = taskId;
     _busy = true;
     _error = null;
+    _lastStopReason = null;
+    _lastUsage = const {};
     final coordinator = _owner._coordinator;
     // The host commits the user message before the official turn starts;
     // live ACP echoes converge on it through the shared reducer's
@@ -367,7 +484,13 @@ class DesktopSession {
         id: userMessageId,
         type: 1,
         user: 1,
-        content: <String, dynamic>{'id': userMessageId, 'text': text},
+        content: <String, dynamic>{
+          'id': userMessageId,
+          'text': text,
+          if (attachments.isNotEmpty)
+            'attachments': attachments.map((a) => a.toJson()).toList(),
+          if (_currentModelId != null) 'modelId': _currentModelId,
+        },
       ),
     );
     coordinator.registerTask(
@@ -395,17 +518,17 @@ class DesktopSession {
     try {
       final result = await connection.request(
         'session/prompt',
-        <String, dynamic>{
-          'sessionId': sessionId,
-          'prompt': <Map<String, dynamic>>[
-            <String, dynamic>{'type': 'text', 'text': text},
-          ],
-        },
+        acp.PromptRequest(sessionId: sessionId, prompt: blocks).toJson(),
       );
       final resultMap = _normalizeStringKeyMap(result);
+      _lastUsage = _normalizeStringKeyMap(resultMap?['usage']) ?? const {};
       stopReason = resultMap?['stopReason']?.toString();
+      if (stopReason == null || stopReason.isEmpty) {
+        throw StateError('Agent 返回的 PromptResponse 缺少 stopReason');
+      }
     } on Object catch (error) {
       failure = error;
+      if (connection.exited && !_closed) _fail(error);
     }
     // A process failure may already have applied this turn's terminal via
     // `_fail`, which clears `_activeTaskId`. Ownership of the local turn id
@@ -413,6 +536,28 @@ class DesktopSession {
     // applied, never a duplicate.
     final stillOwnsTurn = identical(_activeTaskId, taskId);
     if (!_closed && stillOwnsTurn) {
+      _lastStopReason = failure == null ? stopReason : null;
+      final index = messages.indexWhere(
+        (m) => m.id == userMessageId && m.user == 1,
+      );
+      if (index >= 0 && _lastUsage.isNotEmpty) {
+        final counters = <String, dynamic>{
+          for (final name in const [
+            'inputTokens',
+            'outputTokens',
+            'cacheReadTokens',
+            'cacheWriteTokens',
+            'thoughtTokens',
+            'totalTokens',
+          ])
+            if (_lastUsage[name] is num)
+              name: (_lastUsage[name] as num).toInt(),
+        };
+        if (counters.isNotEmpty) {
+          messages[index] = messages[index].copyWith(turnUsage: counters);
+        }
+      }
+      _cancelPermissions();
       if (failure != null) {
         _error = formatAgentRuntimeErrorForUser(failure);
       }
@@ -431,19 +576,90 @@ class DesktopSession {
     }
   }
 
+  /// This extension only inserts into the turn that owns this prompt.
+  /// It must never start a new turn when the target has already finished.
+  Future<bool> _steer({
+    required String expectedTurnId,
+    required String requestId,
+    required String text,
+  }) async {
+    final sessionId = _sessionId;
+    final connection = _connection;
+    if (!supportsSteering ||
+        !_busy ||
+        _closed ||
+        _failed ||
+        sessionId == null ||
+        connection == null ||
+        expectedTurnId != _activeTaskId ||
+        text.trim().isEmpty ||
+        steeringInputPending) {
+      return false;
+    }
+    _runtime.isSteeringInputPending = true;
+    _owner._notifyDesktopChanged();
+    bool echoed() =>
+        messages.any((m) => m.streamMeta?['steeringRequestId'] == requestId);
+    try {
+      final response = _normalizeStringKeyMap(
+        await connection.request(
+          '_session/steering',
+          AgentRuntimeService.steeringInput(
+            sessionId: sessionId,
+            expectedTurnId: expectedTurnId,
+            requestId: requestId,
+            text: text,
+          ),
+        ),
+      );
+      if (echoed()) return true;
+      if (response?['outcome'] == 'promptRequired') return false;
+      if (response?['outcome'] != 'injected') {
+        throw StateError('Agent 未确认这条补充，已保留草稿');
+      }
+      // Some v1 providers only acknowledge the insertion. Keep the actual
+      // user's input under the original host reservation like an initial send.
+      final id = '$requestId-agent-user';
+      messages.insert(
+        0,
+        ChatMessageModel(
+          id: id,
+          user: 1,
+          type: 1,
+          content: {'id': id, 'text': text},
+          streamMeta: {
+            'sessionId': sessionId,
+            'turnId': expectedTurnId,
+            'runId': expectedTurnId,
+            'kind': 'user_message',
+            'steeringRequestId': requestId,
+          },
+        ),
+      );
+      return true;
+    } catch (_) {
+      if (echoed()) return true;
+      rethrow;
+    } finally {
+      _runtime.isSteeringInputPending = false;
+      if (!_closed) _owner._notifyDesktopChanged();
+    }
+  }
+
   Future<void> _cancel() async {
+    _readingAttachments = null;
+    if (!_busy) return;
     // Official cancellation contract: answer every pending
     // session/request_permission with the cancelled outcome, then notify
     // session/cancel. The terminal remains the official prompt response.
-    _resolvePermission(<String, dynamic>{
-      'outcome': <String, dynamic>{'outcome': 'cancelled'},
-    });
+    _cancelPermissions();
     final connection = _connection;
     final sessionId = _sessionId;
     if (connection != null && sessionId != null && !connection.exited) {
-      connection.notify('session/cancel', <String, dynamic>{
-        'sessionId': sessionId,
-      });
+      connection.notify(
+        'session/cancel',
+        acp.CancelNotification(sessionId: sessionId).toJson(),
+      );
     }
     _owner._notifyDesktopChanged();
   }
@@ -484,39 +700,142 @@ class DesktopSession {
     if (_modes.isNotEmpty && !_modes.any((choice) => choice.id == normalized)) {
       throw ArgumentError.value(modeId, 'modeId', 'Unknown session mode.');
     }
-    await connection.request('session/set_mode', <String, dynamic>{
-      'sessionId': sessionId,
-      'modeId': normalized,
-    });
-    // current_mode_update keeps the shared runtime authoritative; set the
-    // view only if the Agent did not project the change itself.
-    if (_runtime.currentAcpModeId == null) _currentModeId = normalized;
+    if (_modeConfigId != null) return _setConfig(_modeConfigId!, normalized);
+    await connection.request(
+      'session/set_mode',
+      acp.SetSessionModeRequest(
+        sessionId: sessionId,
+        modeId: normalized,
+      ).toJson(),
+    );
+    if (_closed || _failed) return;
+    _runtime.currentAcpModeId = normalized;
+    _currentModeId = normalized;
     _owner._notifyDesktopChanged();
   }
 
-  Future<void> _setModel(String modelId) async {
+  Future<void> _setModel(String modelId) =>
+      _setConfig(_modelConfigId ?? 'model', modelId.trim());
+
+  Future<void> _setConfig(String configId, Object value) async {
     final connection = _connection;
-    final sessionId = _sessionId;
-    if (!_ready || connection == null || sessionId == null || _closed) {
-      throw StateError('The desktop Agent session is not open.');
+    final id = _sessionId;
+    if (!_ready || connection == null || id == null || _closed) {
+      throw StateError('会话尚未连接');
     }
-    final normalized = modelId.trim();
-    if (_models.isNotEmpty &&
-        !_models.any((choice) => choice.id == normalized)) {
-      throw ArgumentError.value(modelId, 'modelId', 'Unknown model.');
+    if (_busy) throw StateError('请在本轮结束后修改模型参数');
+    final result = await connection.request(
+      'session/set_config_option',
+      acp.SetSessionConfigOptionRequest(
+        sessionId: id,
+        configId: configId,
+        value: value,
+        type: value is bool ? 'boolean' : null,
+      ).toJson(),
+    );
+    if (_closed || _failed || !identical(connection, _connection)) {
+      throw StateError('会话已变化');
     }
-    await connection.request('session/set_config_option', <String, dynamic>{
-      'sessionId': sessionId,
-      'configId': _modelConfigId ?? 'model',
-      'value': normalized,
-    });
-    if (_currentModelId != null) _currentModelId = normalized;
+    final response = _normalizeStringKeyMap(result);
+    if (response?['configOptions'] is List) {
+      _applySessionSetup({'configOptions': response!['configOptions']});
+    } else {
+      // Some v1 agents acknowledge with {} and only send an update when a
+      // dependent choice changes. A successful reply confirms this one value.
+      _runtime.acpConfigOptions = [
+        for (final option in _runtime.acpConfigOptions)
+          if (option['id'] == configId)
+            {...option, 'currentValue': value}
+          else
+            option,
+      ];
+      _absorbConfigOptions(_runtime.acpConfigOptions);
+      if (configId == (_modelConfigId ?? 'model')) {
+        _currentModelId = value.toString();
+      }
+      if (configId == _modeConfigId) _currentModeId = value.toString();
+    }
     _owner._notifyDesktopChanged();
+  }
+
+  Future<List<Map<String, dynamic>>> _listSessions(String cwd) async {
+    if (!isReady || !supports('list')) throw StateError('该 Agent 未提供原生会话列表');
+    final items = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    String? cursor;
+    do {
+      final result = _normalizeStringKeyMap(
+        await _connection!.request(
+          'session/list',
+          acp.ListSessionsRequest(cwd: cwd, cursor: cursor).toJson(),
+        ),
+      );
+      for (final raw in (result?['sessions'] as List? ?? const [])) {
+        final item = _normalizeStringKeyMap(raw);
+        if (item != null &&
+            item['cwd'] == cwd &&
+            item['sessionId'] is String &&
+            item['sessionId'] != _sessionId) {
+          items.add(item);
+        }
+      }
+      cursor = result?['nextCursor'] as String?;
+    } while (cursor != null &&
+        cursor.isNotEmpty &&
+        seen.add(cursor) &&
+        seen.length < 20);
+    return items;
+  }
+
+  Future<void> _deleteRemoteSession(String target) async {
+    if (!isReady ||
+        !supports('delete') ||
+        target == _sessionId ||
+        target.isEmpty) {
+      throw StateError('当前不能删除此原生会话');
+    }
+    await _connection!.request(
+      'session/delete',
+      acp.DeleteSessionRequest(sessionId: target).toJson(),
+    );
+  }
+
+  Future<Map<String, dynamic>> _ask(
+    Map<String, dynamic> params,
+    acp.RequestContext? context,
+  ) async {
+    if (context == null || context.isCancelled) {
+      return acp.CreateElicitationResponse.cancel().toJson();
+    }
+    final DesktopQuestion question;
+    try {
+      question = DesktopQuestion.fromRequest(
+        acp.CreateElicitationRequest.fromJson(params),
+      );
+    } catch (_) {
+      throw acp.RequestError.invalidParams('Invalid ACP form');
+    }
+    // Permission policy only applies to tool execution. It must never answer
+    // a user's question, even for fully trusted workspaces.
+    return _waitForDecision(
+      _DesktopPendingPermission(
+        request: DesktopPermissionRequest(
+          options: const [],
+          requestId: context.requestId.toString(),
+          question: question,
+          toolTitle: question.message,
+          toolCallId: params['toolCallId']?.toString(),
+        ),
+        completer: Completer<Map<String, dynamic>>(),
+      ),
+      context,
+    );
   }
 
   Future<Map<String, dynamic>> _openPermissionRequest(
     Map<String, dynamic> params,
-  ) {
+    acp.RequestContext? context,
+  ) async {
     final options = <DesktopPermissionOption>[];
     final rawOptions = params['options'];
     if (rawOptions is List) {
@@ -544,37 +863,92 @@ class DesktopSession {
       }
     }
     final toolCall = _normalizeStringKeyMap(params['toolCall']);
-    final completer = Completer<Map<String, dynamic>>();
-    _pendingPermission = _DesktopPendingPermission(
+    final once = options.where((o) => o.kind == 'allow_once').firstOrNull;
+    final requestedTurn = _activeTaskId;
+    final allow =
+        permissionPolicy == DesktopPermissionPolicy.allow ||
+        (permissionPolicy == DesktopPermissionPolicy.edits &&
+            await _isWorkspaceEdit(toolCall));
+    if (_closed ||
+        _failed ||
+        !_busy ||
+        _activeTaskId != requestedTurn ||
+        context?.isCancelled == true ||
+        options.isEmpty) {
+      return _cancelled;
+    }
+    if (allow && once != null) {
+      return {
+        'outcome': {'outcome': 'selected', 'optionId': once.optionId},
+      };
+    }
+    final detail = toolCall?['rawInput'];
+    final pending = _DesktopPendingPermission(
       request: DesktopPermissionRequest(
         options: options,
+        requestId: context?.requestId?.toString(),
         toolCallId: toolCall?['toolCallId']?.toString(),
         toolTitle: toolCall?['title']?.toString(),
         toolKind: toolCall?['kind']?.toString(),
+        detail: detail == null
+            ? ''
+            : const JsonEncoder.withIndent('  ').convert(detail),
       ),
-      completer: completer,
+      completer: Completer<Map<String, dynamic>>(),
+    );
+    return _waitForDecision(pending, context);
+  }
+
+  Future<Map<String, dynamic>> _waitForDecision(
+    _DesktopPendingPermission pending,
+    acp.RequestContext? context,
+  ) {
+    _permissions.add(pending);
+    unawaited(
+      context?.cancelled.then((_) {
+        if (_permissions.remove(pending)) {
+          pending.cancel();
+          _owner._notifyDesktopChanged();
+        }
+      }),
     );
     _owner._notifyDesktopChanged();
-    return completer.future;
+    return pending.completer.future;
   }
 
-  void _resolvePermission(Map<String, dynamic> outcome) {
-    final pending = _pendingPermission;
-    if (pending == null) return;
-    _pendingPermission = null;
-    if (!pending.completer.isCompleted) {
-      pending.completer.complete(outcome);
+  Future<bool> _isWorkspaceEdit(Map<String, dynamic>? call) async {
+    final cwd = _runtime.conversation?.agentCwd;
+    if (cwd == null || call?['kind'] != 'edit') return false;
+    final locations = call?['locations'];
+    if (locations is! List || locations.isEmpty) return false;
+    try {
+      final scope = FsScope(await Directory(cwd).resolveSymbolicLinks());
+      for (final item in locations) {
+        final path = item is Map ? item['path'] : null;
+        if (path is! String || path.isEmpty) return false;
+        await scope.resolveForCreate(path);
+      }
+      return true;
+    } catch (_) {
+      return false;
     }
+  }
+
+  static const _cancelled = <String, dynamic>{
+    'outcome': {'outcome': 'cancelled'},
+  };
+
+  void _resolvePermission(Map<String, dynamic> outcome) {
+    if (_permissions.isEmpty) return;
+    _permissions.removeAt(0).completer.complete(outcome);
     _owner._notifyDesktopChanged();
   }
 
-  void _failPendingPermission(Object error) {
-    final pending = _pendingPermission;
-    if (pending == null) return;
-    _pendingPermission = null;
-    if (!pending.completer.isCompleted) {
-      pending.completer.completeError(error);
+  void _cancelPermissions() {
+    for (final pending in _permissions) {
+      pending.cancel();
     }
+    _permissions.clear();
   }
 
   /// Terminal path for setup failures and an unexpected process exit.
@@ -586,6 +960,8 @@ class DesktopSession {
   void _fail(Object error) {
     if (_closed || _failed) return;
     _failed = true;
+    unawaited(_tools?.close());
+    unawaited(_resources?.close());
     _error = formatAgentRuntimeErrorForUser(error);
     final activeTaskId = _activeTaskId;
     if (activeTaskId != null) {
@@ -599,17 +975,19 @@ class DesktopSession {
     }
     _busy = false;
     _ready = false;
-    _failPendingPermission(StateError('The ACP agent process has exited.'));
+    _cancelPermissions();
     _owner._notifyDesktopChanged();
   }
 
   Future<void> _teardown() async {
     if (_closed) return;
     _closed = true;
-    _owner._sessions.remove(conversationId);
-    _resolvePermission(<String, dynamic>{
-      'outcome': <String, dynamic>{'outcome': 'cancelled'},
-    });
+    if (identical(_owner._sessions[conversationId], this)) {
+      _owner._sessions.remove(conversationId);
+    }
+    await _tools?.close();
+    await _resources?.close();
+    _cancelPermissions();
     final connection = _connection;
     final sessionId = _sessionId;
     final canClose =
@@ -647,16 +1025,7 @@ class DesktopSession {
     final connection = _connection;
     if (connection == null) return;
     _connection = null;
-    connection.dispose();
-    final process = connection.process;
-    process.kill();
-    try {
-      await process.exitCode.timeout(const Duration(milliseconds: 500));
-    } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
-      // Do not wait out a wedged child; the process is detached.
-      unawaited(process.exitCode);
-    }
+    await connection.terminate();
   }
 }
 

@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
 import {
   methods, RequestError,
   type AgentContext, type ContentBlock, type McpServer, type PromptResponse,
@@ -8,12 +11,41 @@ import type { AssistantMessage, OpenAICompletionsCompat } from "@earendil-works/
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
   createAgentSession, createMcpExtension, DefaultResourceLoader, SessionManager, SettingsManager,
-  type AgentSession, type AgentSessionEvent, type ExtensionFactory, type ModelRuntime, type ToolCallEventResult,
+  type AgentSession, type AgentSessionEvent, type ExtensionFactory, type LoadSkillsResult, type ModelRuntime, type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { createModelRuntime, type LaunchConfig, PROVIDER_ID, refreshedLaunchConfig, registerModelCatalog } from "./config.js";
 import { promptContent, toolDescription } from "./content.js";
 import { sessionMcpConfig } from "./mcp.js";
 import { PiProjection } from "./projection.js";
+
+const chatPrompt = "You are a helpful assistant.";
+
+// The SDK normally puts every user skill's name, path and description in
+// every request. Limit automatic disclosure to the open workspace. Skills
+// past the metadata budget are still available by explicit /skill:name.
+function workspaceSkills(cwd: string, contextWindow: number) {
+  const root = realpathSync(cwd);
+  function withinProject(path: string) {
+    try { return realpathSync(path).startsWith(root + sep); }
+    catch { return false; }
+  }
+  const paths = root === realpathSync(homedir()) ? []
+    : [join(cwd, ".agents", "skills"), join(cwd, ".pi", "skills")].filter(withinProject);
+  return {
+    additionalSkillPaths: paths,
+    skillsOverride: (base: LoadSkillsResult): LoadSkillsResult => {
+      let remaining = Math.min(8192, Math.floor(contextWindow / 4));
+      const skills = base.skills.filter((s) => withinProject(s.filePath)).map((skill) => {
+        if (skill.disableModelInvocation) return skill;
+        const size = Buffer.byteLength(skill.name + skill.description + skill.filePath) + 128;
+        if (size > remaining) return { ...skill, disableModelInvocation: true };
+        remaining -= size;
+        return skill;
+      });
+      return { ...base, skills };
+    },
+  };
+}
 
 interface PromptOperation {
   abort: AbortController;
@@ -51,7 +83,9 @@ export class PiAcpSession {
     private config: LaunchConfig,
     private models: ModelRuntime,
     private client: AgentContext,
-  ) {}
+  ) {
+    if (config.desktopMode) this.mode = "on-request";
+  }
 
   static async create(manager: SessionManager, launchConfig: LaunchConfig, client: AgentContext, servers: McpServer[]): Promise<PiAcpSession> {
     const branch = manager.getBranch();
@@ -62,26 +96,36 @@ export class PiAcpSession {
     // so loading one conversation cannot change another conversation's next tool turn.
     const models = await createModelRuntime(config);
     const owned = new PiAcpSession(manager, config, models, client);
-    const mcpConfig = sessionMcpConfig(servers, manager.getCwd());
+    const cwd = manager.getCwd();
+    const chat = config.desktopMode === "chat";
+    const mcpConfig = sessionMcpConfig(chat ? [] : servers, cwd);
     const settings = SettingsManager.inMemory({
       retry: { enabled: false, provider: { maxRetries: 0 } },
       cacheWarming: "off",
+      // Desktop owns opt-in compaction. SDK overflow recovery would repeat
+      // a failed prompt and its default reserve exhausts small local models.
+      ...(config.desktopMode && { compaction: { enabled: false } }),
     });
-    // Credentials, tools and MCP definitions are supplied by this host. Skills
-    // and context files still use Pi's standard discovery. Third-party executable
-    // extensions are outside the first release's supported surface.
-    const resources = new DefaultResourceLoader({
-      cwd: manager.getCwd(), agentDir: config.agentDir, settingsManager: settings,
-      noExtensions: true,
-      additionalSkillPaths: config.skillPaths,
-      extensionFactories: [owned.permissions(), createMcpExtension({ loadConfig: () => mcpConfig })],
-    });
-    await resources.reload();
     const model = models.getModel(PROVIDER_ID, modelId);
     if (!model) throw RequestError.invalidParams(undefined, `Model ${modelId} is unavailable in the shared Provider.`);
+    const resources = new DefaultResourceLoader({
+      cwd, agentDir: config.agentDir, settingsManager: settings, noExtensions: true,
+      noSkills: !!config.desktopMode, additionalSkillPaths: config.skillPaths,
+      ...(config.desktopMode === "workspace" && workspaceSkills(cwd, model.contextWindow)),
+      ...(chat && {
+        noContextFiles: true, noPromptTemplates: true, additionalSkillPaths: [],
+        systemPrompt: chatPrompt, appendSystemPrompt: [],
+      }),
+      // A normal custom prompt still includes Pi's working-directory section.
+      extensionFactories: chat
+        ? [(pi) => { pi.on("before_agent_start", () => ({ systemPrompt: chatPrompt })); }]
+        : [owned.permissions(), createMcpExtension({ loadConfig: () => mcpConfig })],
+    });
+    await resources.reload();
     const result = await createAgentSession({
       cwd: manager.getCwd(), agentDir: config.agentDir, sessionManager: manager,
       settingsManager: settings, resourceLoader: resources, modelRuntime: models, model,
+      noTools: chat ? "all" : undefined,
       // The SDK's restore heuristic uses message count. Preserve the official
       // stored selection even in a session closed before its first prompt.
       thinkingLevel: (branch.findLast((entry) => entry.type === "thinking_level_change")?.thinkingLevel as ThinkingLevel | undefined) ??
@@ -131,12 +175,30 @@ export class PiAcpSession {
     });
   }
 
+  async describe() {
+    if (this.config.desktopMode === "workspace") {
+      const availableCommands = this.session.resourceLoader.getSkills().skills
+        .filter((s) => /^[\w.-]+$/.test(s.name))
+        .map((s) => ({ name: `skill:${s.name}`, description: s.description.slice(0, 256) }));
+      this.publish({ sessionUpdate: "available_commands_update", availableCommands });
+      await this.drain();
+    }
+    return {
+      modes: this.modes(),
+      configOptions: this.configOptions(),
+    };
+  }
+
   modes(): SessionModeState {
     return {
       currentModeId: this.mode,
       availableModes: [
-        { id: "full-access", name: "Full access", description: "Use the host's unrestricted execution policy." },
-        { id: "on-request", name: "Ask before tools", description: "Request host permission before executing tools." },
+        ...(this.config.desktopMode ? [] : [
+          { id: "full-access", name: "Full access", description: "Use the host's unrestricted execution policy." },
+        ]),
+        this.config.desktopMode === "chat"
+          ? { id: "on-request", name: "Chat", description: "Tools disabled by the host." }
+          : { id: "on-request", name: "Ask before tools", description: "Request host permission before executing tools." },
       ],
     };
   }
@@ -205,7 +267,9 @@ export class PiAcpSession {
 
   async setMode(mode: string): Promise<void> {
     await this.withIdleSession(async () => {
-      if (!this.modes().availableModes.some((candidate) => candidate.id === mode)) throw RequestError.invalidParams();
+      if (!this.modes().availableModes.some((candidate) => candidate.id === mode)) {
+        throw RequestError.invalidParams();
+      }
       this.mode = mode;
       this.publish({ sessionUpdate: "current_mode_update", currentModeId: mode });
       await this.drain();
