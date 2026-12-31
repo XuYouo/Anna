@@ -1,8 +1,40 @@
 import Cocoa
+import FlutterMacOS
 import Testing
 @testable import Anna
 
 struct RunnerTests {
+  @Test @MainActor
+  func sidebarEffectKeepsFlutterInputAcrossTheWindow() throws {
+    let window = try #require(NSApp.windows.compactMap { $0 as? MainFlutterWindow }.first)
+    let content = try #require(window.contentView)
+    let frame = try #require(content.superview)
+    let sidebar = try #require(content.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+    let previousWidth = sidebar.frame.width
+    let previouslyEnabled = !sidebar.isHidden
+    defer { window.applySidebarEffect(enabled: previouslyEnabled, width: previousWidth) }
+
+    let points = [CGFloat(80), content.bounds.midX].map {
+      content.convert(NSPoint(x: $0, y: content.bounds.midY), to: frame)
+    }
+    window.applySidebarEffect(enabled: false, width: 0)
+    frame.layoutSubtreeIfNeeded()
+    let targets = try points.map { point in try #require(frame.hitTest(point)) }
+    #expect(window.contentViewController is FlutterViewController)
+    for width: CGFloat in [260, 320, 0, 260] {
+      window.applySidebarEffect(enabled: true, width: width)
+      frame.layoutSubtreeIfNeeded()
+      #expect(sidebar.isHidden == (width == 0))
+      #expect(sidebar.frame.width == width)
+      #expect(window.backgroundColor.alphaComponent == 1)
+      #expect(!window.ignoresMouseEvents)
+      #expect(sidebar.hitTest(points[0]) == nil)
+      for (point, target) in zip(points, targets) {
+        #expect(frame.hitTest(point) === target)
+      }
+    }
+  }
+
   // Compare at a fixed display size because AppKit can flatten the ICNS layers.
   @MainActor
   private func pixels(_ image: NSImage) throws -> Data {

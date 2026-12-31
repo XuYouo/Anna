@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ui/desktop/desktop_app.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/desktop_storage.dart';
@@ -286,6 +288,72 @@ void main() {
       expect(sidebarEffectCalls, isNotEmpty);
       expect(sidebarEffectCalls.last['enabled'], isTrue);
       expect((sidebarEffectCalls.last['width'] as num).toDouble(), 0.0);
+    },
+  );
+
+  testWidgets(
+    '同时恢复透明侧栏和本地背景后，鼠标可以滚动设置、切换侧栏并返回工作台',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      tester.view.physicalSize = const Size(2498, 1846);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('desktop_bg_restart_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/background.png');
+      await tester.runAsync(() async {
+        await file.writeAsBytes(await _createSamplePngBytes());
+      });
+      await StorageService.setJson('app_background_config_v1', {
+        'enabled': true,
+        'sourceType': 'local',
+        'localImagePath': file.path,
+      });
+      final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+      await store.savePreferences(
+        const DesktopPreferences(sidebarTranslucent: true),
+      );
+      await tester.pumpWidget(
+        OmniDesktopApp(
+          store: store,
+          runtime: FakeDesktopRuntime(),
+          restoreSelectedSessionOnLaunch: false,
+          probeCliOnLaunch: false,
+        ),
+      );
+      await _pumpFrames(tester);
+      expect(AppBackgroundService.current.isActive, isTrue);
+      expect(DesktopWindowChrome.instance.activeSidebarWidth, greaterThan(0));
+
+      Future<void> click(String key) async {
+        await tester.tap(
+          find.byKey(ValueKey(key)),
+          kind: PointerDeviceKind.mouse,
+        );
+        await _pumpFrames(tester);
+      }
+
+      await click('sidebar-settings-button');
+      await click('settings-appearance');
+      const sidebar = 'appearance-sidebar-translucent-switch';
+      final toggle = find.byKey(const ValueKey(sidebar));
+      final before = tester.getCenter(toggle);
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: before, scrollDelta: const Offset(0, 180)),
+      );
+      await _pumpFrames(tester);
+      expect(tester.getCenter(toggle).dy, lessThan(before.dy));
+      await click(sidebar);
+      expect(sidebarEffectCalls.last['enabled'], isFalse);
+      await click(sidebar);
+      expect(sidebarEffectCalls.last['enabled'], isTrue);
+      await click('settings-close-button');
+      expect(
+        find.byKey(const ValueKey('sidebar-settings-button')),
+        findsOneWidget,
+      );
+      expect(AppBackgroundService.current.localImagePath, file.path);
+      expect(tester.takeException(), isNull);
     },
   );
 
