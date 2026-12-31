@@ -74,6 +74,7 @@ class MockOpenCodeProvider {
   final HttpServer _server;
   final List<MockOpenCodeRequest> requests = <MockOpenCodeRequest>[];
   int _replyCounter = 0;
+  ({String text, int inputTokens}) Function(int index)? chatReply;
   ({String name, Map<String, dynamic> input})? Function(
     MockOpenCodeRequest request,
   )?
@@ -196,19 +197,32 @@ class MockOpenCodeProvider {
       }
 
       final String text;
+      var inputTokens = 2;
       if (record.isTitleRequest) {
         text = titleReply;
       } else {
         _replyCounter += 1;
         final prompt = (record.lastUserText ?? '').trim();
-        text = '$replyPrefix #$_replyCounter: $prompt';
+        final reply = chatReply?.call(_replyCounter);
+        inputTokens = reply?.inputTokens ?? inputTokens;
+        text = reply?.text ?? '$replyPrefix #$_replyCounter: $prompt';
       }
 
       final model = record.model.isEmpty ? 'mock-model' : record.model;
       if (body['stream'] == true) {
-        await _writeStreamingReply(response, model: model, text: text);
+        await _writeStreamingReply(
+          response,
+          model: model,
+          text: text,
+          inputTokens: inputTokens,
+        );
       } else {
-        await _writeJsonReply(response, model: model, text: text);
+        await _writeJsonReply(
+          response,
+          model: model,
+          text: text,
+          inputTokens: inputTokens,
+        );
       }
     } catch (error, stackTrace) {
       _handlerError = '$error\n$stackTrace';
@@ -233,6 +247,7 @@ class MockOpenCodeProvider {
     HttpResponse response, {
     required String model,
     required String text,
+    required int inputTokens,
   }) async {
     final payload = <String, Object?>{
       'id': 'chatcmpl-mock',
@@ -247,9 +262,9 @@ class MockOpenCodeProvider {
         },
       ],
       'usage': <String, Object?>{
-        'prompt_tokens': 2,
+        'prompt_tokens': inputTokens,
         'completion_tokens': 2,
-        'total_tokens': 4,
+        'total_tokens': inputTokens + 2,
       },
     };
     final bytes = utf8.encode(jsonEncode(payload));
@@ -264,6 +279,7 @@ class MockOpenCodeProvider {
     HttpResponse response, {
     required String model,
     required String text,
+    required int inputTokens,
   }) async {
     final splitAt = text.length <= 1 ? text.length : (text.length / 2).ceil();
     final first = text.substring(0, splitAt);
@@ -309,9 +325,9 @@ class MockOpenCodeProvider {
           },
         ],
         'usage': <String, Object?>{
-          'prompt_tokens': 2,
+          'prompt_tokens': inputTokens,
           'completion_tokens': 2,
-          'total_tokens': 4,
+          'total_tokens': inputTokens + 2,
         },
       },
     ];

@@ -68,6 +68,15 @@ class DesktopSession {
   int get subagentRevision => _runtime.acpSubagentRevision;
   List<Map<String, dynamic>> get commands =>
       List.unmodifiable(_runtime.availableAcpCommands);
+  ChatMessageModel? get lastCompaction => _runtime.lastAcpCompaction;
+  int? get autoCompactThreshold => _runtime.acpAutoCompactThreshold;
+  bool get idleCompactionAllowed => _runtime.acpIdleCompactionAllowed;
+  int? get promptCacheTtlMs => _runtime.acpPromptCacheTtlMs;
+  final _commandsReceived = Completer<void>();
+  Future<void> waitForCommands() => _commandsReceived.future.timeout(
+    const Duration(seconds: 2),
+    onTimeout: () {},
+  );
   int? get contextUsed =>
       _runtime.conversation?.latestPromptTokensUpdatedAt == 0
       ? null
@@ -203,6 +212,7 @@ class DesktopSession {
     required String executable,
     required List<String> args,
     required String? requestedSessionId,
+    required bool recoverMissingSession,
     required Map<String, String> environment,
     required List<Map<String, dynamic>> mcpServers,
   }) async {
@@ -297,7 +307,7 @@ class DesktopSession {
         );
         final resumeSupported =
             sessionCapabilities?.containsKey('resume') ?? false;
-        if (!loadSupported && !resumeSupported) {
+        if (!loadSupported && !resumeSupported && !recoverMissingSession) {
           throw StateError(
             'This Agent does not support session/load or session/resume, '
             'so the conversation cannot be reopened with the existing '
@@ -308,14 +318,35 @@ class DesktopSession {
         // notifications arrive while `session/load` is still in flight, and
         // the notification router must already recognize this session as
         // host-owned instead of foreign.
-        _sessionId = requestedSessionId;
-        await _loadSession(
-          connection: connection,
-          method: loadSupported ? 'session/load' : 'session/resume',
-          sessionId: requestedSessionId,
-          setupParams: setupParams,
-        );
-      } else {
+        if (loadSupported || resumeSupported) {
+          _sessionId = requestedSessionId;
+          try {
+            await _loadSession(
+              connection: connection,
+              method: loadSupported ? 'session/load' : 'session/resume',
+              sessionId: requestedSessionId,
+              setupParams: setupParams,
+            );
+          } on _MissingNativeSession {
+            // A definitive refusal belongs to session selection. Never
+            // redirect an ambiguous load, active work, or a submitted prompt.
+            if (!recoverMissingSession ||
+                _closed ||
+                _failed ||
+                _permissions.isNotEmpty ||
+                subagents.isNotEmpty ||
+                _commandsReceived.isCompleted ||
+                contextUsed != null) {
+              rethrow;
+            }
+            _sessionId = null;
+            requestedSessionId = null;
+          }
+        } else {
+          requestedSessionId = null;
+        }
+      }
+      if (_sessionId == null) {
         final result = await connection.request('session/new', setupParams);
         _applySessionSetup(result);
       }
@@ -526,6 +557,9 @@ class DesktopSession {
 
   Object? _readingAttachments;
 
+  static String promptUserId(String promptId) => '$promptId-user';
+  static String promptTurnId(String promptId) => '$promptId-ai';
+
   // The composer can display this same message while the session opens.
   // Only _send inserts it into the conversation, after admission checks.
   static ChatMessageModel promptMessage(
@@ -534,7 +568,7 @@ class DesktopSession {
     List<DesktopAttachment> attachments, {
     String? modelId,
   }) {
-    final id = '$promptId-user';
+    final id = promptUserId(promptId);
     return ChatMessageModel(
       id: id,
       type: 1,
@@ -575,6 +609,14 @@ class DesktopSession {
       );
     }
 
+    final compactCommand =
+        attachments.isEmpty &&
+        context == null &&
+        DesktopHandoff.compactFocus(text) == '';
+    if (compactCommand &&
+        !DesktopHandoff.supportsCommand(commands, 'compact')) {
+      throw _DesktopAgentProblem('当前 Agent 未提供原生 /compact 命令');
+    }
     final List<acp.ContentBlock> blocks;
     if (attachments.isEmpty && context == null) {
       blocks = [acp.TextContentBlock(text: text)];
@@ -603,7 +645,7 @@ class DesktopSession {
     final baseId =
         promptId ??
         'desktop-$hostConversationId-${DateTime.now().microsecondsSinceEpoch}';
-    final taskId = '$baseId-ai';
+    final taskId = promptTurnId(baseId);
     final prompt = promptMessage(
       baseId,
       text,
@@ -697,6 +739,7 @@ class DesktopSession {
       coordinator.applyDesktopAcpPromptResponse(
         taskId: taskId,
         conversationId: hostConversationId,
+        compactCommand: compactCommand,
         sessionId: sessionId,
         stopReason: failure == null ? stopReason : null,
         error: failure == null ? null : _error,
@@ -848,8 +891,16 @@ class DesktopSession {
     _owner._notifyDesktopChanged();
   }
 
-  Future<void> _setModel(String modelId) =>
-      _setConfig(_modelConfigId ?? 'model', modelId.trim());
+  Future<void> _setModel(String modelId) async {
+    final old = _runtime.acpAutoCompactThreshold;
+    if (modelId != currentModelId) _runtime.acpAutoCompactThreshold = null;
+    try {
+      await _setConfig(_modelConfigId ?? 'model', modelId.trim());
+    } catch (_) {
+      _runtime.acpAutoCompactThreshold ??= old;
+      rethrow;
+    }
+  }
 
   Future<void> _setConfig(String configId, Object value) async {
     final connection = _connection;

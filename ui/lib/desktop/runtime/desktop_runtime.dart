@@ -30,6 +30,7 @@ import 'package:acp_dart/acp_dart.dart' as acp;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:ui/desktop/desktop_identity.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/tools/desktop_mcp.dart';
 import 'package:ui/desktop/bridge/fs_scope.dart';
@@ -130,6 +131,7 @@ class DesktopRuntime extends ChangeNotifier {
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
     bool importHistory = false,
+    bool recoverMissingSession = false,
     DesktopToolHandler? toolHandler,
     DesktopProcessResources? resources,
     Map<String, String> environment = const {},
@@ -174,6 +176,10 @@ class DesktopRuntime extends ChangeNotifier {
     );
     runtime.acpConfigOptions = [];
     runtime.availableAcpCommands = [];
+    runtime.lastAcpCompaction = null;
+    runtime.acpAutoCompactThreshold = null;
+    runtime.acpIdleCompactionAllowed = false;
+    runtime.acpPromptCacheTtlMs = null;
     runtime.currentAcpModeId = null;
     runtime.acpSessionInfo = {};
     runtime.clearAcpSubagents();
@@ -196,6 +202,10 @@ class DesktopRuntime extends ChangeNotifier {
       executable: executable,
       args: args,
       requestedSessionId: sessionId?.trim(),
+      recoverMissingSession:
+          recoverMissingSession &&
+          !importHistory &&
+          runtime.messages.isNotEmpty,
       environment: environment,
       mcpServers: mcpServers,
     );
@@ -389,6 +399,8 @@ class DesktopRuntime extends ChangeNotifier {
     'session_info_update',
     'available_commands_update',
     'usage_update',
+    'compaction_update',
+    'compaction_summary_chunk',
     'subagent_update',
     'session_message',
     'session_message_chunk',
@@ -491,11 +503,20 @@ class DesktopRuntime extends ChangeNotifier {
       update?['entryId'],
       update?['entry_id'],
     ]);
+    final compaction =
+        sessionUpdate == 'compaction_update' ||
+        sessionUpdate == 'compaction_summary_chunk';
     if (session._replaying &&
         session._importHistory != null &&
-        !isSessionScoped) {
+        (!isSessionScoped || compaction)) {
       if (update != null) session._importHistory!.add(update);
       return;
+    }
+    if (compaction &&
+        !session._replaying &&
+        session._activeTaskId != null &&
+        wireTurnId == null) {
+      params['turnId'] = session._activeTaskId;
     }
     if (session._replaying && turnScopedWithoutWireId) {
       // Official `session/load` replay. ACP v1 gives no wire turn id and a
@@ -507,7 +528,7 @@ class DesktopRuntime extends ChangeNotifier {
       // an active prompt and never fabricates a turn id.
       final confirmedTurnId = _hostTurnIdForAcpItem(
         session.hostConversationId,
-        acpItemId,
+        acpItemId == null ? null : jsonEncode([rootId, acpItemId]),
       );
       if (confirmedTurnId == null) {
         return;
@@ -523,7 +544,7 @@ class DesktopRuntime extends ChangeNotifier {
       if (acpItemId != null) {
         _rememberHostItemTurn(
           session.hostConversationId,
-          acpItemId,
+          jsonEncode([rootId, acpItemId]),
           session._activeTaskId!,
         );
       }
@@ -563,6 +584,10 @@ class DesktopRuntime extends ChangeNotifier {
       event: event,
     );
     if (method == 'session/update') {
+      if (sessionUpdate == 'available_commands_update' &&
+          !session._commandsReceived.isCompleted) {
+        session._commandsReceived.complete();
+      }
       if (sessionUpdate == 'config_option_update' ||
           sessionUpdate == 'current_mode_update') {
         session._refreshConfigFromRuntime();

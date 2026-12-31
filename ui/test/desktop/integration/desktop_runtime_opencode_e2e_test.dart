@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
@@ -601,6 +602,62 @@ void main() {
         : 'Offline OpenCode E2E is opt-in. Run with '
               '$_optInEnvironmentVariable=1 and the local opencode acp.',
   );
+
+  test('OpenCode 使用当前 ACP 会话声明的原生压缩能力', () async {
+    final provider = await MockOpenCodeProvider.start();
+    final environment = await IsolatedOpenCodeEnvironment.create(
+      providerBaseUri: provider.baseUri,
+    );
+    final runtime = DesktopRuntime();
+    addTearDown(() async {
+      await runtime.disposeAll();
+      await provider.close();
+      await environment.dispose();
+    });
+    const id = 'opencode-compact';
+    await runtime.open(
+      conversationId: id,
+      cwd: environment.cwd,
+      executable: environment.wrapperPath,
+      args: const ['acp'],
+    );
+    final session = runtime.lookup(id)!;
+    final native = session.sessionId;
+    await runtime.send(id, 'keep this requirement');
+    expect(session.error, isNull);
+    await session.waitForCommands();
+    final advertised = DesktopHandoff.supportsCommand(
+      session.commands,
+      'compact',
+    );
+    debugPrint('[opencode-e2e] /compact advertised=$advertised');
+    if (advertised) {
+      await runtime.send(id, '/compact');
+      expect(session.error, isNull);
+      expect(session.lastStopReason, 'end_turn');
+      expect(session.lastCompaction?.cardData?['status'], 'success');
+      expect(provider.chatRequests, hasLength(2));
+      expect(provider.chatRequests.last.lastUserText, isNot('/compact'));
+      await runtime.send(id, 'continue after checkpoint');
+      expect(session.error, isNull);
+      expect(
+        provider.chatRequests.last.lastUserText,
+        contains('continue after checkpoint'),
+      );
+      expect(provider.chatRequests.last.userTexts, isNot(contains('/compact')));
+    } else {
+      await expectLater(runtime.send(id, '/compact'), throwsStateError);
+      expect(provider.chatRequests, hasLength(1));
+      expect(session.messages.where((m) => m.user == 1), hasLength(1));
+      expect(session.lastCompaction, isNull);
+    }
+    expect(session.sessionId, native);
+    expect(
+      session.messages.where((m) => m.text == 'keep this requirement'),
+      hasLength(1),
+    );
+    expect(provider.handlerError, isNull);
+  }, skip: !_enabled);
 
   test('OpenCode 原生助手跨越父轮完成，独立显示子会话的回复和状态', () async {
     final provider = await MockOpenCodeProvider.start();

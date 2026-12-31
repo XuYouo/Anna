@@ -6,7 +6,7 @@ extension DesktopProviders on DesktopWorkbenchController {
       _providers.where((p) => p.id == id).firstOrNull;
 
   int handoffBudget(String presetId) =>
-      providerFor(presetId)?.handoffBudget ?? 32000;
+      providerFor(presetId)?.handoffBudget ?? 64000;
 
   Map<String, String> registryFlagsFor(DesktopConversationRecord record) {
     final preset = effectivePresets
@@ -14,12 +14,22 @@ extension DesktopProviders on DesktopWorkbenchController {
           (p) => p.id == record.presetId && p.executable == record.executable,
         )
         .firstOrNull;
-    return preset == null ? const {} : launcherFlags(preset);
+    if (preset == null) return const {};
+    return {
+      ...launcherFlags(preset),
+      if (record.thread.autoCompact == true &&
+          isCodexAdapter(record.executable, record.args))
+        'OMNI_CODEX_BACKGROUND_COMPACTION': '1',
+    };
   }
 
   Map<String, String> launcherFlags(AgentCliPreset preset) {
     return {
       ...preset.launchEnvironment,
+      if (desktopAdapterName(preset.executable) == 'claude-agent-acp')
+        'OMNI_CLAUDE_IDLE_COMPACTION': modelPreferences(preset.id)
+            .idleCompaction
+            .name,
       if (isCodexAdapter(preset.executable, preset.args) &&
           !modelPreferences(preset.id).suggestions)
         'CODEX_ACP_PROMPT_SUGGESTIONS': 'false',
@@ -207,6 +217,8 @@ extension DesktopProviders on DesktopWorkbenchController {
             permissionPolicy: DesktopPermissionPolicy.ask,
             thread: r.thread.copyWith(
               config: const {},
+              usage: const DesktopContextUsage(),
+              pendingThroughItemId: history.firstOrNull?.id,
               pendingContext: DesktopHandoff.compose(
                 history,
                 r.thread,
@@ -419,7 +431,12 @@ extension DesktopProviders on DesktopWorkbenchController {
           clearModelId: true,
           clearModeId: true,
           permissionPolicy: DesktopPermissionPolicy.ask,
-          thread: r.thread.copyWith(config: const {}, pendingContext: pending),
+          thread: r.thread.copyWith(
+            config: const {},
+            pendingContext: pending,
+            usage: const DesktopContextUsage(),
+            pendingThroughItemId: messagesFor(id).firstOrNull?.id,
+          ),
         ),
       );
       if (preset == null) {
@@ -504,10 +521,12 @@ extension DesktopProviders on DesktopWorkbenchController {
           record.hasResumableSession &&
           record.canResume != false &&
           history.isNotEmpty &&
-          record.thread.pendingContext.isEmpty) {
+          (record.thread.pendingContext.isEmpty ||
+              record.thread.pendingSinceItemId != null)) {
         bookmarks[record.presetId] = DesktopSessionBookmark(
           id: record.sessionId!,
-          lastItemId: history.first.id,
+          lastItemId: record.thread.pendingSinceItemId ?? history.first.id,
+          usage: _sessionUsage(record.thread, live),
           model: live?.currentModelId ?? record.modelId,
           mode: live?.currentModeId ?? record.modeId,
           config: record.thread.config,
@@ -546,6 +565,15 @@ extension DesktopProviders on DesktopWorkbenchController {
           thread: r.thread.copyWith(
             bookmarks: bookmarks,
             pendingContext: context,
+            pendingSinceItemId: context.isEmpty ? null : target?.lastItemId,
+            pendingThroughItemId: context.isEmpty
+                ? null
+                : history.firstOrNull?.id,
+            usage: target == null
+                ? const DesktopContextUsage()
+                : selected == saved
+                ? target.usage
+                : target.usage.forModel(profile?.contextSize),
             config: selected != saved && target != null
                 ? _withoutModelOptions(preset.id, target.config)
                 : target?.config ?? const {},
@@ -594,7 +622,8 @@ extension DesktopProviders on DesktopWorkbenchController {
       'sessionId': session.sessionId,
       'configOptions': [
         for (final option in session.configOptions)
-          if (!managed || (option['category'] ?? option['id']) != 'mode')
+          if (option['id'] != 'background_compaction' &&
+              (!managed || (option['category'] ?? option['id']) != 'mode'))
             option,
       ],
     };
@@ -633,9 +662,13 @@ extension DesktopProviders on DesktopWorkbenchController {
           modelId: session.currentModelId,
           modeId: session.currentModeId,
           thread: r.thread.copyWith(
+            autoCompact: key == 'background_compaction'
+                ? value == 'on' || value == true
+                : null,
             config: {
               ...r.thread.config,
-              if (!const {'mode', 'model'}.contains(option['category'] ?? key))
+              if (key != 'background_compaction' &&
+                  !const {'mode', 'model'}.contains(option['category'] ?? key))
                 key: value,
             },
           ),

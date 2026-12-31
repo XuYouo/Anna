@@ -196,6 +196,29 @@ class _LaunchSummary extends StatelessWidget {
           '启动参数',
           preset.args.isEmpty ? '无' : formatCliArguments(preset.args),
         ),
+        if (desktopAdapterName(preset.executable) == 'claude-agent-acp')
+          OmniSettingsTile(
+            title: '空闲时压缩',
+            subtitle: '上下文达到 20 万 tokens 后生效。提前压缩可能产生用量，重新连接后应用设置。',
+            translateText: false,
+            trailing: OmniSettingsDropdown<DesktopIdleCompaction>(
+              dropdownKey: const ValueKey('agent-idle-compaction'),
+              value: prefs.idleCompaction,
+              compact: true,
+              options: [
+                for (final option in DesktopIdleCompaction.values)
+                  OmniSettingsOption(value: option, label: option.label),
+              ],
+              onChanged: (mode) {
+                if (mode != null) {
+                  controller.saveModelPreferences(
+                    preset.id,
+                    prefs.copyWith(idleCompaction: mode),
+                  );
+                }
+              },
+            ),
+          ),
         if (isCodexAdapter(preset.executable, preset.args))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),

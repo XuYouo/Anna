@@ -172,6 +172,10 @@ class ChatConversationRuntimeState {
   /// The protocol only advertises a command; execution still goes through the
   /// ordinary ACP prompt path in ChatPage.
   List<Map<String, dynamic>> availableAcpCommands = <Map<String, dynamic>>[];
+  ChatMessageModel? lastAcpCompaction;
+  int? acpAutoCompactThreshold;
+  bool acpIdleCompactionAllowed = false;
+  int? acpPromptCacheTtlMs;
 
   /// Dynamic ACP session configuration. Keep the full option payload instead
   /// of reducing it to only model/mode so future Harness-specific options can

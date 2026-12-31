@@ -419,6 +419,8 @@ extension DesktopDelegation on DesktopWorkbenchController {
       final target = _resolveChildTarget(parent, args);
       final isolate = args['isolation'] == 'worktree';
       final inherit = args['inheritContext'] == true;
+      final before = inherit ? origin.lastPromptMessageId : null;
+      if (inherit && before == null) throw StateError('当前任务没有可定位的交接起点');
       final label = args['title']?.toString().trim();
       final title = label != null && label.isNotEmpty
           ? DesktopHandoff.clipped(label, 90)
@@ -435,9 +437,12 @@ extension DesktopDelegation on DesktopWorkbenchController {
           }.contains(role)) {
         throw const FormatException('无效的子任务角色');
       }
-      final prompt = role == null || role == 'general' || task.startsWith('/')
+      final prompt =
+          role == null ||
+              role == 'general' ||
+              DesktopHandoff.isNativeCommand(task, const [])
           ? task
-          : 'Role: $role\n\n$task';
+          : 'Act as the $role sub-agent for this task.\n\n$task';
       final launching = _childStarts[parentId] ?? 0;
       final running = childrenOf(parentId)
           .where(
@@ -451,7 +456,8 @@ extension DesktopDelegation on DesktopWorkbenchController {
       }
       _childStarts[parentId] = launching + 1;
       try {
-        if (parent.permissionPolicy != DesktopPermissionPolicy.allow ||
+        if (inherit ||
+            parent.permissionPolicy != DesktopPermissionPolicy.allow ||
             parent.thread.kind == DesktopThreadKind.delegated ||
             target.preset.id != parent.presetId ||
             isolate) {
@@ -506,6 +512,7 @@ extension DesktopDelegation on DesktopWorkbenchController {
           cwd: tree?.worktreePath,
           branch: tree?.branch,
           inherit: inherit,
+          beforeMessageId: before,
           reveal: false,
         );
         if (id == null || !valid()) throw StateError('子任务启动已取消');

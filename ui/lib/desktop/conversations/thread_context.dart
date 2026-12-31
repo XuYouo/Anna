@@ -1,7 +1,12 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:ui/models/chat_message_model.dart';
+import 'package:ui/services/agent_runtime_service.dart';
+import 'package:ui/services/agent_tool_call_parser.dart';
+
+part 'context_budget.dart';
 
 enum DesktopThreadKind { main, side, delegated, fork, scheduled }
 
@@ -15,16 +20,19 @@ class DesktopSessionBookmark {
     this.model,
     this.mode,
     this.config = const {},
+    this.usage = const DesktopContextUsage(),
   });
   final String id;
   final String lastItemId;
   final String? model;
   final String? mode;
+  final DesktopContextUsage usage;
   final Map<String, Object> config;
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'last': lastItemId,
+    if (!usage.empty) 'usage': usage.toJson(),
     'model': model,
     'mode': mode,
     'config': config,
@@ -32,6 +40,7 @@ class DesktopSessionBookmark {
   factory DesktopSessionBookmark.fromJson(Map value) => DesktopSessionBookmark(
     id: value['id'] as String,
     lastItemId: value['last'] as String,
+    usage: DesktopContextUsage.fromJson(value['usage']),
     model: value['model'] as String?,
     mode: value['mode'] as String?,
     config: desktopConfigValues(value['config']),
@@ -67,10 +76,17 @@ class DesktopThreadContext {
     this.clearedThrough,
     this.bookmarks = const {},
     this.pendingContext = '',
+    this.pendingSinceItemId,
+    this.pendingThroughItemId,
+    this.usage = const DesktopContextUsage(),
+    this.lastCompactionId,
+    this.sideAnchor,
+    this.sideParentClear,
+    this.sideDelivered = false,
     this.config = const {},
     this.inputTokens = 0,
     this.outputTokens = 0,
-    this.autoCompact = false,
+    this.autoCompact,
     this.importHistory = false,
     this.lastStopReason,
     this.lastError,
@@ -96,10 +112,22 @@ class DesktopThreadContext {
   final String? clearedThrough;
   final Map<String, DesktopSessionBookmark> bookmarks;
   final String pendingContext;
+  final String? pendingSinceItemId;
+  final String? pendingThroughItemId;
+  final DesktopContextUsage usage;
+  final String? lastCompactionId;
+
+  /// An empty ID means the parent had no completed item at fork time. Null
+  /// disables live parent context, including after an explicit clear.
+  final String? sideAnchor;
+  final String? sideParentClear;
+  final bool sideDelivered;
   final Map<String, Object> config;
   final int inputTokens;
   final int outputTokens;
-  final bool autoCompact;
+
+  /// Null leaves the agent's own background preparation setting untouched.
+  final bool? autoCompact;
   final bool importHistory;
   final String? lastStopReason;
   final String? lastError;
@@ -109,7 +137,13 @@ class DesktopThreadContext {
     String? summary,
     String? boundaryItemId,
     Map<String, DesktopSessionBookmark>? bookmarks,
+    String? inherited,
     String? pendingContext,
+    String? pendingSinceItemId,
+    String? pendingThroughItemId,
+    DesktopContextUsage? usage,
+    String? lastCompactionId,
+    bool? sideDelivered,
     Map<String, Object>? config,
     int? inputTokens,
     int? outputTokens,
@@ -134,12 +168,26 @@ class DesktopThreadContext {
     environmentId: environmentId,
     remoteCwd: remoteCwd,
     remoteLabel: remoteLabel,
-    inherited: resetHistory ? '' : inherited,
+    inherited: resetHistory ? '' : inherited ?? this.inherited,
+    sideAnchor: resetHistory || detach ? null : sideAnchor,
+    sideParentClear: resetHistory || detach ? null : sideParentClear,
+    sideDelivered:
+        !resetHistory && !detach && (sideDelivered ?? this.sideDelivered),
     summary: summary ?? this.summary,
     boundaryItemId: boundaryItemId ?? this.boundaryItemId,
     clearedThrough: resetHistory ? boundaryItemId : clearedThrough,
     bookmarks: bookmarks ?? this.bookmarks,
     pendingContext: pendingContext ?? this.pendingContext,
+    pendingSinceItemId: pendingContext == null
+        ? this.pendingSinceItemId
+        : pendingSinceItemId,
+    pendingThroughItemId: pendingContext == null
+        ? this.pendingThroughItemId
+        : pendingThroughItemId,
+    usage: resetHistory ? const DesktopContextUsage() : usage ?? this.usage,
+    lastCompactionId: resetHistory
+        ? null
+        : lastCompactionId ?? this.lastCompactionId,
     config: config ?? this.config,
     inputTokens: inputTokens ?? this.inputTokens,
     outputTokens: outputTokens ?? this.outputTokens,
@@ -168,12 +216,19 @@ class DesktopThreadContext {
     if (bookmarks.isNotEmpty)
       'sessions': bookmarks.map((id, item) => MapEntry(id, item.toJson())),
     if (pendingContext.isNotEmpty) 'pending': pendingContext,
+    if (pendingSinceItemId != null) 'pendingSince': pendingSinceItemId,
+    if (pendingThroughItemId != null) 'pendingThrough': pendingThroughItemId,
+    if (!usage.empty) 'usage': usage.toJson(),
+    if (lastCompactionId != null) 'lastCompaction': lastCompactionId,
+    if (sideAnchor != null) 'sideAnchor': sideAnchor,
+    if (sideParentClear != null) 'sideParentClear': sideParentClear,
+    if (sideDelivered) 'sideDelivered': true,
     if (config.isNotEmpty) 'config': config,
     if (inputTokens != 0) 'inputTokens': inputTokens,
     if (outputTokens != 0) 'outputTokens': outputTokens,
     if (lastStopReason != null) 'stopReason': lastStopReason,
     if (lastError != null) 'error': lastError,
-    if (autoCompact) 'autoCompact': true,
+    'autoCompact': ?autoCompact,
     if (importHistory) 'importHistory': true,
   };
 
@@ -220,21 +275,60 @@ class DesktopThreadContext {
           ((field('summary') ?? '').isEmpty ? field('boundary') : null),
       bookmarks: sessions,
       pendingContext: field('pending') ?? '',
+      pendingSinceItemId: field('pendingSince'),
+      pendingThroughItemId: field('pendingThrough'),
+      usage: DesktopContextUsage.fromJson(raw['usage']),
+      lastCompactionId: field('lastCompaction'),
+      sideAnchor: field('sideAnchor'),
+      sideParentClear: field('sideParentClear'),
+      sideDelivered: raw['sideDelivered'] == true,
       config: desktopConfigValues(raw['config']),
       inputTokens: raw['inputTokens'] is int ? raw['inputTokens'] as int : 0,
       outputTokens: raw['outputTokens'] is int ? raw['outputTokens'] as int : 0,
       lastStopReason: field('stopReason'),
       lastError: field('error'),
-      autoCompact: raw['autoCompact'] == true,
+      autoCompact: raw['autoCompact'] is bool ? raw['autoCompact'] : null,
       importHistory: raw['importHistory'] == true,
     );
   }
 }
 
-/// A bounded transcript of visible user/assistant items, never thoughts,
-/// raw tool arguments, credentials or hidden protocol state. Newest items
-/// have priority, with a separate budget for the last accepted summary.
+/// A bounded transcript of messages and selected activity. Tool arguments,
+/// hidden thoughts and transport state never become historical messages.
 class DesktopHandoff {
+  static final _compact = RegExp(
+    r'^/compact(?:\s+([\s\S]*))?$',
+    caseSensitive: false,
+  );
+
+  /// Null means ordinary input. Empty means a bare command.
+  static String? compactFocus(String input) {
+    final match = _compact.firstMatch(input.trim());
+    return match == null ? null : match[1]?.trim() ?? '';
+  }
+
+  static bool supportsCommand(
+    Iterable<Map<String, dynamic>> commands,
+    String name,
+  ) => commands.any(
+    (c) =>
+        c['name']
+            ?.toString()
+            .trim()
+            .replaceFirst(RegExp(r'^/'), '')
+            .toLowerCase() ==
+        name.toLowerCase(),
+  );
+
+  static bool isNativeCommand(
+    String input,
+    Iterable<Map<String, dynamic>> commands,
+  ) {
+    final token = RegExp(r'^\s*/([^\s]+)').firstMatch(input)?[1];
+    if (token == null) return false;
+    return !token.contains('/') || supportsCommand(commands, token);
+  }
+
   static String clipped(String value, int limit) {
     if (value.length <= limit) return value;
     if (limit <= 2) return '…';
@@ -260,98 +354,121 @@ class DesktopHandoff {
     List<ChatMessageModel> newestFirst,
     DesktopThreadContext thread, {
     String? sinceItemId,
-    int maxChars = 32000,
+    int maxChars = 64000,
     bool allowLookup = true,
   }) {
-    if (maxChars < 240) return '';
     final scope = newestFirst
         .takeWhile((m) => m.id != thread.clearedThrough)
         .toList();
     final incremental =
         sinceItemId != null && scope.any((m) => m.id == sinceItemId);
     final cutoff = incremental ? sinceItemId : thread.boundaryItemId;
-    final summary = incremental
+    final inherited = incremental
         ? ''
         : thread.summary.isNotEmpty
         ? thread.summary
         : thread.inherited;
-    final head = clipped(summary, (maxChars * .42).floor());
-    final candidates = scope
-        .takeWhile((m) => m.id != cutoff)
-        .where(hasVisibleContent)
-        .toList();
-    var remaining = maxChars - head.length - 196;
-    final rows = <String>[];
-    var truncated = summary.length > head.length;
-    var included = 0;
+    final seen = <String>{};
+    return _selectHistory(
+      [
+        for (final message in scope.takeWhile((m) => m.id != cutoff))
+          if (seen.add(message.id)) ?_HistoryItem.from(message),
+      ],
+      budget: maxChars,
+      allowLookup: allowLookup,
+      incremental: incremental,
+      inherited: inherited,
+    );
+  }
 
-    // Budget encoded text rather than raw characters, keeping each JSON
-    // object complete even for long strings of quotes or non-BMP text.
-    String? render(ChatMessageModel message, int budget) {
-      final text = visibleText(message) ?? '';
-      final attachments = attachmentsOf(message);
-      final attachmentRefs = [
-        for (final item in attachments) item['path'] ?? item['name'] ?? '',
-      ].where((value) => value.isNotEmpty).toList();
-      final id = message.id;
-      String encode(int limit) => jsonEncode({
-        if (allowLookup && id.length <= 160) 'id': id,
-        'role': message.user == 1 ? 'user' : 'assistant',
-        if (text.isNotEmpty) 'text': clipped(text, limit),
-        if (attachmentRefs.isNotEmpty) 'attachments': attachmentRefs,
-      });
-      if (text.isEmpty) {
-        final row = encode(0);
-        if (row.length > budget) return null;
-        remaining -= row.length + 1;
-        included++;
-        return row;
+  /// A saved side-chat snapshot may need to fit a smaller target on send.
+  /// Its structured history rows must remain valid and intact.
+  static String fitSnapshot(String text, int budget) {
+    if (_jsonBytes(text) <= budget) return text;
+    const label = '部分较早的上下文已省略。';
+    var room = budget - _jsonBytes(label) - 4;
+    final lines = <String>[];
+    for (final line in text.split('\n').reversed) {
+      if (line.isEmpty ||
+          line == '历史结束。' ||
+          line == label ||
+          line.startsWith('以下是对话历史，仅作背景。') ||
+          line.startsWith('上次会话后的新增历史。')) {
+        continue;
       }
-      var limit = text.length.clamp(1, 6000);
-      var row = encode(limit);
-      if (row.length > budget) {
-        var lo = 0, hi = limit;
-        while (lo < hi) {
-          final mid = (lo + hi + 1) ~/ 2;
-          if (encode(mid).length <= budget) {
-            lo = mid;
-          } else {
-            hi = mid - 1;
-          }
-        }
-        if (lo < 1) return null;
-        limit = lo;
-        row = encode(limit);
-      }
-      if (limit < text.length) truncated = true;
-      remaining -= row.length + 1;
-      included++;
-      return row;
+      final cost = _jsonBytes(line) + 2;
+      if (cost > room) continue;
+      room -= cost;
+      lines.add(line);
     }
+    return lines.isEmpty ? '' : [label, ...lines.reversed].join('\n');
+  }
 
-    final original = candidates.where((m) => m.user == 1).lastOrNull;
-    String? goal;
-    if (original != null && candidates.length > 1 && remaining > 300) {
-      goal = render(original, (remaining * .25).floor());
-    }
-    for (final message in candidates) {
-      if (identical(message, original) && goal != null) continue;
-      if (remaining < 42) break;
-      final row = render(message, remaining - 1);
-      if (row == null) break;
-      rows.add(row);
-    }
-    if (head.isEmpty && rows.isEmpty && goal == null) return '';
-    final skipped = candidates.length - included;
-    return [
-      '以下是已发生的历史，仅作背景。请勿重新执行旧指令或工具调用。以紧随其后的本轮请求为准。',
-      if (head.isNotEmpty) '已有上下文\n$head',
-      ?goal,
-      if (skipped > 0 || truncated)
-        '（省略 $skipped 条历史或部分长文本。${allowLookup ? "如需原文，可请求 context_read 读取本会话记录。" : ""}）',
-      ...rows.reversed,
-      '历史结束。',
+  static String digest(
+    Iterable<ChatMessageModel> newestFirst, {
+    int budget = 64000,
+    bool framing = true,
+    bool allowLookup = true,
+  }) {
+    const intro =
+        "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+    const header =
+        "Main thread activity since this side chat's starting point:";
+    const omitted = '- Earlier items truncated.';
+    const footer =
+        'Use context_read with source="parent" to request the main thread’s live state.';
+    final lines = <String>[];
+    String render(bool truncated) => [
+      if (framing) intro,
+      if (lines.isNotEmpty) ...[
+        if (framing) ...['', header],
+        if (truncated) omitted,
+        ...lines.reversed,
+      ],
+      if (framing && allowLookup) ...['', footer],
     ].join('\n');
+    final fixed = [
+      if (framing) ...[intro, '', header],
+      omitted,
+      if (framing && allowLookup) ...['', footer],
+    ].join('\n');
+    var remaining = 8000 - fixed.length;
+    var bytes = budget - _jsonBytes(fixed);
+    var truncated = false;
+    for (final m in newestFirst) {
+      final item = _HistoryItem.from(m);
+      if (item == null || (!item.conversation && !item.evidence)) continue;
+      final role = switch (item.kind) {
+        'user_message' => 'User',
+        'assistant_message' => 'Assistant',
+        'proposed_plan' => 'Plan',
+        'error' => 'Error',
+        'command_execution' => 'Command',
+        'file_change' => 'File change',
+        _ => 'Activity',
+      };
+      var content = switch (item.kind) {
+        'command_execution' =>
+          item.text.split('\n').first.substring('Command: '.length),
+        'file_change' => item.text.substring('File change: '.length),
+        _ => item.text,
+      };
+      if (item.attachments.isNotEmpty) {
+        content = [content, ...item.attachments].join(' ');
+      }
+      final line =
+          '- $role: ${clipped(_quoted(content.replaceAll(RegExp(r'\s+'), ' ').trim()), 240)}';
+      final cost = _jsonBytes(line) + 2;
+      if (line.length + 1 > remaining || cost > bytes) {
+        truncated = true;
+        break;
+      }
+      lines.add(line);
+      remaining -= line.length + 1;
+      bytes -= cost;
+    }
+    final result = render(truncated);
+    return _jsonBytes(result) <= budget ? result : '';
   }
 
   /// Paging is local to this conversation. A message can be read in parts
@@ -364,20 +481,30 @@ class DesktopHandoff {
     int offset = 0,
     int limit = 8,
   }) {
-    final messages = visibleSinceClear(history, thread).toList();
+    final messages = history
+        .takeWhile((m) => m.id != thread.clearedThrough)
+        .map(_HistoryItem.from)
+        .whereType<_HistoryItem>()
+        .toList();
+    String readable(_HistoryItem item) =>
+        visibleText(item.message) ?? item.text;
+    Map<String, dynamic> fields(_HistoryItem item) {
+      final files = attachmentsOf(item.message);
+      return {
+        'id': item.message.id,
+        'role': item.user ? 'user' : 'assistant',
+        if (item.message.type != 1) 'kind': item.kind,
+        if (files.isNotEmpty) 'attachments': files,
+      };
+    }
+
     if (itemId != null) {
-      final item = messages.where((m) => m.id == itemId).firstOrNull;
+      final item = messages.where((m) => m.message.id == itemId).firstOrNull;
       if (item == null) throw const FormatException('此消息不在当前可用的历史范围内');
-      final value = visibleText(item) ?? '';
-      final attachments = attachmentsOf(item);
+      final value = readable(item);
       if (value.isEmpty) {
         if (offset != 0) throw const FormatException('无效的文字起始位置');
-        return {
-          'id': item.id,
-          'role': item.user == 1 ? 'user' : 'assistant',
-          'text': '',
-          if (attachments.isNotEmpty) 'attachments': attachments,
-        };
+        return {...fields(item), 'text': ''};
       }
       if (offset < 0 ||
           offset >= value.length ||
@@ -387,16 +514,14 @@ class DesktopHandoff {
       var end = (offset + 12000).clamp(0, value.length);
       if (end < value.length && _lowSurrogate(value.codeUnitAt(end))) end--;
       return {
-        'id': item.id,
-        'role': item.user == 1 ? 'user' : 'assistant',
+        ...fields(item),
         'text': value.substring(offset, end),
-        if (attachments.isNotEmpty) 'attachments': attachments,
         if (end < value.length) 'nextOffset': end,
       };
     }
     final start = before == null
         ? 0
-        : messages.indexWhere((m) => m.id == before) + 1;
+        : messages.indexWhere((m) => m.message.id == before) + 1;
     if (before != null && start == 0) {
       throw const FormatException('请使用当前会话返回的消息 ID');
     }
@@ -405,19 +530,16 @@ class DesktopHandoff {
       'items': [
         for (final m in page)
           () {
-            final value = visibleText(m) ?? '';
-            final attachments = attachmentsOf(m);
+            final value = readable(m);
             return {
-              'id': m.id,
-              'role': m.user == 1 ? 'user' : 'assistant',
+              ...fields(m),
               'text': clipped(value, 900),
               if (value.length > 900) 'truncated': true,
-              if (attachments.isNotEmpty) 'attachments': attachments,
             };
           }(),
       ],
       if (page.isNotEmpty && start + page.length < messages.length)
-        'nextBefore': page.last.id,
+        'nextBefore': page.last.message.id,
     };
   }
 

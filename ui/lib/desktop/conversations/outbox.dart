@@ -176,16 +176,28 @@ extension DesktopOutbox on DesktopWorkbenchController {
     String text, {
     List<DesktopAttachment>? attachments,
   }) async {
-    if (_compacting.contains(id) ||
-        _switching.contains(id) ||
+    if (_switching.contains(id) ||
         _configuring.contains(id) ||
         isSteering(id)) {
       return false;
     }
-    if (isSending(id) ||
+    if (_compacting.contains(id) ||
+        isSending(id) ||
         runtime.lookup(id)?.busy == true ||
         _dequeueing.contains(id) ||
         queuedFor(id).isNotEmpty) {
+      return queueMessage(id, text, attachments: attachments);
+    }
+    if (offerResumeCompaction(id) &&
+        !keepOnResume(id) &&
+        !text.trimLeft().startsWith('/') &&
+        (text.trim().isNotEmpty ||
+            (attachments ?? attachmentsFor(id)).isNotEmpty)) {
+      // Reserve the native command first. Its official response releases
+      // the regular outbox, or pauses it with the user's draft still intact.
+      final compact = compactContext(id);
+      if (!isSending(id)) return compact;
+      _trackBackground(compact.then<void>((_) {}));
       return queueMessage(id, text, attachments: attachments);
     }
     return sendMessage(id, text, attachments: attachments);

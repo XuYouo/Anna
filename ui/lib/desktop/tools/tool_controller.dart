@@ -114,24 +114,51 @@ extension DesktopAgentTools on DesktopWorkbenchController {
     switch (name) {
       case 'context_read':
         if (args.keys.any(
-          (key) => !const {'before', 'itemId', 'limit', 'offset'}.contains(key),
-        )) {
-          throw const FormatException('仅可读取当前会话的可见消息');
+              (key) => !const {
+                'source',
+                'before',
+                'itemId',
+                'limit',
+                'offset',
+              }.contains(key),
+            ) ||
+            !const {null, 'current', 'parent'}.contains(args['source'])) {
+          throw const FormatException('仅可读取本会话或关联侧聊的主线');
         }
+        final fromParent = args['source'] == 'parent';
+        final source = fromParent ? _liveSideParent(parent.thread) : parent;
+        if (source == null) throw StateError('当前会话无法读取主线');
         final itemId = args['itemId'] as String?;
         final slice = DesktopHandoff.page(
-          messagesFor(parentId),
-          parent.thread,
+          messagesFor(source.id),
+          source.thread,
           before: args['before'] as String?,
           itemId: itemId,
           offset: (args['offset'] as num?)?.toInt() ?? 0,
           limit: (args['limit'] as num?)?.toInt() ?? 8,
         );
-        final preview = itemId == null
-            ? (slice['items'] as List).map((m) => m['text']).join('\n\n')
-            : slice['text'] as String;
+        final items = itemId == null ? slice['items'] as List : [slice];
+        final preview = [
+          for (final item in items) ...[
+            if ((item['text'] as String).isNotEmpty) item['text'] as String,
+            if (item['attachments'] is List)
+              for (final f in item['attachments'] as List)
+                '附件 · ${f['path'] ?? f['name']}',
+          ],
+        ].join('\n\n');
         if (preview.isNotEmpty) {
-          await authorize('向当前模型提供此前的聊天记录？', '仅包括当前会话中的文字。\n\n$preview');
+          await authorize(
+            fromParent ? '向侧聊提供主线记录？' : '向当前模型提供此前的聊天记录？',
+            '${source.title}\n\n$preview',
+          );
+          final current = recordById(parentId);
+          final approved = fromParent && current != null
+              ? _liveSideParent(current.thread)
+              : current;
+          if (approved?.id != source.id ||
+              approved?.thread.clearedThrough != source.thread.clearedThrough) {
+            throw StateError('授权期间会话范围已改变');
+          }
         }
         return slice;
       case 'orchestrator_capabilities':

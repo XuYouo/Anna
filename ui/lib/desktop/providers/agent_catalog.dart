@@ -302,6 +302,15 @@ class DesktopAgentCatalog {
   };
 }
 
+enum DesktopIdleCompaction {
+  onReturn('返回时询问'),
+  beforeExpiry('缓存到期前压缩'),
+  off('从不');
+
+  const DesktopIdleCompaction(this.label);
+  final String label;
+}
+
 /// Display and new-chat defaults are user choices. A historical chat retains
 /// its own model and option values even after a model is hidden from menus.
 class DesktopModelPreferences {
@@ -312,6 +321,7 @@ class DesktopModelPreferences {
     this.selected,
     this.values = const {},
     this.suggestions = true,
+    this.idleCompaction = DesktopIdleCompaction.onReturn,
   });
   final Set<String> hidden;
   final Set<String> favorites;
@@ -319,6 +329,7 @@ class DesktopModelPreferences {
   final String? selected;
   final Map<String, String> values;
   final bool suggestions;
+  final DesktopIdleCompaction idleCompaction;
 
   DesktopModelPreferences copyWith({
     Set<String>? hidden,
@@ -328,6 +339,7 @@ class DesktopModelPreferences {
     bool clear = false,
     Map<String, String>? values,
     bool? suggestions,
+    DesktopIdleCompaction? idleCompaction,
   }) => DesktopModelPreferences(
     hidden: hidden ?? this.hidden,
     favorites: favorites ?? this.favorites,
@@ -335,6 +347,7 @@ class DesktopModelPreferences {
     selected: clear ? null : selected ?? this.selected,
     values: clear ? const {} : values ?? this.values,
     suggestions: suggestions ?? this.suggestions,
+    idleCompaction: idleCompaction ?? this.idleCompaction,
   );
 
   factory DesktopModelPreferences.fromJson(Map raw) => DesktopModelPreferences(
@@ -344,6 +357,11 @@ class DesktopModelPreferences {
     selected: raw['selected'] as String?,
     values: Map<String, String>.from(raw['values'] as Map? ?? const {}),
     suggestions: raw['suggestions'] != false,
+    idleCompaction:
+        DesktopIdleCompaction.values
+            .where((mode) => mode.name == raw['idleCompaction'])
+            .firstOrNull ??
+        DesktopIdleCompaction.onReturn,
   );
 
   Map<String, dynamic> toJson() => {
@@ -353,5 +371,7 @@ class DesktopModelPreferences {
     if (selected != null) 'selected': selected,
     'values': values,
     'suggestions': suggestions,
+    if (idleCompaction != DesktopIdleCompaction.onReturn)
+      'idleCompaction': idleCompaction.name,
   };
 }

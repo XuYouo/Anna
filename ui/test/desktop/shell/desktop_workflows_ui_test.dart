@@ -102,6 +102,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1280, 800),
     bool blank = false,
+    DateTime Function() now = DateTime.now,
   }) async {
     ui = tester;
     ui.view.physicalSize = size;
@@ -118,6 +119,7 @@ void main() {
     c = DesktopWorkbenchController(
       store: store,
       runtime: runtime,
+      now: now,
       providerService: DesktopProviderService(
         credentials: vault,
         bundledLauncher: (File('${cwd.path}/test-agent')..createSync()).path,
@@ -1382,9 +1384,12 @@ void main() {
     expect(c.draftFor(id), contains('已完成分析'));
     expect(c.sideConversation, isNull);
     expect(c.selectedConversationId, id);
+    runtime.controlledSessions[id]!.configOptions = [
+      {'id': 'background_compaction', 'type': 'select', 'currentValue': 'off'},
+    ];
     await tap(key('context-$id'));
     expect(find.text('上下文与审批'), findsOneWidget);
-    await tap(find.text('自动压缩'));
+    await tap(find.text('后台压缩'));
     expect(c.recordById(id)!.thread.autoCompact, isTrue);
     await close();
   });
@@ -1513,6 +1518,115 @@ void main() {
     await close();
   });
 
+  workbenchTest('缓存到期时可切换压缩或保留，小窗口中不挤出输入工具栏', (tester) async {
+    var instant = DateTime(2030, 2, 1);
+    await boot(
+      tester,
+      size: const Size(780, 680),
+      blank: true,
+      now: () => instant,
+    );
+    id = (await c.createConversation(
+      cwd: cwd.path,
+      preset: c.presetById('claude-code'),
+    ))!;
+    await c.ensureSessionOpen(id);
+    runtime.controlledSessions[id]!
+      ..commands = [
+        {'name': 'compact'},
+      ]
+      ..contextUsed = 235000
+      ..contextLimit = 1000000
+      ..idleCompactionAllowed = true
+      ..promptCacheTtlMs = 300000;
+    await c.sendMessage(id, '已确认的目标');
+    await settle();
+    final choice = key('resume-compact-$id');
+    expect(choice, findsNothing);
+    instant = instant.add(const Duration(minutes: 5));
+    await ui.pump(const Duration(minutes: 5));
+    await settle();
+    expect(
+      find.descendant(of: choice, matching: find.text('压缩')),
+      findsOneWidget,
+    );
+    await tap(choice);
+    expect(
+      find.descendant(of: choice, matching: find.text('保留')),
+      findsOneWidget,
+    );
+    await enter(key('desktop-composer-field'), '继续同一个会话');
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(runtime.sentPrompts.map((e) => e.$2), ['已确认的目标', '继续同一个会话']);
+    expect(choice, findsNothing);
+    expect(ui.takeException(), isNull);
+    await close();
+  });
+
+  workbenchTest('首页输入压缩命令不会创建空会话或清空输入', (tester) async {
+    await boot(tester, blank: true);
+    final field = key('desktop-composer-field');
+    await enter(field, '/compact 保留目标');
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(c.selectedConversationId, isNull);
+    expect(runtime.sentPrompts, isEmpty);
+    expect(ui.widget<TextField>(field).controller!.text, '/compact 保留目标');
+    expect(find.text('请先发送一条消息或选择已有会话'), findsOneWidget);
+    await close();
+  });
+
+  workbenchTest('回车提交 /compact 时保留不支持命令的提示和原稿，支持后只发命令', (tester) async {
+    await boot(tester);
+    await c.sendMessage(id, '已经讨论过');
+    await settle();
+    final field = key('desktop-composer-field');
+    await enter(field, '/compact');
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(ui.widget<TextField>(field).controller!.text, '/compact');
+    expect(find.textContaining('未提供原生 /compact'), findsOneWidget);
+    runtime.controlledSessions[id]!.commands = [
+      {'name': 'compact'},
+    ];
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(runtime.sentPrompts.last, (id, '/compact'));
+    expect(runtime.sentPrompts, hasLength(2));
+    expect(ui.widget<TextField>(field).controller!.text, isEmpty);
+    await close();
+  });
+
+  workbenchTest('手动压缩期间能排队，结束后只发送一次', (tester) async {
+    await boot(tester);
+    await c.sendMessage(id, '确认项目目录');
+    await settle();
+    runtime.autoRespond = false;
+    runtime.controlledSessions[id]!.commands = [
+      {'name': 'compact'},
+    ];
+    final result = c.compactContext(id);
+    await settle();
+    await enter(key('desktop-composer-field'), '继续');
+    await ui.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle();
+    expect(c.queuedFor(id).single.text, '继续');
+    expect(runtime.sentPrompts.last.$2, '/compact');
+    runtime.finishTurn(id);
+    await settle();
+    expect(await result, isTrue);
+    expect(c.queuedFor(id), isEmpty);
+    expect(
+      runtime.sentPrompts.where((prompt) => prompt.$2 == '继续'),
+      hasLength(1),
+    );
+    runtime.finishTurn(id);
+    await settle();
+    await close();
+  });
+
   workbenchTest('手动压缩的状态行独立于输入框，保留草稿并在压缩结束后消失', (tester) async {
     await boot(tester);
     await c.sendMessage(id, '确认项目目录');
@@ -1520,6 +1634,9 @@ void main() {
     runtime.autoRespond = false;
     final field = key('desktop-composer-field');
     await enter(field, '下一步修改');
+    runtime.controlledSessions[id]!.commands = [
+      {'name': 'compact'},
+    ];
     final result = c.compactContext(id);
     await settle();
     expect(c.isCompacting(id), isTrue);

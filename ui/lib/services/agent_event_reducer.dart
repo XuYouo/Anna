@@ -14,6 +14,7 @@ import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/acp_extension_registry.dart';
 
 part 'agent_acp_subagents.dart';
+part 'agent_acp_compaction.dart';
 
 class AgentReduceResult {
   const AgentReduceResult({
@@ -66,6 +67,7 @@ class AgentEventReducer {
   AgentReduceResult reducePromptResponse({
     required ChatConversationRuntimeState runtime,
     required String? sessionId,
+    bool compactCommand = false,
     String? turnId,
     String? stopReason,
     String? error,
@@ -95,6 +97,12 @@ class AgentEventReducer {
         runtime.lastAgentTurnId ??
         normalizedTurnId ??
         'agent-${runtime.conversationId}';
+    if (compactCommand &&
+        !isFailure &&
+        reason == 'end_turn' &&
+        normalizedSessionId != null) {
+      _confirmCompactCommand(runtime, normalizedSessionId, taskId);
+    }
     if (isFailure) {
       final detail = error?.trim().isNotEmpty == true
           ? error!.trim()
@@ -198,7 +206,22 @@ class AgentEventReducer {
         runtime.isAiResponding)
       return;
     final items = <(int, String), StringBuffer>{};
+    final compactions = <String, ChatMessageModel>{};
     for (final update in updates) {
+      final cardId = _compactionCardId(sessionId, update);
+      if (cardId != null) {
+        final card = _compactionCard(
+          sessionId,
+          cardId,
+          update,
+          compactions[cardId],
+        );
+        if (card != null) {
+          items.putIfAbsent((0, cardId), StringBuffer.new);
+          compactions[cardId] = card;
+        }
+        continue;
+      }
       final role = switch (update['sessionUpdate']) {
         'user_message_chunk' => 1,
         'agent_message_chunk' => 2,
@@ -215,8 +238,12 @@ class AgentEventReducer {
     }
     final messages = <ChatMessageModel>[];
     for (final entry in items.entries) {
-      if (entry.value.isEmpty) continue;
       final (role, messageId) = entry.key;
+      if (role == 0) {
+        messages.add(compactions[messageId]!);
+        continue;
+      }
+      if (entry.value.isEmpty) continue;
       final id = 'history:${jsonEncode([sessionId, role, messageId])}';
       messages.add(
         ChatMessageModel(
@@ -302,6 +329,9 @@ class AgentEventReducer {
       final update = _asStringMap(params['update']);
       final sessionUpdate = _string(update?['sessionUpdate']);
       if (update != null) {
+        if (_compactionUpdates.contains(sessionUpdate)) {
+          return _applyAcpCompaction(runtime, event, params, update);
+        }
         _rememberAcpExtensionMetadata(runtime, update);
       }
       final hasRawAcpUpdate = update?.containsKey('rawUpdate') == true;
@@ -388,6 +418,20 @@ class AgentEventReducer {
         );
       }
       if (sessionUpdate == 'usage_update' && update != null) {
+        final meta = _asStringMap(update['_meta']);
+        if (meta?['idleCompaction'] is bool) {
+          runtime.acpIdleCompactionAllowed = meta!['idleCompaction'] == true;
+          final ttl = _asInt(meta['promptCacheTtlMs']);
+          runtime.acpPromptCacheTtlMs = ttl != null && ttl > 0 && ttl <= 3600000
+              ? ttl
+              : null;
+        }
+        final threshold = _asInt(
+          update['autoCompactThreshold'] ?? meta?['autoCompactThreshold'],
+        );
+        if (threshold != null && threshold > 0) {
+          runtime.acpAutoCompactThreshold = threshold;
+        }
         _applyAcpUsage(runtime, _acpStandardUsage(update));
         return AgentReduceResult(
           handled: true,
@@ -2687,6 +2731,11 @@ class AgentEventReducer {
         content: {'cardData': cardData, 'id': cardId},
         streamMeta: streamMeta,
       );
+    }
+    if (effectiveToolType == 'compaction' &&
+        status == 'success' &&
+        existingCardData['status'] != 'success') {
+      _rememberCompaction(runtime, runtime.messages[index < 0 ? 0 : index]);
     }
     _upsertArtifactCards(
       runtime,

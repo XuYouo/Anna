@@ -87,8 +87,20 @@ process launch; mutable model capabilities are scoped to each session.
 | `OMNIBOT_PI_SKILL_PATHS` | Additional skill directories, separated by `:` |
 | `OMNIBOT_PI_DESKTOP_MODE` | The macOS host sends `workspace` or `chat`. Android leaves it unset. |
 
-The desktop host owns context compaction and decides when to request a summary.
-Both desktop modes disable SDK auto-compaction. Workspace mode loads local
+Both desktop modes advertise `/compact` and use the SDK's native compaction
+threshold. An optional focus follows the command. Clients that negotiate
+`session.compaction` receive ACP compaction updates and summaries. The SDK
+retains the latest turns and stores the checkpoint in the original session.
+An overflow error cannot replay a user prompt.
+
+The `background_compaction` session option defaults to `off`. Turning it on
+allows the SDK to prepare a summary in an in-memory copy without tools. The
+live session checks the model, branch, cut and available space before using
+the summary at its next compaction point. This feature is independent of
+normal automatic compaction. The [desktop context notice](../../docs/third-party/t3code-context-LICENSE.txt)
+is distributed with both packages.
+
+Workspace mode loads local
 skills from the project's `.agents/skills` and `.pi/skills` directories with a
 budget for automatically included descriptions. Individual commands remain
 available as `/skill:name`. Chat mode disables tools, MCP, project instructions

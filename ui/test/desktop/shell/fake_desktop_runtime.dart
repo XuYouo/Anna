@@ -61,6 +61,16 @@ class FakeDesktopSession implements DesktopSession {
   @override
   List<Map<String, dynamic>> commands = [];
   @override
+  ChatMessageModel? lastCompaction;
+  @override
+  int? autoCompactThreshold;
+  @override
+  bool idleCompactionAllowed = false;
+  @override
+  int? promptCacheTtlMs;
+  @override
+  Future<void> waitForCommands() async {}
+  @override
   String? lastStopReason = 'end_turn';
   @override
   String? agentVersion;
@@ -213,6 +223,7 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
     bool importHistory = false,
+    bool recoverMissingSession = false,
     DesktopToolHandler? toolHandler,
     DesktopProcessResources? resources,
     Map<String, String> environment = const {},

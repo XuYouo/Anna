@@ -747,6 +747,81 @@ void main() {
     expect(await stopped.readAsString(), 'closed');
   });
 
+  test('恢复只接受已确认的会话缺失，资源丢失、占用和手动导入不切换会话', () async {
+    for (final (script, recover, ready) in [
+      ('missing-session', true, true),
+      ('noRestore', true, true),
+      ('missing-session', false, false),
+      ('missing-file', true, false),
+      ('session-in-use', true, false),
+    ]) {
+      final owner = '$script-$recover';
+      await runtime.open(
+        conversationId: owner,
+        cwd: workspace.path,
+        executable: _testDartExecutable(),
+        args: [_fixturePath(), script],
+        sessionId: 'old',
+        initialMessages: [ChatMessageModel.userMessage('本地历史', id: 'kept')],
+        recoverMissingSession: recover,
+      );
+      final session = runtime.lookup(owner)!;
+      expect(session.isReady, ready, reason: '$owner ${session.error}');
+      expect(session.messages.single.id, 'kept');
+      expect(session.lastPromptMessageId, isNull);
+      if (ready) expect(session.sessionId, isNot('old'));
+      await runtime.close(owner);
+    }
+  });
+
+  test('原生压缩协商、迟到的命令列表、分片摘要和用量都归属同一 ACP 会话', () async {
+    final session = await openSession('rt-native-compact', 'native-compact');
+    await session.waitForCommands();
+    expect(session.commands.single['name'], 'compact');
+    final id = session.sessionId;
+    await runtime.send('rt-native-compact', 'initial');
+    expect(session.contextUsed, 18000);
+    expect(session.autoCompactThreshold, 19000);
+    await runtime.send('rt-native-compact', '/compact');
+    expect(session.error, isNull);
+    expect(session.lastStopReason, 'end_turn');
+    expect(session.contextUsed, 888);
+    expect(session.sessionId, id);
+    final compact = session.messages.singleWhere(
+      (m) => m.cardData?['toolType'] == 'compaction',
+    );
+    expect(compact.cardData?['summary'], '保留目录');
+    expect(compact.cardData?['status'], 'success');
+    expect(compact.runId, isNotNull);
+    expect(session.lastCompaction?.id, compact.id);
+    expect(session.messages.where((m) => m.user == 1).map((m) => m.text), [
+      '/compact',
+      'initial',
+    ]);
+  });
+
+  test('只以 PromptResponse 确认的原生命令显示一次压缩记录', () async {
+    final session = await openSession('rt-compact-response', 'silent-compact');
+    await session.waitForCommands();
+    await runtime.send('rt-compact-response', '/compact');
+    expect(session.lastStopReason, 'end_turn');
+    expect(
+      session.messages.where((m) => m.cardData?['toolType'] == 'compaction'),
+      hasLength(1),
+    );
+  });
+
+  test('未公布压缩命令时直接调用也不会注入提示或创建成功记录', () async {
+    final session = await openSession('rt-no-compact', 'stream');
+    await expectLater(
+      runtime.send('rt-no-compact', '/compact'),
+      throwsStateError,
+    );
+    expect(session.messages, isEmpty);
+    expect(session.lastCompaction, isNull);
+    expect(session.lastPromptMessageId, isNull);
+  });
+
   test('ACP 压缩工具沿用同一会话和调用，完成后继续本轮回复', () async {
     final session = await openSession('rt-compact', 'compact');
     final states = <(String, String, bool)>{};

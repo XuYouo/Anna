@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
@@ -54,9 +55,8 @@ class DesktopProvider {
   static String newId() => 'provider-${DateTime.now().microsecondsSinceEpoch}';
   static bool isProviderId(String id) => id.startsWith('provider-');
 
-  // A character budget is deliberately conservative. Leave room for tools,
-  // system instructions and the next request as well as the model's output.
-  int get handoffBudget => ((contextSize - maxOutput) ~/ 2).clamp(512, 32000);
+  int get handoffBudget =>
+      const DesktopContextUsage().budget(modelWindow: contextSize);
 
   AgentCliPreset get preset => AgentCliPreset(
     id: id,

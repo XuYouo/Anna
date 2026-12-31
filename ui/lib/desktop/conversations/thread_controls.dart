@@ -41,8 +41,8 @@ class DesktopContextButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final session = controller.runtime.lookup(record.id);
-    final limit = session?.contextLimit;
-    final used = session?.contextUsed;
+    final limit = session?.contextLimit ?? record.thread.usage.size;
+    final used = session?.contextUsed ?? record.thread.usage.used;
     final ratio = limit != null && limit > 0 && used != null
         ? (used / limit).clamp(0.0, 1.0)
         : null;
@@ -57,7 +57,7 @@ class DesktopContextButton extends StatelessWidget {
         : chatOnly
         ? '上下文 · 纯对话'
         : '上下文与审批 · $detail';
-    return IconButton(
+    final button = IconButton(
       key: ValueKey('context-${record.id}'),
       tooltip: hint,
       onPressed: open,
@@ -90,6 +90,77 @@ class DesktopContextButton extends StatelessWidget {
                   : palette.accentPrimary,
             ),
     );
+    final deadline = controller.resumeCompactionDeadline(record.id);
+    if (deadline == null) return button;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ResumeChoice(
+          key: ValueKey((record.id, deadline)),
+          controller: controller,
+          id: record.id,
+          deadline: deadline,
+        ),
+        button,
+      ],
+    );
+  }
+}
+
+class _ResumeChoice extends StatefulWidget {
+  const _ResumeChoice({
+    super.key,
+    required this.controller,
+    required this.id,
+    required this.deadline,
+  });
+  final DesktopWorkbenchController controller;
+  final String id;
+  final int deadline;
+
+  @override
+  State<_ResumeChoice> createState() => _ResumeChoiceState();
+}
+
+class _ResumeChoiceState extends State<_ResumeChoice> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    final remaining =
+        widget.deadline - widget.controller.now().millisecondsSinceEpoch;
+    if (remaining > 0) {
+      _timer = Timer(Duration(milliseconds: remaining), () => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    if (!controller.offerResumeCompaction(widget.id)) {
+      return const SizedBox.shrink();
+    }
+    final keep = controller.keepOnResume(widget.id);
+    return Tooltip(
+      message: keep ? '下次发送时保留完整上下文，点击改为先压缩' : '缓存已过期，下次发送前将压缩上下文，点击改为保留',
+      child: TextButton(
+        key: ValueKey('resume-compact-${widget.id}'),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(40, 28),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: () => controller.toggleResumeCompaction(widget.id),
+        child: Text(keep ? '保留' : '压缩', style: const TextStyle(fontSize: 12)),
+      ),
+    );
   }
 }
 
@@ -118,11 +189,20 @@ class _ContextSheet extends StatelessWidget {
       final thread = record.thread;
       final chatOnly = c.providerFor(record.presetId)?.tools == false;
       final blocked = c.isThreadOccupied(id) || c.queuedFor(id).isNotEmpty;
-      final limit = session?.contextLimit;
-      final used = session?.contextUsed;
+      final limit = session?.contextLimit ?? thread.usage.size;
+      final used = session?.contextUsed ?? thread.usage.used;
+      final lastSummary = thread.lastCompactionId == null
+          ? thread.summary
+          : c
+                    .messagesFor(id)
+                    .where((m) => m.id == thread.lastCompactionId)
+                    .firstOrNull
+                    ?.cardData?['summary']
+                    ?.toString() ??
+                '';
       final preview = thread.pendingContext.isNotEmpty
           ? thread.pendingContext
-          : thread.summary;
+          : lastSummary;
       Future<void> reset(bool carry) async {
         final label = carry ? '交接到新会话' : '清空模型上下文';
         if (!await confirmWorkbenchAction(
@@ -165,25 +245,37 @@ class _ContextSheet extends StatelessWidget {
                   translateText: false,
                   icon: LucideIcons.chartPie,
                 ),
-                OmniSettingsTile(
-                  title: '自动压缩',
-                  translateText: false,
-                  subtitle: '当 Agent 报告使用率达到 85% 时，在空闲轮次生成摘要',
-                  trailing: OmniSettingsSwitch(
-                    compact: true,
-                    value: thread.autoCompact,
-                    onToggle: (v) => c.setAutoCompact(id, v),
+                if (c.supportsBackgroundCompaction(id))
+                  OmniSettingsTile(
+                    title: '后台压缩',
+                    translateText: false,
+                    subtitle: c.backgroundCompactionOnConnect(id)
+                        ? '下一轮生效，准备摘要会额外占用模型用量'
+                        : '按 Agent 的上下文阈值提前准备摘要',
+                    trailing: OmniSettingsSwitch(
+                      compact: true,
+                      enabled:
+                          !blocked &&
+                          session?.permission == null &&
+                          !c.hasActiveSubagents(id),
+                      value: c.backgroundCompactionEnabled(id),
+                      onToggle: (v) => unawaited(c.setAutoCompact(id, v)),
+                    ),
                   ),
-                ),
                 OmniSettingsTile(
                   title: '立即压缩',
                   translateText: false,
                   icon: LucideIcons.foldVertical,
-                  subtitle: '用当前模型生成摘要，会消耗一次模型请求',
+                  subtitle: '/compact · 使用 Agent 原生压缩',
                   onTap:
                       blocked ||
-                          c.messagesFor(id).isEmpty ||
-                          thread.pendingContext.isNotEmpty
+                          thread.linked ||
+                          session?.permission != null ||
+                          c.hasActiveSubagents(id) ||
+                          DesktopHandoff.visibleSinceClear(
+                            c.messagesFor(id),
+                            thread,
+                          ).isEmpty
                       ? null
                       : () {
                           Navigator.pop(context);

@@ -131,6 +131,7 @@ val verifyPiAcpBundle = tasks.register<Exec>("verifyPiAcpBundle") {
     inputs.files(
         File(piAcpSourceDir, "package.json"), File(piAcpSourceDir, "package-lock.json"),
         File(piAcpSourceDir, "LICENSE"),
+        rootProject.file("docs/third-party/t3code-context-LICENSE.txt"),
         File(piAcpSourceDir, "tsconfig.json"),
         file("src/main/assets/acp/install/pi.sh"), file("src/main/assets/acp/agents.json"),
     )

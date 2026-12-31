@@ -2037,6 +2037,51 @@ void main() {
     },
   );
 
+  test('a native compaction invalidates only the usage before its first completion', () {
+    runtime.activeAcpSessionId = 'native';
+    runtime.conversation = ConversationModel(
+      id: 42,
+      title: 'ACP usage',
+      status: 0,
+      messageCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    );
+    void emit(Map<String, dynamic> update, {bool replay = false}) {
+      reducer.reduce(
+        runtime: runtime,
+        event: {
+          'method': 'session/update',
+          'params': {'sessionId': 'native', 'update': update},
+          if (replay) 'replay': true,
+        },
+      );
+    }
+
+    const completion = {
+      'sessionUpdate': 'compaction_update',
+      'compactionId': 'checkpoint',
+      'status': 'completed',
+    };
+    emit({
+      'sessionUpdate': 'usage_update',
+      'used': 114000,
+      'size': 128000,
+      '_meta': {'autoCompactThreshold': 111616},
+    });
+    expect(runtime.acpAutoCompactThreshold, 111616);
+    emit({...completion, 'status': 'in_progress'});
+    expect(runtime.conversation?.latestPromptTokens, 114000);
+    emit(completion);
+    expect(runtime.conversation?.latestPromptTokensUpdatedAt, 0);
+    emit({'sessionUpdate': 'usage_update', 'used': 20000, 'size': 128000});
+    emit(completion, replay: true);
+    emit(completion);
+    expect(runtime.conversation?.latestPromptTokens, 20000);
+    expect(runtime.conversation?.latestPromptTokensUpdatedAt, greaterThan(0));
+    expect(runtime.messages.single.id, runtime.lastAcpCompaction?.id);
+  });
+
   test('projects ACP turn usage into the shared assistant footer', () {
     const base = <String, dynamic>{
       'method': 'session/update',
@@ -2230,7 +2275,7 @@ void main() {
       ('think', 'plan'),
     ];
 
-    for (final (kind, expectedToolType) in cases) {
+    for (final (kind, _) in cases) {
       final callId = 'kind-$kind';
       reducer.reduce(
         runtime: runtime,

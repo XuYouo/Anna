@@ -7,6 +7,7 @@ import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
+import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/schedule/desktop_schedule.dart';
@@ -153,6 +154,13 @@ void main() {
       'CODEX_HOME': folder.path,
       'CODEX_ACP_PROMPT_SUGGESTIONS': 'false',
     });
+    await c.setAutoCompact(b, true);
+    expect(c.registryFlagsFor(c.recordById(b)!), {
+      'CODEX_HOME': folder.path,
+      'CODEX_ACP_PROMPT_SUGGESTIONS': 'false',
+      'OMNI_CODEX_BACKGROUND_COMPACTION': '1',
+    });
+    expect(c.registryFlagsFor(c.recordById(a)!), isEmpty);
     expect(c.modelPreferences(base.id).favorites, isEmpty);
     expect(c.modelPreferences(profile.id).favorites, {'personal-model'});
     await c.saveAgentLauncher(restored.copyWith(name: '个人'));
@@ -434,6 +442,43 @@ void main() {
     await expectLater(tool('task_status', args), throwsStateError);
   });
 
+  test('显式继承仍需审批，仅传此前的历史，续派复用子会话', () async {
+    await c.sendMessage(id, '已确认的用户要求');
+    c.setPermissionPolicy(id, DesktopPermissionPolicy.allow);
+    runtime.autoRespond = false;
+    final running = c.sendMessage(id, '主线本轮内部说明');
+    await sent(2);
+    const args = {'task': '单独核验', 'inheritContext': true};
+    await expectLater(
+      c.runAgentTool(id, 'delegate_task', args),
+      throwsStateError,
+    );
+    expect(c.childrenOf(id), isEmpty);
+    c.confirmAgentAction = (owner, title, details) async =>
+        owner == id && details.contains('本轮之前');
+    final result = await c.runAgentTool(id, 'delegate_task', args);
+    final child = result['taskId'] as String;
+    await sent(3);
+    final opened = c.recordById(child)!.sessionId;
+    expect(runtime.sentPrompts.last.$2, contains('已确认的用户要求'));
+    expect(runtime.sentPrompts.last.$2, isNot(contains('主线本轮内部说明')));
+    expect(runtime.sentPrompts.last.$2, endsWith('单独核验'));
+    expect(c.recordById(child)!.thread.pendingContext, isEmpty);
+    await expectLater(
+      c.runAgentTool(child, 'context_read', {'source': 'parent'}),
+      throwsStateError,
+    );
+    await c.runAgentTool(id, 'task_send', {'taskId': child, 'message': '追加测试'});
+    runtime.finishTurn(child, assistantText: '结果一');
+    await sent(4);
+    expect(c.recordById(child)!.sessionId, opened);
+    expect(runtime.sentPrompts.last, (child, '追加测试'));
+    runtime.finishTurn(child, assistantText: '全部完成');
+    await c.runAgentTool(id, 'task_wait', {'taskId': child, 'timeoutMs': 5000});
+    runtime.finishTurn(id);
+    await running;
+  });
+
   test('同一委派请求并发重入和后续重复查询都只执行一次，异步结果不抢占父轮', () async {
     runtime.autoRespond = false;
     final primary = c.sendMessage(id, '分配任务');
@@ -463,7 +508,10 @@ void main() {
     expect((await c.runAgentTool(id, 'delegate_task', args))['taskId'], target);
     expect(count, 1);
     await sent(2);
-    expect(runtime.sentPrompts.last, (target, 'Role: review\n\n检查'));
+    expect(runtime.sentPrompts.last, (
+      target,
+      'Act as the review sub-agent for this task.\n\n检查',
+    ));
     expect(c.recordById(target)!.thread.parentTurns, [
       runtime.lookup(id)!.activePromptId,
     ]);
@@ -826,8 +874,335 @@ void main() {
     expect(c.messagesFor(id).where((m) => m.user == 1), hasLength(3));
   });
 
-  test('达到阈值后自动压缩，只有正在生成摘要的会话显示进行中', () async {
-    c.setAutoCompact(id, true);
+  test('连续切换与冷恢复保留每个 Agent 的交接位置，原生命令延迟交接', () async {
+    final first = c.presetById(c.recordById(id)!.presetId);
+    final other = c.effectivePresets.firstWhere((p) => p.id != first.id);
+    await c.sendMessage(id, '仅 A 已知');
+    final original = c.recordById(id)!.sessionId;
+    await c.updateConversationPreset(id, other);
+    final b = c.recordById(id)!.sessionId;
+    expect(await c.submitComposer(id, '/compact'), isFalse);
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(await c.submitComposer(id, '/help'), isTrue);
+    expect(runtime.sentPrompts.last.$2, '/help');
+    expect(c.recordById(id)!.thread.pendingContext, contains('仅 A 已知'));
+    runtime.controlledSessions[id]!.commands = [
+      {'name': 'git/scan'},
+    ];
+    await c.submitComposer(id, '/git/scan current');
+    expect(runtime.sentPrompts.last.$2, '/git/scan current');
+    await c.submitComposer(id, '/tmp/project/file.dart');
+    expect(runtime.sentPrompts.last.$2, contains('仅 A 已知'));
+    expect(runtime.sentPrompts.last.$2, isNot(contains('/help')));
+    await c.updateConversationPreset(id, first);
+    expect(c.recordById(id)!.sessionId, original);
+    await c.updateConversationPreset(id, other);
+    expect(c.recordById(id)!.sessionId, b);
+    await c.sendMessage(id, '来自 B 的补充');
+    await stop();
+    await start();
+    await c.updateConversationPreset(id, first);
+    expect(runtime.openCalls.last.sessionId, original);
+    await c.sendMessage(id, '继续处理');
+    final transfer = runtime.sentPrompts.last.$2;
+    expect(transfer, contains('来自 B 的补充'));
+    expect(transfer, contains('/tmp/project/file.dart'));
+    expect(transfer, isNot(contains('仅 A 已知')));
+    expect(transfer, contains('/\u2060help'));
+    await c.sendMessage(id, '下一轮');
+    expect(runtime.sentPrompts.last.$2, '下一轮');
+  });
+
+  test('发送前拒绝保留交接，已提交的轮次取消或重启都不再次携带交接', () async {
+    final first = c.recordById(id)!.presetId;
+    final other = c.effectivePresets.firstWhere((p) => p.id != first);
+    await c.sendMessage(id, '需要移交的约束');
+    await c.updateConversationPreset(id, other);
+    runtime.sendFailureTextFragment = '未入场';
+    expect(await c.sendMessage(id, '未入场'), isFalse);
+    expect(c.recordById(id)!.thread.pendingContext, contains('需要移交的约束'));
+    expect(runtime.sentPrompts, hasLength(1));
+    runtime.sendFailureTextFragment = null;
+    runtime.autoRespond = false;
+    final active = c.sendMessage(id, '已提交');
+    await sent(2);
+    expect(runtime.sentPrompts.last.$2, contains('需要移交的约束'));
+    expect(c.recordById(id)!.thread.pendingContext, isEmpty);
+    await c.cancel(id);
+    await active;
+    await stop();
+    await start();
+    expect(c.recordById(id)!.thread.pendingContext, isEmpty);
+    await c.sendMessage(id, '重新开始');
+    expect(runtime.sentPrompts.last.$2, '重新开始');
+    final users = c.messagesFor(id).where((m) => m.user == 1);
+    expect(users.map((m) => m.text), ['重新开始', '已提交', '需要移交的约束']);
+  });
+
+  test('目标会话接近满载时先换新会话再交接，用户请求只发送一次', () async {
+    final first = c.presetById(c.recordById(id)!.presetId);
+    final other = c.effectivePresets.firstWhere((p) => p.id != first.id);
+    await c.sendMessage(id, '最初的工作');
+    final session = runtime.controlledSessions[id]!;
+    session.contextUsed = 31000;
+    session.contextLimit = 64000;
+    session.autoCompactThreshold = 32000;
+    await c.updateConversationPreset(id, other);
+    await c.sendMessage(id, '另一项工作');
+    await c.updateConversationPreset(id, first);
+    expect(runtime.openCalls.last.sessionId, session.sessionId);
+    expect(await c.sendMessage(id, '请继续'), isTrue);
+    expect(runtime.openCalls.last.sessionId, isNull);
+    expect(c.recordById(id)!.sessionId, isNot(session.sessionId));
+    expect(runtime.sentPrompts, hasLength(3));
+    final text = runtime.sentPrompts.last.$2;
+    expect(text, contains('最初的工作'));
+    expect(text, contains('另一项工作'));
+    expect('请继续'.allMatches(text), hasLength(1));
+    expect(c.messagesFor(id).where((m) => m.user == 1), hasLength(3));
+  });
+
+  test('原生命令跟普通消息一起排队，压缩成功后旧提供商会话不再恢复', () async {
+    final first = c.presetById(c.recordById(id)!.presetId);
+    final other = c.effectivePresets.firstWhere((p) => p.id != first.id);
+    await c.sendMessage(id, '工作 A');
+    await c.updateConversationPreset(id, other);
+    runtime.autoRespond = false;
+    final turn = c.submitComposer(id, '工作 B');
+    await sent(2);
+    final session = runtime.controlledSessions[id]!;
+    session.commands = [
+      {'name': 'compact'},
+    ];
+    session.supportsSteering = true;
+    expect(await c.submitComposer(id, '/compact'), isTrue);
+    expect(await c.submitComposer(id, '后续操作'), isTrue);
+    expect(c.queuedFor(id).map((p) => p.text), ['/compact', '后续操作']);
+    expect(runtime.sentPrompts, hasLength(2));
+    runtime.finishTurn(id, assistantText: 'B 完成');
+    await turn;
+    await sent(3);
+    expect(runtime.sentPrompts.last.$2, '/compact');
+    expect(c.isCompacting(id), isTrue);
+    session.lastCompaction = ChatMessageModel.cardMessage(
+      const {
+        'type': 'agent_tool_summary',
+        'toolType': 'compaction',
+        'status': 'success',
+      },
+      id: 'completed-compact',
+      streamMeta: {'sessionId': session.sessionId},
+    );
+    runtime.finishTurn(id);
+    await sent(4);
+    expect(runtime.sentPrompts.last.$2, '后续操作');
+    expect(runtime.lookup(id), session);
+    runtime.finishTurn(id);
+    await c.drainBackgroundTasks();
+    expect(c.queuedFor(id), isEmpty);
+    expect(c.recordById(id)!.thread.bookmarks, isEmpty);
+    await c.updateConversationPreset(id, first);
+    expect(runtime.openCalls.last.sessionId, isNull);
+  });
+
+  test('首次侧聊补上主线活动，普通分支仍固定，侧聊可经批准回读主线', () async {
+    await c.sendMessage(id, '分支起点');
+    runtime.autoRespond = false;
+    final main = c.sendMessage(id, '正在进行的主线任务');
+    await sent(2);
+    final side = (await c.startRelated(id, reveal: false))!;
+    expect(c.recordById(side)!.thread.inherited, isNot(contains('正在进行的主线任务')));
+    final fork = (await c.startRelated(
+      id,
+      kind: DesktopThreadKind.fork,
+      reveal: false,
+    ))!;
+    runtime.finishTurn(id, assistantText: '分支之后的主线结果');
+    await main;
+    runtime.autoRespond = true;
+    await c.sendMessage(id, '第二条进展');
+    await c.sendMessage(fork, '普通分支');
+    expect(runtime.sentPrompts.last.$2, isNot(contains('第二条进展')));
+    await c.sendMessage(side, '/help');
+    expect(runtime.sentPrompts.last.$2, '/help');
+    await c.sendMessage(side, '只回答问题');
+    final input = runtime.sentPrompts.last.$2;
+    expect(input, contains('side chat'));
+    expect(input, contains('分支起点'));
+    expect('正在进行的主线任务'.allMatches(input), hasLength(1));
+    expect(input, contains('分支之后的主线结果'));
+    expect(input, contains('第二条进展'));
+    expect(input, endsWith('只回答问题'));
+    final item = c.messagesFor(id).firstWhere((m) => m.text == '第二条进展');
+    runtime.autoRespond = false;
+    final next = c.sendMessage(side, '继续问');
+    await sent(7);
+    expect(runtime.sentPrompts.last.$2, '继续问');
+    Future<Map<String, dynamic>> read() => c.runAgentTool(
+      side,
+      'context_read',
+      {'source': 'parent', 'itemId': item.id},
+    );
+    await expectLater(read(), throwsStateError);
+    c.confirmAgentAction = (origin, question, detail) async =>
+        origin == side && detail.contains('第二条进展');
+    expect((await read())['text'], '第二条进展');
+    await c.resetContext(id, carryHistory: false);
+    await expectLater(read(), throwsStateError);
+    runtime.finishTurn(side);
+    await next;
+  });
+
+  test('缓存过期后按选择先压缩再交付，保留仅对本次发送生效', () async {
+    id = (await c.createConversation(
+      cwd: dir.path,
+      preset: c.presetById('claude-code'),
+    ))!;
+    final session = (await c.ensureSessionOpen(id))! as FakeDesktopSession;
+    session
+      ..commands = [
+        {'name': 'compact'},
+      ]
+      ..contextUsed = 200000
+      ..contextLimit = 1000000
+      ..idleCompactionAllowed = true
+      ..promptCacheTtlMs = 300000;
+    await c.sendMessage(id, '用户目标');
+    now = now.add(const Duration(minutes: 4));
+    expect(c.offerResumeCompaction(id), isFalse);
+    now = now.add(const Duration(minutes: 1));
+    expect(c.offerResumeCompaction(id), isTrue);
+    session.idleCompactionAllowed = false;
+    expect(c.offerResumeCompaction(id), isFalse);
+    session.idleCompactionAllowed = true;
+    c.toggleResumeCompaction(id);
+    expect(c.keepOnResume(id), isTrue);
+    await c.submitComposer(id, '保留的这一轮');
+    expect(runtime.sentPrompts.last.$2, '保留的这一轮');
+    expect(c.keepOnResume(id), isFalse);
+    now = now.add(const Duration(minutes: 5));
+    expect(c.offerResumeCompaction(id), isTrue);
+    runtime.autoRespond = false;
+    final file = DesktopAttachment.fromPath('/tmp/图.png', size: 42);
+    expect(await c.submitComposer(id, '携带附件的新问题', attachments: [file]), isTrue);
+    await sent(3);
+    expect(runtime.sentPrompts.last.$2, '/compact');
+    expect(runtime.sentAttachments.last.$2, isEmpty);
+    expect(c.queuedFor(id).single.text, '携带附件的新问题');
+    session.contextUsed = 10000;
+    runtime.finishTurn(id);
+    await sent(4);
+    expect(runtime.sentPrompts.last.$2, '携带附件的新问题');
+    expect(runtime.sentAttachments.last.$2.single.path, file.path);
+    runtime.finishTurn(id);
+    await c.drainBackgroundTasks();
+    expect(c.queuedFor(id), isEmpty);
+    expect(c.resumeCompactionDeadline(id), isNull);
+  });
+
+  test('未知缓存按 70 分钟提示，失败暂停原消息，关闭偏好或切模型后不再提示', () async {
+    final preset = c.presetById('claude-code');
+    id = (await c.createConversation(cwd: dir.path, preset: preset))!;
+    final session = (await c.ensureSessionOpen(id))! as FakeDesktopSession;
+    session
+      ..commands = [
+        {'name': 'compact'},
+      ]
+      ..contextUsed = 199999
+      ..contextLimit = 1000000
+      ..idleCompactionAllowed = true;
+    await c.sendMessage(id, '历史不足');
+    expect(c.resumeCompactionDeadline(id), isNull);
+    session.contextUsed = 230000;
+    await c.sendMessage(id, '大量历史');
+    now = now.add(const Duration(minutes: 69));
+    expect(c.offerResumeCompaction(id), isFalse);
+    now = now.add(const Duration(minutes: 1));
+    expect(c.offerResumeCompaction(id), isTrue);
+    final prefs = c.modelPreferences(preset.id);
+    c.saveModelPreferences(
+      preset.id,
+      prefs.copyWith(idleCompaction: DesktopIdleCompaction.off),
+    );
+    expect(c.offerResumeCompaction(id), isFalse);
+    expect(
+      c.registryFlagsFor(c.recordById(id)!)['OMNI_CLAUDE_IDLE_COMPACTION'],
+      'off',
+    );
+    c.saveModelPreferences(preset.id, prefs);
+    expect(c.offerResumeCompaction(id), isTrue);
+    expect(await c.setModel(id, 'model-b'), isTrue);
+    expect(c.offerResumeCompaction(id), isFalse);
+    await c.sendMessage(id, '切换后继续');
+    now = now.add(const Duration(minutes: 71));
+    runtime.autoRespond = false;
+    await c.submitComposer(id, '先不要丢弃我');
+    await sent(4);
+    expect(runtime.sentPrompts.last.$2, '/compact');
+    runtime.finishTurn(id, error: '压缩失败');
+    await c.drainBackgroundTasks();
+    expect(c.queuedFor(id).single.text, '先不要丢弃我');
+    expect(runtime.sentPrompts, hasLength(4));
+  });
+
+  test('Codex 后台压缩变化在下一轮恢复同一会话，不中断活跃请求', () async {
+    id = (await c.createConversation(
+      cwd: dir.path,
+      preset: c.presetById('codex'),
+    ))!;
+    await c.sendMessage(id, '已提交的目标');
+    final record = c.recordById(id)!;
+    final native = record.sessionId;
+    expect(native, isNotNull);
+    await c.setAutoCompact(id, true);
+    expect(runtime.lookup(id), isNull);
+    expect(c.recordById(id)!.sessionId, native);
+    expect(
+      c.registryFlagsFor(c.recordById(id)!)['OMNI_CODEX_BACKGROUND_COMPACTION'],
+      '1',
+    );
+    runtime.autoRespond = false;
+    final run = c.sendMessage(id, '接下来的工作');
+    await sent(2);
+    expect(runtime.openCalls.last.sessionId, native);
+    expect(runtime.sentPrompts.last.$2, '接下来的工作');
+    expect(c.messagesFor(id).where((m) => m.text == '已提交的目标'), hasLength(1));
+    await c.setAutoCompact(id, false);
+    expect(c.backgroundCompactionEnabled(id), isTrue);
+    expect(runtime.lookup(id)!.busy, isTrue);
+    expect(runtime.canceledIds, isEmpty);
+    runtime.finishTurn(id);
+    await run;
+    await c.setAutoCompact(id, false);
+    expect(
+      c.registryFlagsFor(c.recordById(id)!),
+      isNot(contains('OMNI_CODEX_BACKGROUND_COMPACTION')),
+    );
+    expect(c.recordById(id)!.sessionId, native);
+  });
+
+  test('保留 ACP 原生后台压缩默认值，显式关闭后重连仍生效', () async {
+    final session = (await c.ensureSessionOpen(id))! as FakeDesktopSession;
+    const settings = [
+      {'id': 'background_compaction', 'type': 'boolean', 'currentValue': true},
+    ];
+    session.configOptions = settings;
+    expect(c.backgroundCompactionEnabled(id), isTrue);
+    await c.sendMessage(id, '使用原生默认值');
+    expect(session.configOptions.single['currentValue'], true);
+    await c.setAutoCompact(id, false);
+    expect(c.backgroundCompactionEnabled(id), isFalse);
+    final saved = c.recordById(id)!.thread.toJson();
+    expect(DesktopThreadContext.fromJson(saved).autoCompact, isFalse);
+    await c.closeSession(id);
+    final reopened = (await c.ensureSessionOpen(id))! as FakeDesktopSession;
+    reopened.configOptions = settings;
+    await c.sendMessage(id, '使用已选择的配置');
+    expect(reopened.configOptions.single['currentValue'], false);
+  });
+
+  test('用量达到 85% 不向会话注入额外摘要轮次，未声明命令时保留草稿', () async {
+    await c.setAutoCompact(id, true);
     runtime.autoRespond = false;
     final send = c.sendMessage(id, '目标 A');
     await sent(1);
@@ -836,21 +1211,63 @@ void main() {
       ..contextLimit = 100;
     runtime.finishTurn(id, assistantText: '已处理');
     await send;
-    await sent(2);
-    expect(c.isCompacting(id), isTrue);
-    expect(c.isCompacting('other'), isFalse);
-    runtime.finishTurn(id, assistantText: '第一段摘要');
     await c.drainBackgroundTasks();
+    expect(runtime.sentPrompts, hasLength(1));
     expect(c.isCompacting(id), isFalse);
-    expect(c.recordById(id)!.thread.summary, '第一段摘要');
+    c.setDraft(id, '/compact');
+    expect(await c.submitComposer(id, '/compact'), isFalse);
+    expect(c.draftFor(id), '/compact');
+    expect(runtime.sentPrompts, hasLength(1));
+    expect(c.recordById(id)!.thread.summary, isEmpty);
   });
 
-  test('压缩仅在生成新摘要后换会话，失败不删除历史，清空后旧消息不会进入侧聊', () async {
+  test('压缩结果只归属本次提交的会话和轮次，旧压缩迟到不覆盖当前结果', () async {
+    await c.sendMessage(id, '目标');
+    final session = runtime.controlledSessions[id]!;
+    session.commands = [
+      {'name': 'compact'},
+    ];
+    runtime.autoRespond = false;
+    final result = c.compactContext(id);
+    await sent(2);
+    void report(String? nativeId, String? runId, String status) {
+      session.messages.insert(
+        0,
+        ChatMessageModel.cardMessage(
+          {
+            'type': 'agent_tool_summary',
+            'toolType': 'compaction',
+            'status': status,
+          },
+          id: '$nativeId:$runId:$status',
+          streamMeta: {'sessionId': nativeId, 'runId': runId},
+        ),
+      );
+    }
+
+    report(session.sessionId, session.activePromptId, 'failed');
+    report('other-session', session.activePromptId, 'success');
+    report(session.sessionId, 'previous-turn', 'success');
+    runtime.finishTurn(id);
+    expect(await result, isFalse);
+    final next = c.compactContext(id);
+    await sent(3);
+    report(session.sessionId, session.activePromptId, 'success');
+    report(session.sessionId, 'previous-turn', 'failed');
+    runtime.finishTurn(id);
+    expect(await next, isTrue);
+  });
+
+  test('原生压缩仅发送命令且保持原会话，失败不删除历史，清空后旧消息不会进入侧聊', () async {
     await c.sendMessage(id, '目标 A');
     final original = c.recordById(id)!.sessionId;
+    runtime.controlledSessions[id]!.commands = [
+      {'name': 'compact'},
+    ];
     runtime.autoRespond = false;
     final failed = c.compactContext(id);
     await sent(2);
+    expect(runtime.sentPrompts.last.$2, '/compact');
     expect(c.isCompacting(id), isTrue);
     runtime.finishTurn(id, error: '摘要失败');
     expect(await failed, isFalse);
@@ -859,13 +1276,13 @@ void main() {
     final success = c.compactContext(id);
     await sent(3);
     expect(c.isCompacting(id), isTrue);
-    runtime.finishTurn(id, assistantText: '已完成第一步，待测试');
+    runtime.finishTurn(id);
     expect(await success, isTrue);
     expect(c.isCompacting(id), isFalse);
     runtime.autoRespond = true;
     await c.sendMessage(id, '请继续');
-    expect(runtime.sentPrompts.last.$2, contains('已完成第一步，待测试'));
-    expect(c.recordById(id)!.sessionId, isNot(original));
+    expect(runtime.sentPrompts.last.$2, '请继续');
+    expect(c.recordById(id)!.sessionId, original);
     await c.resetContext(id, carryHistory: false);
     await c.sendMessage(id, '新任务');
     final side = (await c.startRelated(id))!;

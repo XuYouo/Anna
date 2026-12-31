@@ -1397,6 +1397,7 @@ class _EmptyResumeRuntime extends FakeDesktopRuntime {
     String? sessionId,
     List<ChatMessageModel>? initialMessages,
     bool importHistory = false,
+    bool recoverMissingSession = false,
     DesktopToolHandler? toolHandler,
     DesktopProcessResources? resources,
     Map<String, String> environment = const {},
@@ -1413,6 +1414,7 @@ class _EmptyResumeRuntime extends FakeDesktopRuntime {
       args: args,
       sessionId: sessionId,
       initialMessages: initialMessages,
+      recoverMissingSession: recoverMissingSession,
     );
     presetSession.sessionId = sessionId ?? presetSession.sessionId;
     controlledSessions[conversationId] = presetSession;

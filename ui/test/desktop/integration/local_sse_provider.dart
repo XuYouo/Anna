@@ -73,7 +73,16 @@ class LocalSseProvider {
           'content': [],
           'stop_reason': null,
           'stop_sequence': null,
-          'usage': {'input_tokens': 19, 'output_tokens': 0},
+          'usage': {
+            'input_tokens': 19,
+            'output_tokens': 0,
+            'cache_creation_input_tokens': 1,
+            'cache_read_input_tokens': 0,
+            'cache_creation': {
+              'ephemeral_5m_input_tokens': 1,
+              'ephemeral_1h_input_tokens': 0,
+            },
+          },
         };
         if (body['stream'] != true) {
           output.write(

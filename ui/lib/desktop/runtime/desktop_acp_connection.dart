@@ -7,6 +7,10 @@ class _DesktopAgentProblem extends StateError {
   _DesktopAgentProblem.login() : super('请在「模型提供商」中登录此智能体，再返回会话发送。');
 }
 
+class _MissingNativeSession extends _DesktopAgentProblem {
+  _MissingNativeSession() : super('Agent 已找不到原会话');
+}
+
 String _desktopProblem(Object error) => error is _DesktopAgentProblem
     ? error.message
     : formatAgentRuntimeErrorForUser(error);
@@ -325,6 +329,11 @@ class DesktopAcpConnection {
             version: '1.0.0',
           ),
           clientCapabilities: acp.ClientCapabilities(
+            session: login
+                ? null
+                : acp.ClientSessionCapabilities(
+                    compaction: acp.CompactionCapabilities(),
+                  ),
             subagents: login ? null : const acp.SubagentCapabilities(),
             // Versioned metadata for per-model effort and prompt suggestions.
             // All messages and configuration changes still use standard ACP.
@@ -397,6 +406,13 @@ class DesktopAcpConnection {
       );
     } on acp.RequestError catch (error) {
       final data = error.data;
+      if ((method == 'session/load' || method == 'session/resume') &&
+          error.code == acp.RequestError.resourceNotFoundCode &&
+          data is Map &&
+          params?['sessionId'] is String &&
+          (data['sessionId'] ?? data['uri']) == params!['sessionId']) {
+        throw _MissingNativeSession();
+      }
       final detail = data is Map
           ? data['details'] ?? data['message']
           : data is String
@@ -407,6 +423,9 @@ class DesktopAcpConnection {
         throw _DesktopAgentProblem.login();
       }
       final message = '${error.message}${detail == null ? '' : ' · $detail'}';
+      if (method == 'session/prompt' && error.code == -32600) {
+        throw _DesktopAgentProblem(formatAgentRuntimeErrorForUser(message));
+      }
       throw StateError(_redact(message));
     } on StateError {
       if (_rpc.isClosed) throw _exitError();

@@ -81,6 +81,7 @@ extension DesktopAcpRuntimeInjection on ChatConversationRuntimeCoordinator {
   AgentReduceResult applyDesktopAcpPromptResponse({
     required String taskId,
     required int conversationId,
+    bool compactCommand = false,
     String? sessionId,
     String? turnId,
     String? stopReason,
@@ -89,6 +90,7 @@ extension DesktopAcpRuntimeInjection on ChatConversationRuntimeCoordinator {
     return applyAcpPromptResponse(
       taskId: taskId,
       conversationId: conversationId,
+      compactCommand: compactCommand,
       sessionId: sessionId,
       turnId: turnId,
       stopReason: stopReason,

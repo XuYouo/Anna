@@ -1273,6 +1273,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   }
 
   Future<bool> _handleLocalCommand(String id, String input) async {
+    final pending =
+        controller.selectedConversationId == null && id == _homeDraftKey;
+    // Keep an actual command in the normal ACP send path, including the
+    // durable queue. A draft on the home screen has no session to compact.
+    if (DesktopHandoff.compactFocus(input) != null) {
+      if (pending) _showSnack('请先发送一条消息或选择已有会话');
+      return pending;
+    }
     final match = RegExp(r'^/([a-z-]+)(?:\s+([\s\S]*))?$')
         .firstMatch(input.trim());
     if (match == null) return false;
@@ -1290,8 +1298,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         payload.isNotEmpty) {
       return false;
     }
-    final pending =
-        controller.selectedConversationId == null && id == _homeDraftKey;
     if (pending &&
         !const {
           'new',
@@ -1315,10 +1321,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       composer.currentState?.setDraftText('');
     }
     switch (name) {
-      case 'compact':
-        if (!await controller.compactContext(id)) {
-          _showSnack('当前无法压缩，请确认已有对话且任务已结束');
-        }
       case 'context':
         await showDesktopContext(context, controller, id);
       case 'models':

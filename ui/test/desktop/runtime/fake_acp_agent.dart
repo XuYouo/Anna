@@ -316,6 +316,11 @@ class _FakeAgent {
         : <String, dynamic>{};
     switch (method) {
       case 'initialize':
+        if (script == 'native-compact' &&
+            params['clientCapabilities']?['session']?['compaction'] is! Map) {
+          _respondError(id, -32602, 'Missing client compaction support');
+          return;
+        }
         if (script == 'catalog' || script == 'account') {
           _loggedIn = script == 'catalog';
           _respond(id, {
@@ -449,8 +454,35 @@ class _FakeAgent {
           'sessionId': _sessionId,
           ..._configPayload,
         });
+        if (script == 'native-compact' || script == 'silent-compact') {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          _sendUpdate({
+            'sessionUpdate': 'available_commands_update',
+            'availableCommands': [
+              {'name': 'compact', 'description': 'compact'},
+            ],
+          });
+        }
         return;
       case 'session/load':
+        if (script == 'missing-session' ||
+            script == 'missing-file' ||
+            script == 'session-in-use') {
+          _send({
+            'jsonrpc': '2.0',
+            'id': id,
+            'error': {
+              'code': script == 'session-in-use' ? -32600 : -32002,
+              'message': script == 'session-in-use'
+                  ? 'In use'
+                  : 'Resource not found',
+              'data': script == 'missing-file'
+                  ? {'uri': 'file:///unknown'}
+                  : {'sessionId': params['sessionId']},
+            },
+          });
+          return;
+        }
         if (!loadSupported) {
           _respondError(id, -32601, 'session/load is not supported.');
           return;
@@ -814,6 +846,44 @@ class _FakeAgent {
         if (answer['content']?['ok'] == true) {
           _childText('child', ' after parent');
         }
+        return;
+      case 'silent-compact':
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
+      case 'native-compact':
+        if (text == '/compact' && rawPrompt is List && rawPrompt.length == 1) {
+          _sendUpdate({
+            'sessionUpdate': 'compaction_update',
+            'compactionId': 'n1',
+            'status': 'in_progress',
+          });
+          for (final part in ['保留', '目录']) {
+            _sendUpdate({
+              'sessionUpdate': 'compaction_summary_chunk',
+              'compactionId': 'n1',
+              'content': {'type': 'text', 'text': part},
+            });
+          }
+          _sendUpdate({
+            'sessionUpdate': 'compaction_update',
+            'compactionId': 'n1',
+            'status': 'completed',
+          });
+          _sendUpdate({
+            'sessionUpdate': 'usage_update',
+            'size': 20000,
+            'used': 888,
+          });
+        } else {
+          _sendUpdate({
+            'sessionUpdate': 'usage_update',
+            'size': 20000,
+            'used': 18000,
+            '_meta': {'autoCompactThreshold': 19000},
+          });
+          _sendChunk('ordinary prompt');
+        }
+        _respond(id, {'stopReason': 'end_turn'});
         return;
       case 'compact':
         const metadata = {

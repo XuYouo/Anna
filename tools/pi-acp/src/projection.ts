@@ -7,17 +7,41 @@ import { toolContent, toolDescription } from "./content.js";
 type Update = SessionNotification["update"];
 export type Publish = (update: Update) => void;
 const MESSAGE_ID_ENTRY = "omnibot.acp.message";
+const COMPACTION_ID_ENTRY = "omnibot.acp.compaction";
 
 /** Translate Pi events at the ACP boundary. This does not own prompt completion. */
 export class PiProjection {
   private messageId?: string;
+  private compactionId?: string;
   private streamed = new Map<number, string>();
   private tools = new Set<string>();
 
-  constructor(private manager: SessionManager, private cwd: string, private publish: Publish) {}
+  constructor(private manager: SessionManager, private cwd: string, private publish: Publish, private compactionUpdates = false) {}
 
   event(event: AgentSessionEvent): void {
     switch (event.type) {
+      case "compaction_start":
+        if (this.compactionUpdates) {
+          this.compactionId = "pi:" + randomUUID();
+          this.publish({ sessionUpdate: "compaction_update", compactionId: this.compactionId, status: "in_progress" });
+        }
+        break;
+      case "compaction_end": {
+        const compactionId = this.compactionId;
+        this.compactionId = undefined;
+        if (!compactionId) break;
+        const saved = this.manager.getLeafEntry();
+        if (event.result && saved?.type === "compaction") {
+          this.manager.appendCustomEntry(COMPACTION_ID_ENTRY, { entry: saved.id, compactionId });
+        }
+        this.publish({
+          sessionUpdate: "compaction_update", compactionId,
+          status: event.aborted ? "cancelled" : event.result ? "completed" : "failed",
+          ...(event.result ? { summary: [{ type: "text" as const, text: event.result.summary }] } : {}),
+          ...(event.errorMessage ? { error: event.errorMessage } : {}),
+        });
+        break;
+      }
       case "message_start": {
         const role = event.message.role;
         if (role !== "user" && role !== "assistant") break;
@@ -71,14 +95,27 @@ export class PiProjection {
           rawOutput: event.result,
         });
         break;
-      // agent_end, turn_end and compaction are Pi internals. Only the owning
+      // agent_end and turn_end are Pi internals. Only the owning
       // ACP PromptResponse (or JSON-RPC error) terminates the host prompt.
     }
   }
 
   replay(): void {
     let pending: { messageId: string; role: string } | undefined;
-    for (const entry of this.manager.getBranch()) {
+    const branch = this.manager.getBranch();
+    const ids = new Map<string, string>();
+    for (const entry of branch) {
+      if (entry.type !== "custom" || entry.customType !== COMPACTION_ID_ENTRY) continue;
+      const data = entry.data as Partial<{ entry: string; compactionId: string }> | undefined;
+      if (typeof data?.entry === "string" && typeof data.compactionId === "string") ids.set(data.entry, data.compactionId);
+    }
+    for (const entry of branch) {
+      if (entry.type === "compaction" && this.compactionUpdates) {
+        this.publish({
+          sessionUpdate: "compaction_update", compactionId: ids.get(entry.id) ?? "pi:" + entry.id, status: "completed",
+          summary: [{ type: "text", text: entry.summary }],
+        });
+      }
       if (entry.type === "custom" && entry.customType === MESSAGE_ID_ENTRY) {
         const data = entry.data as Partial<{ messageId: string; role: string }> | undefined;
         if (typeof data?.messageId === "string" && typeof data.role === "string") {

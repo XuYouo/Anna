@@ -112,6 +112,14 @@ bool isAgentCancellationSuccessful(Map<String, dynamic> response) {
 /// instead of exposing adapter stack traces or waiting for a raw error string
 /// to render in the chat.
 const _agentUserErrors = <String, ({String zh, String en})>{
+  'compactionTooShort': (
+    zh: '当前会话较短，暂时没有可压缩的历史。',
+    en: 'This conversation is too short to compact yet.',
+  ),
+  'alreadyCompacted': (
+    zh: '当前上下文已压缩。',
+    en: 'This context has already been compacted.',
+  ),
   'agentIdentityRequired': (
     zh: '此对话没有可用的助手归属。历史记录仍可查看，请新建对话。',
     en: 'This conversation has no assistant owner. You can view its history or start a new conversation.',
@@ -278,6 +286,14 @@ String formatAgentRuntimeErrorForUser(
     return text('packageBusy');
   }
 
+  if (raw == 'invalid request: nothing to compact (session too small)' ||
+      raw == 'nothing to compact (session too small)') {
+    return text('compactionTooShort');
+  }
+  if (raw == 'invalid request: already compacted' ||
+      raw == 'already compacted') {
+    return text('alreadyCompacted');
+  }
   // Errors may already have been formatted before durable projection.
   // Preserve only these exact app-owned messages, never arbitrary payloads.
   for (final message in _agentUserErrors.values) {

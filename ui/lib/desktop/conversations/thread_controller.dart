@@ -111,6 +111,8 @@ extension DesktopThreads on DesktopWorkbenchController {
                 if (modelKeys.contains(entry.key)) entry.key: entry.value,
             },
             pendingContext: pending,
+            pendingThroughItemId: messagesFor(id).firstOrNull?.id,
+            usage: const DesktopContextUsage(),
             detach: true,
             importHistory: false,
           ),
@@ -240,7 +242,7 @@ extension DesktopThreads on DesktopWorkbenchController {
     String? branch,
     String? model,
     String? initialDraft,
-    bool inherit = true,
+    bool? inherit,
     bool reveal = true,
     String? throughMessageId,
     String? beforeMessageId,
@@ -276,13 +278,28 @@ extension DesktopThreads on DesktopWorkbenchController {
     }
     // Apply the clear boundary before slicing. Starting at an older message
     // must not reintroduce history the user removed from the model context.
+    final carry = inherit ?? kind != DesktopThreadKind.delegated;
+    final parentSession = runtime.lookup(id);
+    var start = index + (beforeMessageId == null ? 0 : 1);
+    if (kind == DesktopThreadKind.side &&
+        anchor == null &&
+        parentSession?.busy == true) {
+      final active = history.indexWhere(
+        (m) => m.id == parentSession!.lastPromptMessageId,
+      );
+      if (active >= 0) start = active + 1;
+    }
     final scope = history
         .takeWhile((m) => m.id != parent.thread.clearedThrough)
-        .skip(index + (beforeMessageId == null ? 0 : 1))
+        .skip(start)
         .toList();
     final hasSummary = scope.any((m) => m.id == parent.thread.boundaryItemId);
     final childPreset = preset ?? presetById(parent.presetId);
-    final inherited = inherit
+    final linkedSide =
+        kind == DesktopThreadKind.side &&
+        carry &&
+        (anchor == null || scope.isNotEmpty);
+    final inherited = carry
         ? DesktopHandoff.compose(
             scope,
             anchor == null || hasSummary
@@ -337,6 +354,8 @@ extension DesktopThreads on DesktopWorkbenchController {
         branch: branch,
         inherited: inherited,
         pendingContext: inherited,
+        sideAnchor: linkedSide ? scope.firstOrNull?.id ?? '' : null,
+        sideParentClear: linkedSide ? parent.thread.clearedThrough : null,
         config:
             childConfig ??
             (parent.presetId == childPreset.id
@@ -383,7 +402,50 @@ extension DesktopThreads on DesktopWorkbenchController {
   }
 
   bool isCompacting(String id) => _compacting.contains(id);
-  void setAutoCompact(String id, bool enabled) {
+
+  Future<void> setAutoCompact(String id, bool enabled) async {
+    final record = recordById(id);
+    if (record == null || record.thread.linked) return;
+    final session = runtime.lookup(id);
+    if (isThreadOccupied(id) ||
+        hasActiveSubagents(id) ||
+        session?.permission != null ||
+        queuedFor(id).isNotEmpty) {
+      onNotice?.call('请先结束当前任务并处理队列');
+      return;
+    }
+    final sessionId = session?.sessionId;
+    final option = _backgroundOption(session);
+    if (sessionId != null && option != null) {
+      try {
+        await changeConfig(
+          id,
+          sessionId,
+          'background_compaction',
+          _backgroundValue(option, enabled),
+        );
+      } catch (error) {
+        onNotice?.call(DesktopWorkbenchController._cleanErrorMessage(error));
+      }
+      return;
+    }
+    if (record.thread.autoCompact == enabled) return;
+    // This setting is pinned when Codex loads the session. Release the idle
+    // connection only. The next send resumes the same native id as usual.
+    if (session != null &&
+        session.isReady &&
+        session.resumable &&
+        sessionId != null &&
+        sessionId == record.sessionId &&
+        isCodexAdapter(record.executable, record.args)) {
+      try {
+        await closeSession(id);
+      } catch (error) {
+        onNotice?.call(DesktopWorkbenchController._cleanErrorMessage(error));
+        return;
+      }
+      if (_disposed || recordById(id)?.sessionId != sessionId) return;
+    }
     _updateRecord(
       id,
       (r) => r.copyWith(thread: r.thread.copyWith(autoCompact: enabled)),
@@ -392,65 +454,57 @@ extension DesktopThreads on DesktopWorkbenchController {
     _changed();
   }
 
-  /// A model-authored summary uses a normal prompt on the existing session.
-  /// No local boundary is moved until its official successful response and a
-  /// new visible assistant item exist. Local history is never shortened.
-  Future<bool> compactContext(String id) async {
-    if (isThreadOccupied(id) ||
-        hasActiveSubagents(id) ||
-        queuedFor(id).isNotEmpty ||
-        messagesFor(id).isEmpty) {
-      return false;
+  Future<bool> compactContext(String id) {
+    if (isSending(id) ||
+        runtime.lookup(id)?.busy == true ||
+        _dequeueing.contains(id) ||
+        queuedFor(id).isNotEmpty) {
+      return queueMessage(id, '/compact', fromComposer: false);
     }
+    return sendMessage(id, '/compact', fromComposer: false);
+  }
+
+  Object? _backgroundOption(DesktopSession? session) {
+    final option = session?.configOptions
+        .where((o) => o['id'] == 'background_compaction')
+        .firstOrNull;
+    if (option == null) return null;
+    final value = DesktopSession.configValue(option);
+    return value is bool || value == 'on' || value == 'off' ? value : null;
+  }
+
+  bool backgroundCompactionEnabled(String id) =>
+      recordById(id)?.thread.autoCompact ??
+      const {true, 'on'}.contains(_backgroundOption(runtime.lookup(id)));
+
+  bool backgroundCompactionOnConnect(String id) {
     final record = recordById(id);
-    if (record == null || record.thread.pendingContext.isNotEmpty) return false;
-    _compacting.add(id);
-    _changed();
-    try {
-      final session = await ensureSessionOpen(id);
-      if (session == null || !session.isReady || openErrors.containsKey(id)) {
-        return false;
-      }
-      final boundary = session.messages.firstOrNull?.id;
-      await runtime.send(
-        id,
-        '压缩对话上下文',
-        context: '为下一次上下文窗口撰写精简的工作交接。保留目标、用户最新要求、关键决策、已完成内容、修改的文件、验证证据和待办。不要执行工具，不要复述密钥，只返回交接摘要。',
-      );
-      if (_disposed ||
-          runtime.lookup(id) != session ||
-          session.error != null ||
-          session.lastStopReason != 'end_turn') {
-        return false;
-      }
-      final summary = DesktopHandoff.latestAnswer(
-        session.messages,
-        untilId: boundary,
-      );
-      if (summary == null || summary.trim().isEmpty) {
-        throw StateError('Agent 没有返回摘要，仍保留原上下文');
-      }
-      final item = session.messages.first.id;
-      final clipped = DesktopHandoff.clipped(
-        summary,
-        (handoffBudget(record.presetId) - 100).clamp(1, 16000),
-      );
-      await _newContext(
-        id,
-        summary: clipped,
-        cutoff: item,
-        pending: '以下是上一段会话的交接摘要，仅作背景。以用户本轮请求为准。\n$clipped',
-      );
-      onNotice?.call('上下文已压缩，完整记录仍可查看');
-      return true;
-    } catch (error) {
-      onNotice?.call(
-        '压缩未完成：${DesktopWorkbenchController._cleanErrorMessage(error)}',
-      );
-      return false;
-    } finally {
-      _compacting.remove(id);
-      _changed();
+    if (record == null || record.thread.linked) return false;
+    final launcher = bundledDesktopAgent('codex-acp');
+    return launcher != null &&
+        (record.executable == 'codex-acp' || record.executable == launcher);
+  }
+
+  bool supportsBackgroundCompaction(String id) {
+    if (recordById(id)?.thread.linked != false) return false;
+    return _backgroundOption(runtime.lookup(id)) != null ||
+        backgroundCompactionOnConnect(id);
+  }
+
+  Object _backgroundValue(Object option, bool enabled) {
+    if (option is bool) return enabled;
+    return enabled ? 'on' : 'off';
+  }
+
+  Future<void> _configureCompaction(String id, DesktopSession session) async {
+    final thread = recordById(id)?.thread;
+    final enabled = thread?.autoCompact;
+    if (enabled == null || thread!.linked) return;
+    final option = _backgroundOption(session);
+    if (option == null) return;
+    final desired = _backgroundValue(option, enabled);
+    if (option != desired) {
+      await runtime.setConfig(id, 'background_compaction', desired);
     }
   }
 
@@ -493,14 +547,35 @@ extension DesktopThreads on DesktopWorkbenchController {
     required String summary,
     String? cutoff,
     bool resetHistory = false,
+    bool rotate = false,
   }) async {
-    await closeSession(id);
+    final previous = recordById(id);
+    await closeSession(id, rotate: rotate);
+    if (_disposed || previous == null || recordById(id) == null) return;
+    if (rotate && queuedFor(id).isNotEmpty) {
+      final queue = _outbox[id]!;
+      for (var i = 0; i < queue.length; i++) {
+        final item = queue[i];
+        if (item.agentId == previous.presetId &&
+            item.sessionId == previous.sessionId) {
+          queue[i] = ChatQueuedPrompt.fromMap({
+            ...item.toMap(),
+            'sessionId': '',
+          });
+        }
+      }
+      await _saveQueue(id);
+    }
     _updateRecord(
       id,
       (r) => r.copyWith(
         clearSessionId: true,
         thread: r.thread.copyWith(
           pendingContext: pending,
+          usage: const DesktopContextUsage(),
+          pendingThroughItemId: pending.isEmpty
+              ? null
+              : messagesFor(id).firstOrNull?.id,
           summary: summary,
           boundaryItemId: cutoff,
           bookmarks: const {},

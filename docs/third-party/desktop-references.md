@@ -1,7 +1,7 @@
 # 桌面与远程 Agent 控制设计参考（Kelivo / T3 Code）
 
 本文整理两个公开项目给用户参考的入口和已核对的设计点，并对照本仓库的实际实现差异。
-前提：**仅作设计借鉴与资料索引，无直接拷贝源码、运行时或业务生命周期**。上游随版本演进，描述以核对时的公开 README/文档为准；本仓库行为以本地代码为准。本仓库未引入这两个项目的运行时依赖；Mac 独立宿主的 Bundle ID 为 `com.omnimind.omnibot.macos`，与 Kelivo 的 `com.psyche.kelivo` 不冲突。
+本仓库未引入这两个项目的运行时依赖。下文标明了上下文管理移植所依据的源码版本和许可。Mac 独立宿主的 Bundle ID 为 `com.omnimind.omnibot.macos`，与 Kelivo 的 `com.psyche.kelivo` 不冲突。
 
 ## Kelivo
 
@@ -55,6 +55,18 @@
 - Flutter `DesktopRuntime` 为每个会话启动本机 ACP stdio 程序。`Conversation → ACP Session → Turn → Item` 由共享 `AgentEventReducer` 与 `ChatConversationRuntimeCoordinator` 处理。工作台持久化草稿、队列、会话书签与交接摘要。定时任务由 Mac 应用进程调度。MCP 工具按会话授权子任务、历史读取和计划提议。
 - 普通会话按工作目录分组。可以打开独立目录、移动会话、在已有工作树中创建会话，为派发和定时任务分配独立工作树。文件审阅支持工作区、提交、分支对比和按轮查看文本文件改动。单文件还原保留提交和聊天记录。多托管平台账户、远程 PR 管理和 CI 监听尚未集成。
 - 手机桥接经过本机回环服务、双 tsnet sidecar 和二维码令牌鉴权。配对目录限定文件接口范围，独立 WebSocket 创建新的 ACP 会话，桌面正在进行的会话仍归桌面所有。
+
+### 上下文管理
+
+压缩逻辑、交接算法和提示文本根据 [T3 Code 440c7002](https://github.com/pingdotgg/t3code/tree/440c70021dffe88365d84e0d3e02a07c200092d5) 移植，保留 [MIT 许可](t3code-context-LICENSE.txt)。macOS 包内的副本位于 `Contents/Resources/agents/t3code-context-LICENSE.txt`。
+
+- [ACP 适配器](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-acp/src/server/adapter.ts) 和 [交接时机](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/ContextHandoffDelivery.ts) 对应命令发现、原生压缩通知及独立命令推迟交接。桌面端通过共享的 ACP 会话、提示和事件归并器完成这些操作。
+- [预算与历史选择](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-core/src/server/handoffBudget.ts) 和 [会话边界](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/contextBoundary.ts) 对应 `ui/lib/desktop/conversations/` 的用量、书签、交接内容与侧聊进展。历史定位使用本地消息 ID 和经审批的 `context_read`。
+- [后台准备](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/BackgroundCompaction.ts)、[Pi 适配器](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-pi/src/server/adapter.ts) 和 [Pi 压缩扩展](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-pi/src/server/mcpExtension.ts) 对应 `tools/pi-acp/src/compaction.ts`。Pi 使用 SDK 原生压缩点，后台副本不持久化。外部 ACP 智能体自行控制自动压缩。
+- [Codex 后台压缩](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L1856) 对应 `apps/omni_macos/agents/codex_compaction.mjs`。开启后按 CLI 握手版本和自定义上限选择异步压缩配置。0.163 正式版及后续支持的版本在默认上限下使用 85%。
+- [Claude 空闲压缩](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/IdleCompaction.ts) 和 [返回会话时的判断](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/shared/src/claudeCompaction.ts) 对应 `apps/omni_macos/agents/claude_compaction.mjs` 和桌面端发送队列。提前压缩使用已连接的适配器计时器。两项构建调整只应用于锁定的包内副本，升级需要复核源码定位和原生 CLI 测试。启动参数仅在进程内生效。
+- 外部智能体遵循 [ACP Registry 的命令协商](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-acp-registry/src/server/adapter.ts#L289)。上游另有直连 [Claude SDK](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L19342) 与 [OpenCode SDK](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/packages/provider-opencode/src/server/adapter.ts#L4634) 的实验性后台分支压缩。工作台经 ACP 连接这两类智能体，保留其原生自动压缩，未直接改写 CLI 的会话文件或调用独立服务创建压缩分支。
+- [委派模式](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/mcp/delegatedTaskModes.ts) 和 [编排工具](https://github.com/pingdotgg/t3code/blob/440c70021dffe88365d84e0d3e02a07c200092d5/apps/server/src/mcp/toolkits/orchestrator/tools.ts) 对应任务说明、角色和已有任务的续派。工作台额外保留显式授权的历史继承选项。
 
 ### 子智能体与委派
 

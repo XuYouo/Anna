@@ -60,6 +60,110 @@ void main() {
   Widget single() =>
       frame(CardWidgetFactory.createCard(runtime.messages.single.cardData!));
 
+  const native = {
+    'sessionUpdate': 'compaction_update',
+    'compactionId': 'native',
+  };
+  const fragment = {
+    'sessionUpdate': 'compaction_summary_chunk',
+    'compactionId': 'native',
+    'content': {'type': 'text', 'text': '原始'},
+  };
+
+  testWidgets('原生压缩流按会话和压缩 ID 就地更新，终态后不再回到进行中', (tester) async {
+    runtime.activeAcpSessionId = 'session';
+    update(fragment);
+    final id = runtime.messages.single.id;
+    expect(runtime.messages.single.turnId, 'turn');
+    await tester.pumpWidget(single());
+    expect(find.text('compacting'), findsOneWidget);
+    update({
+      ...fragment,
+      'content': {'type': 'text', 'text': '摘要'},
+    });
+    update({
+      ...native,
+      'status': 'in_progress',
+      '_meta': {'v': 1},
+    });
+    expect(runtime.messages.single.cardData?['summary'], '原始摘要');
+    expect(runtime.lastAcpCompaction, isNull);
+    update({...native, 'status': 'completed'});
+    update(fragment);
+    update({...native, 'status': 'in_progress'});
+    expect(runtime.messages.single.id, id);
+    expect(runtime.messages.single.cardData?['summary'], '原始摘要');
+    expect(runtime.lastAcpCompaction?.id, id);
+    await tester.pumpWidget(single());
+    expect(find.text('上下文已压缩'), findsOneWidget);
+    update({
+      ...native,
+      'status': 'completed',
+      '_meta': null,
+      'summary': [
+        {'type': 'text', 'text': '修正'},
+      ],
+    });
+    expect(runtime.lastAcpCompaction?.cardData?['summary'], '修正');
+    expect(runtime.messages.single.cardData?['_meta'], isNull);
+    update({...native, 'status': 'completed', 'summary': null});
+    expect(runtime.messages.single.cardData?['summary'], isEmpty);
+  });
+
+  test('空闲压缩独立于提示，忽略外会话、取消、失败和重连重复块', () {
+    runtime.activeAcpSessionId = 'session';
+    void idle(
+      Map<String, dynamic> data, {
+      String session = 'session',
+      bool replay = false,
+    }) {
+      const AgentEventReducer().reduce(
+        runtime: runtime,
+        event: {
+          'method': 'session/update',
+          'replay': replay,
+          'params': {'sessionId': session, 'update': data},
+        },
+      );
+    }
+
+    idle({...native, 'status': 'completed'}, session: 'other');
+    idle(fragment, replay: true);
+    expect(runtime.messages, isEmpty);
+    idle(fragment);
+    idle(fragment, replay: true);
+    idle({...native, 'status': 'failed', 'error': '无法生成摘要'});
+    idle({...native, 'status': 'completed'});
+    expect(runtime.messages.single.turnId, isNull);
+    expect(runtime.messages.single.cardData?['summary'], '原始');
+    expect(runtime.messages.single.cardData?['error'], '无法生成摘要');
+    expect(runtime.messages.single.cardData?['status'], 'failed');
+    idle({...native, 'compactionId': 'other', 'status': 'cancelled'});
+    expect(runtime.messages.first.cardData?['status'], 'interrupted');
+    expect(runtime.lastAcpCompaction, isNull);
+    expect(runtime.isAiResponding, isFalse);
+    idle({...native, 'compactionId': 'ok', 'status': 'completed'});
+    expect(runtime.lastAcpCompaction?.id, runtime.messages.first.id);
+    expect(runtime.messages, hasLength(3));
+  });
+
+  test('显式导入恢复已有压缩行，历史事件不触发本轮压缩完成', () {
+    final updates = [
+      fragment,
+      {...native, 'status': 'completed'},
+    ];
+    for (var i = 0; i < 2; i++) {
+      const AgentEventReducer().importAcpHistory(
+        runtime: runtime,
+        sessionId: 'session',
+        updates: updates,
+      );
+    }
+    expect(runtime.messages.single.cardData?['summary'], '原始');
+    expect(runtime.messages.single.cardData?['status'], 'success');
+    expect(runtime.lastAcpCompaction, isNull);
+  });
+
   testWidgets('压缩只在完成后显示勾，稀疏更新与迟到事件不会重复创建或回退', (tester) async {
     update(start);
     final call = runtime.messages.single;

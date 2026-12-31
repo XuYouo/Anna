@@ -11,6 +11,7 @@ const files = Object.fromEntries([
   "package.json", "package-lock.json", "LICENSE",
   ...readdirSync(join(root, "dist")).filter((file) => file.endsWith(".js")).sort().map((file) => `dist/${file}`),
 ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
+files["context-LICENSE.txt"] = readFileSync(join(repo, "docs/third-party/t3code-context-LICENSE.txt"), "utf8");
 const archive = JSON.stringify(files);
 const digest = createHash("sha256").update(archive).update(readFileSync(fileURLToPath(import.meta.url))).digest("hex").slice(0, 20);
 const payload = gzipSync(archive, { level: 9 }).toString("base64");

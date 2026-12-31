@@ -17,6 +17,7 @@ import { createModelRuntime, type LaunchConfig, PROVIDER_ID, refreshedLaunchConf
 import { promptContent, toolDescription } from "./content.js";
 import { sessionMcpConfig } from "./mcp.js";
 import { PiProjection } from "./projection.js";
+import { BACKGROUND_OPTION, DesktopCompaction, compactionLimits } from "./compaction.js";
 
 const chatPrompt = "You are a helpful assistant.";
 
@@ -49,6 +50,8 @@ function workspaceSkills(cwd: string, contextWindow: number) {
 
 interface PromptOperation {
   abort: AbortController;
+  compact?: string;
+  otherSlash: boolean;
   completion?: Promise<PromptResponse>;
   lastAssistant?: AssistantMessage;
   settledAborted: boolean;
@@ -68,6 +71,8 @@ const TOGGLE_THINKING_FORMATS = new Set(["deepseek", "qwen", "zai", "together", 
 export class PiAcpSession {
   private session!: AgentSession;
   private projection!: PiProjection;
+  private compaction?: DesktopCompaction;
+  private afterCompaction?: number;
   private operation?: PromptOperation;
   private updates: Promise<void> = Promise.resolve();
   private deliveryError?: unknown;
@@ -84,10 +89,13 @@ export class PiAcpSession {
     private models: ModelRuntime,
     private client: AgentContext,
   ) {
-    if (config.desktopMode) this.mode = "on-request";
+    if (config.desktopMode) {
+      this.mode = "on-request";
+      this.compaction = new DesktopCompaction(() => this.session, config.agentDir);
+    }
   }
 
-  static async create(manager: SessionManager, launchConfig: LaunchConfig, client: AgentContext, servers: McpServer[]): Promise<PiAcpSession> {
+  static async create(manager: SessionManager, launchConfig: LaunchConfig, client: AgentContext, servers: McpServer[], compactionUpdates = false): Promise<PiAcpSession> {
     const branch = manager.getBranch();
     const storedModel = manager.buildSessionContext().model;
     const modelId = storedModel?.modelId || launchConfig.modelId;
@@ -102,12 +110,15 @@ export class PiAcpSession {
     const settings = SettingsManager.inMemory({
       retry: { enabled: false, provider: { maxRetries: 0 } },
       cacheWarming: "off",
-      // Desktop owns opt-in compaction. SDK overflow recovery would repeat
-      // a failed prompt and its default reserve exhausts small local models.
+      // Enable native threshold compaction per prompt, after checking the
+      // selected model's window and any failed preceding attempt.
       ...(config.desktopMode && { compaction: { enabled: false } }),
     });
     const model = models.getModel(PROVIDER_ID, modelId);
     if (!model) throw RequestError.invalidParams(undefined, `Model ${modelId} is unavailable in the shared Provider.`);
+    const chatExtension: ExtensionFactory = (pi) => {
+      pi.on("before_agent_start", () => ({ systemPrompt: chatPrompt }));
+    };
     const resources = new DefaultResourceLoader({
       cwd, agentDir: config.agentDir, settingsManager: settings, noExtensions: true,
       noSkills: !!config.desktopMode, additionalSkillPaths: config.skillPaths,
@@ -117,9 +128,11 @@ export class PiAcpSession {
         systemPrompt: chatPrompt, appendSystemPrompt: [],
       }),
       // A normal custom prompt still includes Pi's working-directory section.
-      extensionFactories: chat
-        ? [(pi) => { pi.on("before_agent_start", () => ({ systemPrompt: chatPrompt })); }]
-        : [owned.permissions(), createMcpExtension({ loadConfig: () => mcpConfig })],
+      extensionFactories: [
+        ...(owned.compaction ? [owned.compaction.extension()] : []),
+        ...(chat ? [chatExtension]
+          : [owned.permissions(), createMcpExtension({ loadConfig: () => mcpConfig })]),
+      ],
     });
     await resources.reload();
     const result = await createAgentSession({
@@ -133,7 +146,7 @@ export class PiAcpSession {
       sessionStartEvent: { type: "session_start", reason: storedModel ? "resume" : "startup" },
     });
     owned.session = result.session;
-    owned.projection = new PiProjection(manager, manager.getCwd(), (update) => owned.publish(update));
+    owned.projection = new PiProjection(manager, manager.getCwd(), (update) => owned.publish(update), compactionUpdates);
     owned.unsubscribe = owned.session.subscribe((event) => owned.onEvent(event));
     try {
       await owned.session.bindExtensions({
@@ -156,6 +169,7 @@ export class PiAcpSession {
       const previousModel = this.session.model!;
       const next = sessionCatalog(this.config, previousModel.id);
       if (next === this.config) return;
+      this.compaction?.reset();
       const previousThinking = this.session.thinkingLevel;
       try {
         registerModelCatalog(this.models, next);
@@ -176,11 +190,14 @@ export class PiAcpSession {
   }
 
   async describe() {
-    if (this.config.desktopMode === "workspace") {
-      const availableCommands = this.session.resourceLoader.getSkills().skills
+    if (this.config.desktopMode) {
+      const availableCommands = (this.config.desktopMode === "workspace" ? this.session.resourceLoader.getSkills().skills : [])
         .filter((s) => /^[\w.-]+$/.test(s.name))
         .map((s) => ({ name: `skill:${s.name}`, description: s.description.slice(0, 256) }));
-      this.publish({ sessionUpdate: "available_commands_update", availableCommands });
+      this.publish({ sessionUpdate: "available_commands_update", availableCommands: [
+        { name: "compact", description: "Compact context, optionally focusing the summary on specific instructions." },
+        ...availableCommands,
+      ] });
       await this.drain();
     }
     return {
@@ -219,6 +236,11 @@ export class PiAcpSession {
         currentValue: toggle && this.session.thinkingLevel !== "off" ? "on" : this.session.thinkingLevel,
         options: thinkingLevels.map((value) => ({ value, name: value })),
       },
+      ...(this.compaction ? [{
+        id: BACKGROUND_OPTION, name: "Background compaction", type: "select" as const,
+        currentValue: this.compaction.enabled ? "on" : "off",
+        options: [{ value: "off", name: "Off" }, { value: "on", name: "On" }],
+      }] : []),
     ];
   }
 
@@ -251,10 +273,15 @@ export class PiAcpSession {
         if (!model || !this.config.provider.models?.some((candidate) => candidate.id === value)) {
           throw RequestError.invalidParams(undefined, "Select a model from the shared Provider.");
         }
+        this.compaction?.reset();
         await this.session.setModel(model);
+      } else if (this.compaction && id === BACKGROUND_OPTION && (value === "off" || value === "on")) {
+        this.compaction.enabled = value === "on";
+        if (!this.compaction.enabled) this.compaction.reset();
       } else if (id === "thought_level") {
         const level = this.thinkingLevelFor(value);
         if (!level) throw RequestError.invalidParams(undefined, "Unsupported thinking level.");
+        this.compaction?.reset();
         this.session.setThinkingLevel(level);
       } else throw RequestError.invalidParams(undefined, `Unknown config option: ${id}`);
       const configOptions = this.configOptions();
@@ -288,7 +315,13 @@ export class PiAcpSession {
     this.requireIdle();
     const input = promptContent(blocks);
     if (signal.aborted) return Promise.reject(RequestError.requestCancelled());
-    const operation: PromptOperation = { abort: new AbortController(), settledAborted: false };
+    const text = blocks.length === 1 && blocks[0].type === "text" ? blocks[0].text.trim() : "";
+    const match = this.compaction && /^\/compact(?:\s+([\s\S]*))?$/i.exec(text);
+    const operation: PromptOperation = {
+      abort: new AbortController(), settledAborted: false,
+      compact: match ? match[1]?.trim() ?? "" : undefined,
+      otherSlash: !match && /^\/[^\s/]+(?:\s|$)/.test(text),
+    };
     this.operation = operation;
     operation.completion = this.runPrompt(operation, input, signal);
     return operation.completion;
@@ -303,9 +336,21 @@ export class PiAcpSession {
       // after automatic work, not at its low-level agent_end event.
       let sdkAborted = false;
       try {
-        await this.session.prompt(input.text, { images: input.images, source: "rpc" });
+        if (this.compaction) {
+          await this.compaction.beforePrompt(operation.compact, operation.otherSlash, operation.abort.signal);
+          operation.abort.signal.throwIfAborted();
+        }
+        if (operation.compact === undefined) {
+          await this.session.prompt(input.text, { images: input.images, source: "rpc" });
+        }
       } catch (error) {
-        if (!operation.abort.signal.aborted || !(error instanceof Error) || error.name !== "AbortError") throw error;
+        await this.drain();
+        if (operation.compact !== undefined && !operation.abort.signal.aborted &&
+            error instanceof Error && (error.message === "Nothing to compact (session too small)" ||
+              error.message === "Already compacted")) {
+          throw RequestError.invalidRequest(undefined, error.message);
+        }
+        if (!operation.abort.signal.aborted) throw error;
         sdkAborted = true;
       }
       await this.session.waitForIdle();
@@ -315,6 +360,11 @@ export class PiAcpSession {
       const cancelled = sdkAborted || operation.settledAborted || last?.stopReason === "aborted";
       if (!cancelled && last?.stopReason === "error") {
         throw new RequestError(-32603, last.errorMessage || "Pi Provider request failed.");
+      }
+      if (this.compaction?.enabled && !cancelled && !operation.otherSlash &&
+          operation.compact === undefined && last?.stopReason === "stop") {
+        const used = this.session.getContextUsage()?.tokens;
+        if (used != null) this.compaction.observe(used);
       }
       const after = this.session.getSessionStats().tokens;
       return {
@@ -335,12 +385,15 @@ export class PiAcpSession {
     if (!this.operation) return;
     // Unblock pending ACP permissions before waiting for Pi to become idle.
     this.operation.abort.abort();
+    this.compaction?.reset();
+    this.session.abortCompaction();
     await this.session.abort();
   }
 
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closing = (async () => {
+      this.compaction?.reset();
       await this.mutation?.promise;
       const prompt = this.operation?.completion;
       await this.cancel();
@@ -406,7 +459,19 @@ export class PiAcpSession {
       this.publish({ sessionUpdate: "session_info_update", title: event.name, updatedAt: new Date().toISOString() });
     }
     if (!this.operation) return;
-    if (event.type === "message_end" && event.message.role === "assistant") this.operation.lastAssistant = event.message;
+    // The SDK creates its abort controller after awaiting the current agent.
+    // Recheck the prompt reservation if cancellation arrived during that gap.
+    if (event.type === "compaction_start" && this.operation.abort.signal.aborted) {
+      this.session.abortCompaction();
+    }
+    if (event.type === "compaction_end") {
+      if (event.result) this.afterCompaction = event.result.estimatedTokensAfter;
+      this.compaction?.reset(event.result?.estimatedTokensAfter);
+    }
+    if (event.type === "message_end" && event.message.role === "assistant") {
+      this.operation.lastAssistant = event.message;
+      this.compaction?.setNativeAuto(event.message.stopReason === "stop" || event.message.stopReason === "toolUse");
+    }
     if (event.type === "agent_settled") this.operation.settledAborted = event.aborted;
     this.projection.event(event);
   }
@@ -422,7 +487,13 @@ export class PiAcpSession {
 
   private publishUsage(): void {
     const usage = this.session.getContextUsage();
-    if (usage?.tokens != null) this.publish({ sessionUpdate: "usage_update", used: usage.tokens, size: usage.contextWindow });
+    const used = usage?.tokens ?? this.afterCompaction;
+    if (usage?.tokens != null) this.afterCompaction = undefined;
+    if (usage && used != null) this.publish({
+      sessionUpdate: "usage_update", used, size: usage.contextWindow,
+      ...(this.compaction && compactionLimits(usage.contextWindow).threshold > 0 &&
+        { _meta: { autoCompactThreshold: compactionLimits(usage.contextWindow).threshold } }),
+    });
   }
 
   private async drain(): Promise<void> {

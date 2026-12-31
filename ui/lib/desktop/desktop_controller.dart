@@ -27,6 +27,7 @@ import 'package:ui/models/chat_message_model.dart';
 part 'providers/provider_controller.dart';
 part 'providers/catalog_controller.dart';
 part 'conversations/thread_controller.dart';
+part 'conversations/context_delivery.dart';
 part 'conversations/native_threads.dart';
 part 'conversations/thread_title.dart';
 part 'conversations/new_chat.dart';
@@ -46,6 +47,8 @@ typedef _DesktopSend = ({
   String? initialTitle,
   Completer<void> withdrawn,
   ChatMessageModel? preview,
+  String? handoffPromptId,
+  String? sideSnapshot,
 });
 
 class DesktopDispatchSummary {
@@ -94,6 +97,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   final Set<String> _switching = {};
   final Set<String> _configuring = {};
   final Set<String> _compacting = {};
+  final Map<String, int> _keepOnResume = {};
   final Set<String> _closing = {};
   final Map<String, List<ChatQueuedPrompt>> _outbox = {};
   final Set<String> _pausedQueues = {};
@@ -1473,6 +1477,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
           (r) => r.copyWith(
             clearSessionId: true,
             thread: r.thread.copyWith(
+              usage: const DesktopContextUsage(),
+              pendingThroughItemId: cachedSeed.firstOrNull?.id,
               pendingContext: DesktopHandoff.compose(
                 cachedSeed,
                 r.thread,
@@ -1492,6 +1498,12 @@ class DesktopWorkbenchController extends ChangeNotifier {
         permissionPolicy: record.permissionPolicy,
         sessionId: restore ? record.sessionId : null,
         importHistory: resumeSessionId && record.thread.importHistory,
+        recoverMissingSession:
+            restore &&
+            record.hasResumableSession &&
+            !record.thread.linked &&
+            !hasActiveSubagents(conversationId) &&
+            queuedFor(conversationId).isEmpty,
         toolHandler: profile?.tools == false || remote != null
             ? null
             : (name, args) => runAgentTool(conversationId, name, args),
@@ -1512,6 +1524,22 @@ class DesktopWorkbenchController extends ChangeNotifier {
           nextRecord = nextRecord.copyWith(sessionId: session.sessionId);
         }
         if (session.isReady) {
+          if (restore &&
+              record.hasResumableSession &&
+              session.sessionId != record.sessionId) {
+            final history = session.messages;
+            nextRecord = nextRecord.copyWith(
+              thread: nextRecord.thread.copyWith(
+                usage: const DesktopContextUsage(),
+                pendingThroughItemId: history.firstOrNull?.id,
+                pendingContext: DesktopHandoff.compose(
+                  history,
+                  nextRecord.thread,
+                  maxChars: handoffBudget(record.presetId),
+                ),
+              ),
+            );
+          }
           nextRecord = nextRecord.copyWith(canResume: session.resumable);
           if (resumeSessionId && record.thread.importHistory) {
             if (session.messages.isNotEmpty) {
@@ -1652,17 +1680,31 @@ class DesktopWorkbenchController extends ChangeNotifier {
     if (record.thread.linked && files.isNotEmpty) return false;
     final cleanText = text.trim();
     if (cleanText.isEmpty && files.isEmpty) return false;
+    final focus = files.isEmpty ? DesktopHandoff.compactFocus(cleanText) : null;
+    final compact = focus != null;
+    if (compact) {
+      if (hasActiveSubagents(id) ||
+          DesktopHandoff.visibleSinceClear(
+            messagesFor(id),
+            record.thread,
+          ).isEmpty) {
+        onNotice?.call('请在有对话记录且子任务结束后压缩');
+        return false;
+      }
+      _compacting.add(id);
+    }
     final withdrawn = Completer<void>();
-    final promptId =
-        queuedId ??
-        (fromComposer ? 'desktop-${_generateConversationId()}' : null);
+    final promptId = queuedId ?? 'desktop-${_generateConversationId()}';
     _sends[id] = (
       submissionId: queuedId,
-      initialTitle: record.autoTitle && record.titleSessionId == null
+      handoffPromptId: null,
+      sideSnapshot: null,
+      initialTitle:
+          !compact && record.autoTitle && record.titleSessionId == null
           ? _initialTitle(cleanText, files)
           : null,
       withdrawn: withdrawn,
-      preview: fromComposer && promptId != null
+      preview: fromComposer
           ? DesktopSession.promptMessage(promptId, cleanText, files)
           : null,
     );
@@ -1674,7 +1716,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     var succeeded = false;
     _changed();
     try {
-      final session = await Future.any<DesktopSession?>([
+      final opened = await Future.any<DesktopSession?>([
         ensureSessionOpen(id),
         withdrawn.future.then<DesktopSession?>((_) => null),
       ]);
@@ -1683,8 +1725,30 @@ class DesktopWorkbenchController extends ChangeNotifier {
         if (fromComposer) _restoreInput(id, text, files);
         return false;
       }
-      if (session == null || !session.isReady || openErrors[id] != null) {
-        throw StateError(openErrors[id] ?? session?.error ?? 'Agent 会话尚未就绪');
+      if (opened == null || !opened.isReady || openErrors[id] != null) {
+        throw StateError(openErrors[id] ?? opened?.error ?? 'Agent 会话尚未就绪');
+      }
+      if (RegExp(r'^/[^\s/]+/\S+').hasMatch(cleanText) &&
+          recordById(id)!.thread.pendingContext.isNotEmpty) {
+        await opened.waitForCommands();
+      }
+      final command = DesktopHandoff.isNativeCommand(
+        cleanText,
+        opened.commands,
+      );
+      final session =
+          command || recordById(id)?.thread.pendingSinceItemId == null
+          ? opened
+          : await _freshForHandoff(
+              recordById(id)!,
+              opened,
+              cleanText,
+              files,
+              withdrawn,
+            );
+      if (withdrawn.isCompleted || runtime.lookup(id) != session) {
+        if (fromComposer) _restoreInput(id, text, files);
+        return false;
       }
       if (requestedModel != null && session.currentModelId != requestedModel) {
         await runtime.setModel(id, requestedModel);
@@ -1702,17 +1766,50 @@ class DesktopWorkbenchController extends ChangeNotifier {
       if (provider != null && session.currentModeId != 'on-request') {
         throw StateError('内置 Agent 未启用工具审批，请重新连接');
       }
-      final pending = [
-        if (active.thread.pendingContext.isNotEmpty)
-          active.thread.pendingContext,
-        if (!active.thread.linked &&
-            !delegatedLaunch &&
-            provider?.tools != false &&
-            (fromComposer || queuedId?.startsWith('queued-') == true))
-          ?_modelMentionContext(id, text),
-      ].join('\n\n');
+      if (compact && focus.isEmpty) {
+        if (active.thread.pendingContext.isNotEmpty &&
+            active.thread.pendingSinceItemId == null) {
+          throw StateError('请先发送普通消息完成上下文交接');
+        }
+        await session.waitForCommands();
+        if (withdrawn.isCompleted || runtime.lookup(id) != session) {
+          if (fromComposer) _restoreInput(id, text, files);
+          return false;
+        }
+        if (!DesktopHandoff.supportsCommand(session.commands, 'compact')) {
+          throw StateError('当前 Agent 未提供原生 /compact 命令');
+        }
+      }
+      await _configureCompaction(id, session);
+      final mention =
+          !command &&
+              !active.thread.linked &&
+              !delegatedLaunch &&
+              provider?.tools != false &&
+              (fromComposer || queuedId?.startsWith('queued-') == true)
+          ? _modelMentionContext(id, text)
+          : null;
+      final side =
+          active.thread.sideAnchor != null && !active.thread.sideDelivered;
+      final handoff = command
+          ? ''
+          : _handoff(
+              active,
+              session,
+              [?mention, cleanText].join('\n\n'),
+              files,
+            );
+      if (!command &&
+          (active.thread.pendingContext.isNotEmpty || side) &&
+          handoff.isEmpty) {
+        throw StateError('模型剩余上下文无法容纳交接，请缩短输入、减少附件或选择更大的上下文');
+      }
+      final pending = [if (handoff.isNotEmpty) handoff, ?mention].join('\n\n');
       final baseline =
-          recordTurnChanges && provider?.tools != false && !active.thread.linked
+          !compact &&
+              recordTurnChanges &&
+              provider?.tools != false &&
+              !active.thread.linked
           ? await Future.any<WorkspaceTurnBaseline?>([
               WorkspaceTurnBaseline.begin(active.cwd).timeout(
                 const Duration(milliseconds: 1200),
@@ -1730,9 +1827,23 @@ class DesktopWorkbenchController extends ChangeNotifier {
         }
         return false;
       }
+      if (handoff.isNotEmpty) {
+        final reservation = _sends[id]!;
+        _sends[id] = (
+          submissionId: reservation.submissionId,
+          initialTitle: reservation.initialTitle,
+          withdrawn: withdrawn,
+          preview: reservation.preview,
+          handoffPromptId: DesktopSession.promptUserId(promptId),
+          sideSnapshot: side ? handoff : null,
+        );
+      }
+      final commandText = compact
+          ? (focus.isEmpty ? '/compact' : '/compact $focus')
+          : cleanText;
       await runtime.send(
         id,
-        cleanText,
+        commandText,
         attachments: files,
         promptId: promptId,
         context: pending.isEmpty ? null : pending,
@@ -1741,10 +1852,30 @@ class DesktopWorkbenchController extends ChangeNotifier {
       // Errors after this point belong to that turn and must not replay it.
       if (_disposed || recordById(id) == null) return true;
       _dispatchFailedIds.remove(id);
+      _keepOnResume.remove(id);
       succeeded =
           identical(session, runtime.lookup(id)) &&
           session.error == null &&
           session.lastStopReason == 'end_turn';
+      if (compact && succeeded) {
+        final turnId = DesktopSession.promptTurnId(promptId);
+        final result = session.messages
+            .where(
+              (m) =>
+                  m.runId == turnId &&
+                  m.sessionId == session.sessionId &&
+                  m.cardData?['toolType'] == 'compaction',
+            )
+            .firstOrNull
+            ?.cardData;
+        if (result?['status'] == 'failed' ||
+            result?['status'] == 'interrupted') {
+          succeeded = false;
+          onNotice?.call(
+            result?['status'] == 'interrupted' ? '已取消上下文压缩' : 'Agent 未能完成上下文压缩',
+          );
+        }
+      }
       if (succeeded &&
           provider != null &&
           generateApiTitles &&
@@ -1758,6 +1889,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
         // The official response is final even while its status is being saved.
         _sends[id] = (
           submissionId: null,
+          handoffPromptId: null,
+          sideSnapshot: null,
           initialTitle: null,
           withdrawn: withdrawn,
           preview: null,
@@ -1815,7 +1948,15 @@ class DesktopWorkbenchController extends ChangeNotifier {
           modelId: session.currentModelId,
           modeId: session.currentModeId,
           thread: r.thread.copyWith(
-            pendingContext: succeeded ? '' : r.thread.pendingContext,
+            usage: _usageAfterTurn(
+              r.thread,
+              session,
+              cleanText,
+              pending,
+              files,
+              session.lastCompaction?.id != null &&
+                  session.lastCompaction?.id != active.thread.lastCompactionId,
+            ),
             finished: true,
             lastStopReason: session.lastStopReason,
             lastError: session.error,
@@ -1829,7 +1970,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
         ),
       );
       _persistConversations();
-      return true;
+      return queuedId != null || !compact || succeeded;
     } catch (error) {
       if (_disposed || recordById(id) == null) return false;
       if (delegatedLaunch && !withdrawn.isCompleted) {
@@ -1844,18 +1985,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
       return false;
     } finally {
       _sends.remove(id);
+      if (compact) _compacting.remove(id);
       _cancelledPrompts.remove(id);
       if (!_disposed && recordById(id) != null) {
         _settleOutbox(id, succeeded: succeeded);
         _settleChildResults(id, succeeded: succeeded);
-        final session = runtime.lookup(id);
-        if (succeeded &&
-            recordById(id)?.thread.autoCompact == true &&
-            (session?.contextLimit ?? 0) > 0 &&
-            (session?.contextUsed ?? 0) >= session!.contextLimit! * .85 &&
-            queuedFor(id).isEmpty) {
-          _trackBackground(compactContext(id).then((_) {}));
-        }
         _changed();
       }
     }
@@ -1884,14 +2018,14 @@ class DesktopWorkbenchController extends ChangeNotifier {
     }
   }
 
-  Future<void> closeSession(String id) async {
+  Future<void> closeSession(String id, {bool rotate = false}) async {
     if (!_closing.add(id)) return;
     _forgetChildResults(id);
     _stopTitleProbe(id);
     _openingFutures.remove(id);
-    _withdrawPendingSend(id);
+    if (!rotate) _withdrawPendingSend(id);
     try {
-      if (queuedFor(id).isNotEmpty) pauseOutbox(id);
+      if (!rotate && queuedFor(id).isNotEmpty) pauseOutbox(id);
       final session = runtime.lookup(id);
       if (session != null) {
         if (session.busy) await runtime.cancel(id);
@@ -1972,7 +2106,15 @@ class DesktopWorkbenchController extends ChangeNotifier {
         id,
         (r) => r.copyWith(
           modelId: value,
-          thread: r.thread.copyWith(config: config),
+          thread: r.thread.copyWith(
+            config: config,
+            usage: before.modelId == value
+                ? r.thread.usage
+                : _sessionUsage(
+                    r.thread,
+                    session,
+                  ).forModel(providerFor(r.presetId)?.contextSize),
+          ),
         ),
       );
       if (session?.isReady == true) _rememberSession(before.presetId, session!);
@@ -2333,6 +2475,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       if (record == null) continue;
 
       _observeNativeHistory(record, session);
+      if (_observeContext(record, session)) metaChanged = true;
       final sessionId = session.sessionId;
       if (sessionId != null && sessionId != record.sessionId) {
         _updateRecord(id, (r) => r.copyWith(sessionId: sessionId));

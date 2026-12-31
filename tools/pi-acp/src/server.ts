@@ -13,6 +13,7 @@ export function createPiAgent(config: LaunchConfig) {
   const loading = new Set<string>();
   const bindings = new Map<string, string>();
   let initialized = false;
+  let compactionUpdates = false;
   let stopping = false;
   mkdirSync(config.sessionDir, { recursive: true, mode: 0o700 });
 
@@ -38,7 +39,7 @@ export function createPiAgent(config: LaunchConfig) {
   }
 
   async function open(manager: SessionManager, client: AgentContext, servers: McpServer[], launchConfig = config) {
-    const session = await PiAcpSession.create(manager, launchConfig, client, servers);
+    const session = await PiAcpSession.create(manager, launchConfig, client, servers, compactionUpdates);
     if (stopping) {
       await session.close();
       throw RequestError.invalidRequest(undefined, "Agent is shutting down.");
@@ -78,6 +79,7 @@ export function createPiAgent(config: LaunchConfig) {
     .onRequest(methods.agent.initialize, ({ params }) => {
       if (params.protocolVersion !== PROTOCOL_VERSION) throw RequestError.unsupportedProtocolVersion(params.protocolVersion, [PROTOCOL_VERSION]);
       initialized = true;
+      compactionUpdates = params.clientCapabilities?.session?.compaction != null;
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentInfo: { name: "omnibot-pi-acp", title: "Pi", version: VERSION },

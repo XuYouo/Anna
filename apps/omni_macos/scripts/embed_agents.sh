@@ -9,7 +9,7 @@ cache="$host/build/agent-cache"
 mkdir -p "$cache"
 bundle="${OMNI_APP_BUNDLE:-${TARGET_BUILD_DIR:-$host/build/macos/Build/Products/Release}/${FULL_PRODUCT_NAME:-Anna.app}}"
 
-key="$(cat "$host"/agents/{package.json,package-lock.json,mcp_stdio.go} "$pi"/{package.json,package-lock.json,tsconfig.json,LICENSE,src/*.ts} "$0" | shasum -a 256 | cut -c1-24)"
+key="$(cat "$host"/agents/{package.json,package-lock.json,mcp_stdio.go,codex_compaction.mjs,claude_compaction.mjs} "$pi"/{package.json,package-lock.json,tsconfig.json,LICENSE,src/*.ts} "$0" | shasum -a 256 | cut -c1-24)"
 root="$cache/$key"
 if [ ! -f "$root/ready" ]; then
   tmp="$(mktemp -d "$cache/stage.XXXXXXXX")"
@@ -37,6 +37,8 @@ if [ ! -f "$root/ready" ]; then
     # whenever model metadata is enabled. Prefer standard ACP child sessions
     # unless the client explicitly requests the legacy extension.
     codex_entry=node_modules/@agentclientprotocol/codex-acp/dist/index.js
+    node "$host/agents/codex_compaction.mjs" "$codex_entry"
+    node "$host/agents/claude_compaction.mjs" node_modules/@agentclientprotocol/claude-agent-acp/dist
     if [ "$(grep -Fc ' || version2 === 1 && air && standard) return "air";' "$codex_entry")" != 1 ]; then
       echo 'error: Recheck Codex ACP subagent negotiation after the adapter upgrade.' >&2
       exit 1
@@ -96,4 +98,5 @@ if [ ! -f "$dest/build-id" ] || [ "$(cat "$dest/build-id")" != "$key" ]; then
   rsync -a --delete "$root/agents/" "$dest/"
   echo "$key" > "$dest/build-id"
 fi
+cp "$host/../../docs/third-party/t3code-context-LICENSE.txt" "$dest/"
 "$dest/bin/omnibot-pi-acp" --health

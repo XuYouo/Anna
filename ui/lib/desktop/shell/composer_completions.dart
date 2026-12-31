@@ -7,7 +7,7 @@ const desktopCommands = <String, String>{
   'agent': '派发给子智能体',
   'fork': '从当前内容新建会话分支',
   'models': '管理或切换模型提供商',
-  'compact': '生成摘要并压缩上下文',
+  'compact': '使用 Agent 原生压缩，可附加保留重点',
   'context': '查看上下文、用量和审批',
   'schedule': '创建或管理定时任务',
   'git': '查看文件改动与工作树',

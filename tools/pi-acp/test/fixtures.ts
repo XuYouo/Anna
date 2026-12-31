@@ -33,7 +33,7 @@ export async function httpFixture(handler: (body: any, response: ServerResponse,
   };
 }
 
-export function stream(response: ServerResponse, options: { text?: string; thinking?: string; tool?: { id: string; name: string; arguments: unknown } } = {}) {
+export function stream(response: ServerResponse, options: { text?: string; thinking?: string; inputTokens?: number; tool?: { id: string; name: string; arguments: unknown } } = {}) {
   response.writeHead(200, { "Content-Type": "text/event-stream" });
   const chunk = (delta: unknown, finish_reason: string | null = null) => response.write(`data: ${JSON.stringify({
     id: "completion", object: "chat.completion.chunk", model: "fixture", created: 1,
@@ -44,7 +44,8 @@ export function stream(response: ServerResponse, options: { text?: string; think
   if (options.text) chunk({ content: options.text });
   if (options.tool) chunk({ tool_calls: [{ index: 0, id: options.tool.id, type: "function", function: { name: options.tool.name, arguments: JSON.stringify(options.tool.arguments) } }] });
   chunk({}, options.tool ? "tool_calls" : "stop");
-  response.write(`data: ${JSON.stringify({ id: "completion", choices: [], usage: { prompt_tokens: 32, completion_tokens: 8, total_tokens: 40 } })}\n\n`);
+  const tokens = options.inputTokens ?? 32;
+  response.write(`data: ${JSON.stringify({ id: "completion", choices: [], usage: { prompt_tokens: tokens, completion_tokens: 8, total_tokens: tokens + 8 } })}\n\n`);
   response.end("data: [DONE]\n\n");
 }
 
@@ -70,6 +71,7 @@ export async function harness(
     root?: string;
     permission?: (signal: AbortSignal) => Promise<RequestPermissionResponse>;
     onUpdate?: (update: SessionNotification) => void;
+    compaction?: boolean;
     configure?: (config: LaunchConfig) => void;
   } = {},
 ) {
@@ -87,7 +89,9 @@ export async function harness(
     });
   const connection = app.connect(runtime.app);
   const remote = connection.agent;
-  const initialize = await remote.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+  const initialize = await remote.request(methods.agent.initialize, {
+    protocolVersion: 1, clientCapabilities: options.compaction ? { session: { compaction: {} } } : {},
+  });
   return {
     root, remote, updates, initialize, permissions: () => permissions,
     async newSession(mcpServers: any[] = []) {

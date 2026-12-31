@@ -86,6 +86,9 @@ stream_max_retries = 0
           'LANG=en_US.UTF-8',
           'PATH=${desktopAgentSearchDirectories().join(':')}',
           'CODEX_HOME=${codex.path}',
+          if (name == 'codex-acp') 'OMNI_CODEX_BACKGROUND_COMPACTION=1',
+          if (name == 'claude-agent-acp')
+            'OMNI_CLAUDE_IDLE_COMPACTION=onReturn',
           'CLAUDE_CONFIG_DIR=$home/.claude',
           'TEST_API_KEY=local-only-test-key',
           'OPENAI_API_KEY=local-only-test-key',
@@ -272,6 +275,10 @@ stream_max_retries = 0
           final paths = endpoint.requests.map((r) => r.path).toList();
           expect(session.error, isNull, reason: 'requests: $paths');
           expect(session.lastStopReason, 'end_turn');
+          if (name == 'claude-agent-acp') {
+            expect(session.idleCompactionAllowed, isTrue);
+            expect(session.promptCacheTtlMs, 300000);
+          }
           expect(
             DesktopHandoff.latestAnswer(session.messages),
             endsWith(LocalSseProvider.answer),
@@ -428,6 +435,39 @@ stream_max_retries = 0
             isTrue,
           );
         }
+        endpoint.beforeResponse = null;
+        await imported.waitForCommands();
+        expect(
+          DesktopHandoff.supportsCommand(imported.commands, 'compact'),
+          isTrue,
+        );
+        final beforeCompact = imported.messages
+            .where((m) => m.user == 1)
+            .length;
+        await runtime
+            .send(imported.conversationId, '/compact')
+            .timeout(const Duration(seconds: 45));
+        expect(
+          imported.error,
+          isNull,
+          reason: '${endpoint.requests.map((r) => r.path)}',
+        );
+        expect(imported.sessionId, firstId);
+        expect(imported.lastStopReason, 'end_turn');
+        expect(
+          imported.messages.where((m) => m.user == 1),
+          hasLength(beforeCompact + 1),
+        );
+        final row = imported.messages.singleWhere(
+          (m) => m.cardData?['toolType'] == 'compaction',
+        );
+        expect(
+          row.cardData?['status'],
+          'success',
+          reason: '${row.cardData?['error']}',
+        );
+        expect(row.cardData?['compactionId'], isNotEmpty);
+        expect(imported.lastCompaction?.id, row.id);
         await runtime.close(imported.conversationId);
         final root = await open();
         final history = root.messages

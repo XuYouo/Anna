@@ -1541,10 +1541,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             busy: busy || record != null && controller.isSending(record.id),
             sending:
                 (record == null && _homeActionInFlight) ||
-                compacting ||
                 record != null && controller.isSteering(record.id),
             onSteer:
-                record == null || session?.supportsSteering != true || !busy
+                record == null ||
+                    compacting ||
+                    session?.supportsSteering != true ||
+                    !busy
                 ? null
                 : () => _steer(record.id),
             onRecall: record == null
@@ -1768,7 +1770,13 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       key.currentState?.setDraftText('');
       key.currentState?.requestComposerFocus();
     }
-    if (await submitted || !mounted) return;
+    // The command path already reported the concrete refusal (no history,
+    // unsupported command or pending handoff). Keep that notice on screen.
+    if (await submitted ||
+        !mounted ||
+        attachments.isEmpty && DesktopHandoff.compactFocus(text) != null) {
+      return;
+    }
     final record = controller.recordById(conversationId);
     if (record == null ||
         (controller.selectedConversationId != conversationId &&

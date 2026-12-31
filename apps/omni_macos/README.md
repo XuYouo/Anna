@@ -69,6 +69,7 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 - `DesktopNodeRuntime` 在需要启动内置 Node 适配器时检查本机程序和私有缓存。缺少兼容版本时，按架构下载已锁定版本，校验压缩包和解压出的程序。升级版本时同步更新两种架构的大小、两项摘要和下载集成测试。
 - `ProviderKeychain.swift` 为模型密钥提供钥匙串读写。桌面和手机桥接使用同一个模型启动服务。`lib/desktop_pty.dart` 注入 macOS 终端后端，原生 PTY 库只由本宿主依赖。
 - 内置 Codex 与 Claude Code 适配器使用用户本机 CLI。常规 ACP 配置使用 Dart 客户端通过标准输入输出通信。依赖版本和协议设计见 [第三方说明](../../docs/third-party/desktop-references.md)。
+- 上下文压缩由各智能体执行。[切换模型和上下文](../../docs/macos-workbench.zh-CN.md#切换模型和上下文)列出了命令、使用条件与设置。升级包内适配器时，校验 `agents/*_compaction.mjs` 的源码定位、版本判断和缓存计时测试。
 - 每个开启工具的 ACP 会话有独立的回环 MCP 服务。支持 HTTP 的适配器直接连接，只支持 stdio 的适配器通过 `Contents/Helpers/omni-mcp-stdio` 连接同一服务。构建脚本从 `agents/mcp_stdio.go` 生成并签名通用二进制。即使使用 `--skip-sidecar`，构建机也需要 Go。
 
 ## 验证
@@ -83,9 +84,11 @@ export FLUTTER_BIN="$HOME/.local/share/flutter/bin/flutter"
 export OMNI_DESKTOP_ADAPTERS_DIR="$PWD/build/macos/Build/Products/Release/Anna.app/Contents/Resources/agents/bin"
 export OMNI_DESKTOP_PI_BIN="$OMNI_DESKTOP_ADAPTERS_DIR/omnibot-pi-acp"
 export OMNI_DESKTOP_MCP_STDIO="$PWD/build/macos/Build/Products/Release/Anna.app/Contents/Helpers/omni-mcp-stdio"
+node --test agents/*.test.mjs
 cd ../../ui
 "$FLUTTER_BIN" pub get
 "$FLUTTER_BIN" test --no-pub test/desktop test/services/agent_event_reducer_test.dart \
+  test/services/agent_runtime_service_test.dart test/services/agent_acp_card_normalizer_test.dart \
   test/features/home/pages/chat/chat_conversation_runtime_coordinator_test.dart
 ```
 

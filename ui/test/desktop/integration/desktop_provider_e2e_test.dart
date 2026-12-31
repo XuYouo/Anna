@@ -116,7 +116,16 @@ void main() {
   tearDown(() async {
     await close();
     await provider.close();
-    await dir.delete(recursive: true);
+    // The delegated CLI may finish flushing its MCP log after ACP closes.
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await dir.delete(recursive: true);
+        break;
+      } on FileSystemException catch (error) {
+        if (attempt >= 3 || error.osError?.errorCode != 66) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
   });
 
   for (final externalFirst in [true, false]) {
@@ -460,7 +469,7 @@ void main() {
     final restored = controller.runtime.lookup(id)!;
     expect(restored.sessionId, nativeId);
     expect(restored.error, isNull);
-    expect(restored.commands, isEmpty);
+    expect(restored.commands.map((command) => command['name']), ['compact']);
     expect(restored.modes.single.id, 'on-request');
     expect(provider.chatRequests, hasLength(2));
     final second = provider.chatRequests.last;
@@ -1213,6 +1222,93 @@ void main() {
     skip: executable == null ? '设置 OMNI_DESKTOP_PI_BIN 运行本机适配器' : false,
   );
 
+  test('打包的 Pi 在原生阈值自动压缩，重启仅恢复一次且延续原会话', () async {
+    provider.chatReply = (n) => (
+      text: n == 3 ? '原生压缩保留的目标' : '回复 $n',
+      inputTokens: [86000, 114000, 3000, 26000][n - 1],
+    );
+    final id = (await controller.createConversation(cwd: dir.path))!;
+    final session = (await controller.ensureSessionOpen(id))!;
+    final native = session.sessionId;
+    expect(controller.backgroundCompactionEnabled(id), isFalse);
+    final original = '最早目标 ${'abcd' * 18000}';
+    final recent = '保留的最近一轮 ${'abcd' * 21000}';
+    expect(await controller.sendMessage(id, original), isTrue);
+    expect(session.autoCompactThreshold, 111616);
+    expect(provider.chatRequests, hasLength(1));
+    expect(await controller.sendMessage(id, recent), isTrue);
+    expect(session.error, isNull);
+    expect(session.sessionId, native);
+    expect(session.messages.where((m) => m.user == 1), hasLength(2));
+    expect(provider.chatRequests, hasLength(3));
+    final card = session.lastCompaction!;
+    expect(card.cardData?['status'], 'success');
+    expect(card.cardData?['summary'], contains('原生压缩保留的目标'));
+    expect(controller.recordById(id)!.thread.lastCompactionId, card.id);
+    expect(session.contextUsed, inInclusiveRange(20000, 30000));
+    expect(controller.recordById(id)!.thread.usage.used, session.contextUsed);
+    await close();
+    controller = buildController();
+    await controller.init(restoreSelectedSession: false);
+    final resumed = (await controller.ensureSessionOpen(id))!;
+    expect(resumed.sessionId, native);
+    expect(resumed.messages.where((m) => m.id == card.id), hasLength(1));
+    expect(await controller.sendMessage(id, '下一步'), isTrue);
+    expect(resumed.error, isNull);
+    expect(provider.chatRequests, hasLength(4));
+    final users = provider.chatRequests.last.userTexts;
+    expect(users, [contains('原生压缩保留的目标'), recent, '下一步']);
+    expect(users.first, isNot(contains('最早目标')));
+    expect(resumed.messages.where((m) => m.user == 1).map((m) => m.text), [
+      '下一步',
+      recent,
+      original,
+    ]);
+  }, skip: executable == null);
+
+  test('Pi 在短会话中保留原生压缩限制，无额外模型请求或历史丢失', () async {
+    final id = (await controller.createConversation(cwd: dir.path))!;
+    final session = (await controller.ensureSessionOpen(id))!;
+    final native = session.sessionId;
+    expect(controller.supportsBackgroundCompaction(id), isTrue);
+    await controller.setAutoCompact(id, true);
+    expect(controller.recordById(id)!.thread.autoCompact, isTrue);
+    expect(
+      session.configOptions.singleWhere(
+        (o) => o['id'] == 'background_compaction',
+      )['currentValue'],
+      'on',
+    );
+    await controller.setAutoCompact(id, false);
+    expect(
+      session.configOptions.singleWhere(
+        (o) => o['id'] == 'background_compaction',
+      )['currentValue'],
+      'off',
+    );
+    expect(await controller.sendMessage(id, '记住这个条件'), isTrue);
+    expect(await controller.submitComposer(id, '/compact'), isFalse);
+    expect(provider.chatRequests, hasLength(1));
+    expect(session.error, contains('当前会话较短'));
+    expect(
+      session.messages
+          .singleWhere((m) => m.cardData?['toolType'] == 'status')
+          .cardData?['summary'],
+      session.error,
+    );
+    expect(session.lastCompaction, isNull);
+    expect(
+      session.messages
+          .where((m) => m.cardData?['toolType'] == 'compaction')
+          .single
+          .cardData?['status'],
+      'failed',
+    );
+    expect(await controller.sendMessage(id, '继续'), isTrue);
+    expect(session.sessionId, native);
+    expect(provider.chatRequests.last.userTexts, ['记住这个条件', '继续']);
+  }, skip: executable == null);
+
   test(
     '打包的 Pi 通过标准 ACP 启动、切模型、流式发送、重载和压缩',
     () async {
@@ -1248,7 +1344,10 @@ void main() {
         isTrue,
         reason: notices.toString(),
       );
-      expect(await controller.sendMessage(id, '第二条'), isTrue);
+      // The loopback provider echoes the question. Keep the last turn above
+      // the SDK's native 20k retention cut, split evenly across both roles.
+      final recent = '第二条 ${'abcd' * 11000}';
+      expect(await controller.sendMessage(id, recent), isTrue);
       expect(session.error, isNull);
       expect(provider.chatRequests.map((r) => r.model), ['test-a', 'test-b']);
       expect(session.messages.where((m) => m.user == 1), hasLength(2));
@@ -1269,7 +1368,16 @@ void main() {
         isTrue,
         reason: '$notices ${restored.error}',
       );
-      expect(controller.recordById(id)!.sessionId, isNull);
+      expect(controller.recordById(id)!.sessionId, native);
+      expect(restored.lastCompaction?.cardData?['status'], 'success');
+      expect(
+        restored.lastCompaction?.cardData?['summary'],
+        contains('MOCK_ACP_REPLY #3'),
+      );
+      expect(
+        controller.messagesFor(id).firstWhere((m) => m.user == 1).text,
+        '/compact',
+      );
       expect(
         controller.messagesFor(id).where((m) => m.user == 1),
         hasLength(3),
@@ -1280,15 +1388,37 @@ void main() {
         reason: notices.toString(),
       );
       expect(controller.runtime.lookup(id)!.error, isNull);
-      expect(controller.runtime.lookup(id)!.sessionId, isNot(native));
+      expect(controller.runtime.lookup(id)!.sessionId, native);
       expect(provider.chatRequests, hasLength(4));
-      expect(provider.chatRequests.last.userTexts.single, contains('交接摘要'));
-      expect(provider.chatRequests.last.userTexts.single, contains('继续'));
+      final after = jsonEncode(provider.chatRequests.last.messages);
+      expect(after, contains('MOCK_ACP_REPLY #3'));
+      // This fixture echoes its entire summary input. The retired user turn
+      // must exist only inside that summary, never as a live history row.
+      expect(provider.chatRequests.last.userTexts, [
+        allOf(
+          contains('<summary>'),
+          contains('第一条真实请求'),
+          contains('</summary>'),
+        ),
+        recent,
+        '继续',
+      ]);
+      expect(after, isNot(contains('/compact')));
+      expect(provider.chatRequests.last.userTexts.last, contains('继续'));
       expect(controller.recordById(id)!.thread.pendingContext, isEmpty);
       expect(
         controller.messagesFor(id).firstWhere((m) => m.user == 1).text,
         '继续',
       );
+      expect(
+        await controller.importSession(id, {
+          'sessionId': native,
+          'cwd': dir.path,
+        }),
+        id,
+      );
+      // The picker excludes the active native session.
+      await controller.resetContext(id, carryHistory: false);
       expect(
         (await controller.nativeSessions(id)).map((v) => v['sessionId']),
         contains(native),
@@ -1302,8 +1432,16 @@ void main() {
         hasLength(3),
       );
       expect(
-        controller.messagesFor(imported).where((m) => m.user == 2),
+        controller
+            .messagesFor(imported)
+            .where((m) => m.user == 2 && m.type == 1),
         hasLength(3),
+      );
+      expect(
+        controller
+            .messagesFor(imported)
+            .where((m) => m.cardData?['toolType'] == 'compaction'),
+        hasLength(1),
       );
       expect(controller.runtime.lookup(imported)!.busy, isFalse);
       await controller.closeSession(imported);

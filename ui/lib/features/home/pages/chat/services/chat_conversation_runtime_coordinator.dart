@@ -758,6 +758,7 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
   AgentReduceResult applyAcpPromptResponse({
     required String taskId,
     required int conversationId,
+    bool compactCommand = false,
     required String? sessionId,
     String? turnId,
     String? stopReason,
@@ -785,6 +786,7 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     );
     final result = _agentEventReducer.reducePromptResponse(
       runtime: runtime,
+      compactCommand: compactCommand,
       sessionId: sessionId,
       turnId: turnId,
       stopReason: stopReason,
@@ -1183,6 +1185,10 @@ class ChatConversationRuntimeCoordinator extends ChangeNotifier {
     runtime.processedAcpEventIds.clear();
     runtime.acpCompatibilityWarningShown = false;
     runtime.availableAcpCommands = <Map<String, dynamic>>[];
+    runtime.lastAcpCompaction = null;
+    runtime.acpAutoCompactThreshold = null;
+    runtime.acpIdleCompactionAllowed = false;
+    runtime.acpPromptCacheTtlMs = null;
     runtime.acpConfigOptions = <Map<String, dynamic>>[];
     runtime.currentAcpModeId = null;
     runtime.acpSessionInfo = <String, dynamic>{};
