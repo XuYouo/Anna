@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/workspace/workspace_fs.dart';
 import 'package:ui/desktop/workspace/workspace_git.dart';
+import 'package:ui/desktop/workspace/workspace_git_graph.dart';
 
 import 'temp_workspace.dart';
 
@@ -332,5 +333,85 @@ void main() {
     await second.switchBranch(branch);
     expect((await second.status()).upstream, 'origin/feat/remote');
     await expectLater(git.push('origin', 'main'), failure);
+  });
+
+  test('提交树解析、分支合并拓扑布局与分支/储藏/未跟踪清理', () async {
+    final parsedRefs = WorkspaceGraphCommit.parseDecorations(
+      'HEAD -> refs/heads/main, refs/remotes/origin/main, refs/remotes/origin/HEAD, tag: refs/tags/v1.0.0, refs/heads/feat/ui',
+    );
+    expect(
+      parsedRefs.map((r) => (r.kind, r.name, r.isCurrent)).toList(),
+      [
+        (WorkspaceCommitRefKind.localBranch, 'main', true),
+        (WorkspaceCommitRefKind.remoteBranch, 'origin/main', false),
+        (WorkspaceCommitRefKind.tag, 'v1.0.0', false),
+        (WorkspaceCommitRefKind.localBranch, 'feat/ui', false),
+      ],
+    );
+
+    await seed(git, 'base\n', path: 'base.txt');
+    await git.createBranch('feature/tree');
+    await seed(git, 'feat work\n', path: 'feat.txt');
+    final mainBranch = (await git.branches()).singleWhere(
+      (b) => b.name == 'main',
+    );
+    await git.switchBranch(mainBranch);
+    await seed(git, 'main work\n', path: 'main.txt');
+
+    // Create a true merge commit so the graph has a 2-parent merge and 2 lanes.
+    final mergeResult = await Process.run(
+      (await resolveGitBinary())!,
+      ['merge', '--no-ff', 'feature/tree', '-m', 'Merge feature/tree'],
+      workingDirectory: project.path,
+      environment: environment,
+    );
+    expect(mergeResult.exitCode, 0, reason: mergeResult.stderr.toString());
+
+    final allCommits = await git.commitGraph(allBranches: true);
+    expect(allCommits.length, 4);
+    expect(allCommits.first.subject, 'Merge feature/tree');
+    expect(allCommits.first.isMerge, isTrue);
+    expect(allCommits.first.isHead, isTrue);
+    expect(allCommits.first.parents, hasLength(2));
+
+    final layout = WorkspaceCommitGraphLayout.compute(allCommits);
+    expect(layout.rows, hasLength(4));
+    expect(layout.maxLanes, greaterThanOrEqualTo(2));
+    // Primary trunk (merge commit & base commit) stays cleanly on lane 0.
+    expect(layout.rows.first.lane, 0);
+    expect(layout.rows.last.lane, 0);
+    // Merge row draws a curved segment into a secondary lane.
+    expect(
+      layout.rows.first.segments.any(
+        (s) => !s.isTopHalf && s.fromLane == 0 && s.toLane != 0,
+      ),
+      isTrue,
+    );
+
+    // Safe delete of merged branch succeeds; deleting current fails.
+    final featBranch = (await git.branches()).singleWhere(
+      (b) => b.name == 'feature/tree',
+    );
+    await git.deleteBranch(featBranch);
+    expect(
+      (await git.branches()).any((b) => b.name == 'feature/tree'),
+      isFalse,
+    );
+    final currentMain = (await git.branches()).singleWhere((b) => b.current);
+    await expectLater(git.deleteBranch(currentMain), failure);
+
+    // Discard untracked file safely removes file inside workspace.
+    final tempUntracked = File('${project.path}/scratch.txt');
+    await tempUntracked.writeAsString('temp');
+    await git.discardUntracked('scratch.txt');
+    expect(await tempUntracked.exists(), isFalse);
+    await expectLater(git.discardUntracked('../outside'), failure);
+
+    // Save and drop stash.
+    await File('${project.path}/base.txt').writeAsString('stashed\n');
+    await git.saveStash('temp stash');
+    final savedStash = (await git.revisions(stash: true)).single;
+    await git.dropStash(savedStash);
+    expect(await git.revisions(stash: true), isEmpty);
   });
 }

@@ -26,12 +26,24 @@ export 'workspace_git.dart'
     show
         WorkspaceGit,
         WorkspaceGitStatus,
+        WorkspaceBranch,
+        WorkspaceRevision,
+        WorkspaceCommitRef,
+        WorkspaceCommitRefKind,
+        WorkspaceGraphCommit,
         WorkspaceWorktree,
         WorkspaceGitException,
         WorkspaceGitFileEntry,
         WorkspaceGitFileState,
         WorkspaceDiffLine,
         WorkspaceDiffLineKind;
+export 'workspace_git_graph.dart'
+    show
+        WorkspaceCommitGraphLayout,
+        WorkspaceGraphRowLayout,
+        WorkspaceGraphSegment,
+        WorkspaceCommitGraphView,
+        formatRelativeCommitTime;
 export 'workspace_search.dart'
     show WorkspaceSearchController, WorkspaceSearchPane, WorkspaceSearchResult;
 export 'workspace_terminal.dart'
@@ -78,11 +90,13 @@ class WorkspacePanel extends StatefulWidget {
     this.initialWidth = 420,
     this.terminals,
     this.activeTab,
+    this.openFileRequest,
     this.onOpenWorktree,
     this.guard,
     this.onAskAgent,
     this.embedded = false,
     this.showChrome = true,
+    this.transparentBackground = false,
   });
 
   /// 面板的工作目录(绝对路径)。
@@ -98,6 +112,7 @@ class WorkspacePanel extends StatefulWidget {
   final double initialWidth;
   final DesktopTerminalPool? terminals;
   final ValueNotifier<int>? activeTab;
+  final ValueNotifier<String?>? openFileRequest;
   final ValueChanged<WorkspaceWorktree>? onOpenWorktree;
   final ValueChanged<String>? onAskAgent;
   final WorkspaceMutationGuard? guard;
@@ -108,6 +123,9 @@ class WorkspacePanel extends StatefulWidget {
 
   /// 是否渲染内部标题栏和分段切换器。由外层统一标签栏承载时设为 false。
   final bool showChrome;
+
+  /// 当嵌入在半透明背景容器中时跳过不透明底色，避免遮挡自定义背景。
+  final bool transparentBackground;
 
   @override
   State<WorkspacePanel> createState() => _WorkspacePanelState();
@@ -181,6 +199,7 @@ class _WorkspacePanelState extends State<WorkspacePanel>
       initialIndex: widget.activeTab?.value ?? 0,
     );
     widget.activeTab?.addListener(_selectTab);
+    widget.openFileRequest?.addListener(_consumeOpenFileRequest);
     _tabController.addListener(_notifyTab);
     _width = widget.initialWidth.clamp(
       WorkspaceStyle.panelMinWidth,
@@ -207,12 +226,26 @@ class _WorkspacePanelState extends State<WorkspacePanel>
     }
   }
 
+  void _consumeOpenFileRequest() {
+    final path = widget.openFileRequest?.value;
+    final bootstrap = _bootstrap;
+    if (path == null || path.isEmpty || bootstrap == null) return;
+    widget.openFileRequest!.value = null;
+    if (_tabController.index != 0) _tabController.index = 0;
+    _openFile(bootstrap, path);
+  }
+
   @override
   void didUpdateWidget(WorkspacePanel oldWidget) {
     if (widget.activeTab != oldWidget.activeTab) {
       oldWidget.activeTab?.removeListener(_selectTab);
       widget.activeTab?.addListener(_selectTab);
       _selectTab();
+    }
+    if (widget.openFileRequest != oldWidget.openFileRequest) {
+      oldWidget.openFileRequest?.removeListener(_consumeOpenFileRequest);
+      widget.openFileRequest?.addListener(_consumeOpenFileRequest);
+      _consumeOpenFileRequest();
     }
     super.didUpdateWidget(oldWidget);
     if (widget.cwd != oldWidget.cwd) {
@@ -224,6 +257,7 @@ class _WorkspacePanelState extends State<WorkspacePanel>
   @override
   void dispose() {
     widget.activeTab?.removeListener(_selectTab);
+    widget.openFileRequest?.removeListener(_consumeOpenFileRequest);
     _tabController.dispose();
     final bootstrap = _bootstrap;
     _bootstrap = null;
@@ -263,6 +297,7 @@ class _WorkspacePanelState extends State<WorkspacePanel>
       _bootstrap = next;
       _booting = false;
     });
+    _consumeOpenFileRequest();
   }
 
   void _setWidth(double value) {
@@ -285,6 +320,9 @@ class _WorkspacePanelState extends State<WorkspacePanel>
     final content = _buildContent(context);
     if (widget.embedded) {
       // 嵌入模式:尺寸完全交给外层约束(平板布局负责宽度与拖拽)。
+      if (widget.transparentBackground) {
+        return Material(type: MaterialType.transparency, child: content);
+      }
       return Material(color: backgroundColor, child: content);
     }
     return SizedBox(

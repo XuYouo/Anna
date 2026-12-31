@@ -23,6 +23,13 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private let trafficLightLeftOffsets: [CGFloat] = [16, 36, 56]
 
   private var windowChannel: FlutterMethodChannel?
+  private var flutterViewController: FlutterViewController?
+  private var sidebarEffectView: NSVisualEffectView?
+  private var sidebarWidthConstraint: NSLayoutConstraint?
+  private var contentBackdropView: NSView?
+  private var brightnessMode: String = ""
+  private var sidebarTranslucentEnabled = false
+  private var sidebarEffectWidth: CGFloat = 0
   private var trafficLightConstraints: [NSLayoutConstraint] = []
   private var fullScreenObservers: [NSObjectProtocol] = []
   private var lastDragSourceEvent: NSEvent?
@@ -55,7 +62,55 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
-    self.contentViewController = flutterViewController
+    self.flutterViewController = flutterViewController
+
+    let hostViewController = NSViewController()
+    let hostView = NSView(frame: frame)
+    hostView.wantsLayer = true
+    hostViewController.view = hostView
+
+    let effectView = NSVisualEffectView()
+    effectView.translatesAutoresizingMaskIntoConstraints = false
+    effectView.material = .sidebar
+    effectView.blendingMode = .behindWindow
+    effectView.state = .followsWindowActiveState
+    effectView.isHidden = true
+    hostView.addSubview(effectView)
+
+    let backdropView = NSView()
+    backdropView.translatesAutoresizingMaskIntoConstraints = false
+    backdropView.wantsLayer = true
+    backdropView.isHidden = true
+    hostView.addSubview(backdropView)
+
+    hostViewController.addChild(flutterViewController)
+    let flutterView = flutterViewController.view
+    flutterView.translatesAutoresizingMaskIntoConstraints = false
+    hostView.addSubview(flutterView)
+
+    let widthConstraint = effectView.widthAnchor.constraint(equalToConstant: 0)
+    NSLayoutConstraint.activate([
+      effectView.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+      effectView.topAnchor.constraint(equalTo: hostView.topAnchor),
+      effectView.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+      widthConstraint,
+
+      backdropView.leadingAnchor.constraint(equalTo: effectView.trailingAnchor),
+      backdropView.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+      backdropView.topAnchor.constraint(equalTo: hostView.topAnchor),
+      backdropView.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+
+      flutterView.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+      flutterView.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+      flutterView.topAnchor.constraint(equalTo: hostView.topAnchor),
+      flutterView.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+    ])
+
+    self.sidebarEffectView = effectView
+    self.sidebarWidthConstraint = widthConstraint
+    self.contentBackdropView = backdropView
+    self.contentViewController = hostViewController
+
     title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Anna"
     contentMinSize = minimumContentSize
 
@@ -86,6 +141,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+    makeFirstResponder(flutterView)
   }
 
   private let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [
@@ -268,6 +324,12 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         let mode = (call.arguments as? String) ?? ""
         self.applyWindowBrightness(mode)
         result(nil)
+      case "setSidebarEffect":
+        let args = call.arguments as? [String: Any]
+        let enabled = (args?["enabled"] as? Bool) ?? false
+        let width = (args?["width"] as? NSNumber)?.doubleValue ?? 0
+        self.applySidebarEffect(enabled: enabled, width: CGFloat(max(0, width)))
+        result(nil)
       case "backgroundSchedules":
         self.keepRunningOnClose = (call.arguments as? Bool) ?? false
         result(nil)
@@ -310,17 +372,61 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     }
   }
 
+  private func resolvedSolidBackdropColor() -> NSColor {
+    switch brightnessMode {
+    case "dark":
+      return NSColor(srgbRed: 0.094, green: 0.094, blue: 0.094, alpha: 1.0)
+    case "light":
+      return NSColor.white
+    default:
+      return NSColor.windowBackgroundColor
+    }
+  }
+
   private func applyWindowBrightness(_ mode: String) {
+    brightnessMode = mode
     switch mode {
     case "dark":
       appearance = NSAppearance(named: .darkAqua)
-      backgroundColor = NSColor(srgbRed: 0.094, green: 0.094, blue: 0.094, alpha: 1.0)
     case "light":
       appearance = NSAppearance(named: .aqua)
-      backgroundColor = NSColor.white
     default:
       appearance = nil
-      backgroundColor = NSColor.windowBackgroundColor
+    }
+    updateSidebarEffectPresentation(forceShadowUpdate: false)
+  }
+
+  private func applySidebarEffect(enabled: Bool, width: CGFloat) {
+    let wasActive = sidebarTranslucentEnabled && sidebarEffectWidth > 0.5
+    sidebarTranslucentEnabled = enabled
+    sidebarEffectWidth = max(0, width)
+    let isActive = sidebarTranslucentEnabled && sidebarEffectWidth > 0.5
+    updateSidebarEffectPresentation(forceShadowUpdate: wasActive != isActive)
+  }
+
+  private func updateSidebarEffectPresentation(forceShadowUpdate: Bool) {
+    let active = sidebarTranslucentEnabled && sidebarEffectWidth > 0.5
+    let solidColor = resolvedSolidBackdropColor()
+
+    sidebarWidthConstraint?.constant = active ? sidebarEffectWidth : 0
+    sidebarEffectView?.isHidden = !active
+    contentBackdropView?.isHidden = !active
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      self.contentBackdropView?.layer?.backgroundColor = solidColor.cgColor
+    }
+
+    if active {
+      isOpaque = false
+      backgroundColor = .clear
+      flutterViewController?.backgroundColor = .clear
+    } else {
+      isOpaque = true
+      backgroundColor = solidColor
+      flutterViewController?.backgroundColor = solidColor
+    }
+
+    if forceShadowUpdate {
+      invalidateShadow()
     }
   }
 

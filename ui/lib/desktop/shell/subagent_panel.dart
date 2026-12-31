@@ -114,7 +114,12 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
     }
     final rootRecord = controller.recordById(root);
     if (rootRecord == null) return;
-    _selectRightPaneTab(rootRecord, rootRecord.cwd, _RightPaneTab.agent(target));
+    _selectRightPaneTab(
+      rootRecord,
+      rootRecord.cwd,
+      _RightPaneTab.agent(target),
+      replaceActiveNewTab: true,
+    );
   }
 
   void _closeAgentTab(String root, _AgentRef target) {
@@ -182,7 +187,9 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
     final rows = _AgentRowData.collect(controller, root.id);
     final p = context.omniPalette;
     return ColoredBox(
-      color: p.pageBackground,
+      color: AppBackgroundService.current.isActive
+          ? Colors.transparent
+          : p.pageBackground,
       child: Column(
         children: [
           if (showHeader)
@@ -412,7 +419,9 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
       key: ValueKey(
         '${view == null ? 'linked' : 'native'}-${main ? 'main' : 'side'}-$localKey',
       ),
-      color: p.pageBackground,
+      color: AppBackgroundService.current.isActive
+          ? Colors.transparent
+          : p.pageBackground,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -681,28 +690,42 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
           cwd: child?.cwd ?? row.owner.cwd,
         );
       },
-      child: ChatMessageList(
-        messages: messages,
-        scrollController: _scroll,
-        onBeforeTaskExecute: () async {},
-        showEmptyGreeting: false,
-        useAcpPresentation: true,
-        appearanceConfig: AppBackgroundService.current.copyWith(
-          chatTextSize: row.controller.chatFontSize,
-        ),
-        activeAcpAgentId: row.agent,
-        activeAgentTurnIds: {
-          if (row.running)
-            ?(child == null
-                ? row.session?.activePromptId
-                : child.transcript.activeRunId),
+      child: Builder(
+        builder: (context) {
+          final appearanceConfig = AppBackgroundService.current.copyWith(
+            chatTextSize: row.controller.chatFontSize,
+          );
+          final visualProfile = AppBackgroundVisualProfile.derive(
+            config: appearanceConfig,
+            sampledImageLuminance: AppBackgroundService
+                .currentVisualProfile
+                .sampledImageLuminance,
+            surfaceBrightness: Theme.of(context).brightness,
+          );
+          return ChatMessageList(
+            messages: messages,
+            scrollController: _scroll,
+            onBeforeTaskExecute: () async {},
+            showEmptyGreeting: false,
+            useAcpPresentation: true,
+            visualProfile: visualProfile,
+            appearanceConfig: appearanceConfig,
+            activeAcpAgentId: row.agent,
+            activeAgentTurnIds: {
+              if (row.running)
+                ?(child == null
+                    ? row.session?.activePromptId
+                    : child.transcript.activeRunId),
+            },
+            messageDecorator: (message, body) => OmniContentWidth(
+              maxWidth: row.controller.chatContentWidth,
+              child:
+                  message?.content?['sessionMessage'] == true && child != null
+                  ? _directedMessage(message!, child)
+                  : body,
+            ),
+          );
         },
-        messageDecorator: (message, body) => OmniContentWidth(
-          maxWidth: row.controller.chatContentWidth,
-          child: message?.content?['sessionMessage'] == true && child != null
-              ? _directedMessage(message!, child)
-              : body,
-        ),
       ),
     );
   }

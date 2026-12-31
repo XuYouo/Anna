@@ -78,10 +78,45 @@ class DesktopWorkbenchPage extends StatefulWidget {
   State<DesktopWorkbenchPage> createState() => DesktopWorkbenchPageState();
 }
 
-enum _RightPaneTabKind { files, git, commandTerminal, terminal, agent }
+enum _RightPaneTabKind {
+  newTab,
+  files,
+  git,
+  commandTerminal,
+  terminal,
+  pendingSide,
+  agent,
+}
+
+class _PendingSideChat {
+  _PendingSideChat({
+    required this.id,
+    required this.parentId,
+    this.throughMessageId,
+    String initialDraft = '',
+  }) : draft = initialDraft;
+
+  final int id;
+  final String parentId;
+  final String? throughMessageId;
+  String draft;
+  final List<DesktopAttachment> attachments = <DesktopAttachment>[];
+  bool sending = false;
+  String? presetIdOverride;
+  String? modelIdOverride;
+  DesktopPermissionPolicy? permissionOverride;
+
+  String get composerKey => 'pending-side:$parentId:$id';
+}
 
 class _RightPaneTab {
-  const _RightPaneTab._(this.kind, {this.terminalId, this.agent});
+  const _RightPaneTab._(
+    this.kind, {
+    this.newTabId,
+    this.terminalId,
+    this.pendingSideId,
+    this.agent,
+  });
 
   static const files = _RightPaneTab._(_RightPaneTabKind.files);
   static const git = _RightPaneTab._(_RightPaneTabKind.git);
@@ -89,21 +124,31 @@ class _RightPaneTab {
     _RightPaneTabKind.commandTerminal,
   );
 
+  factory _RightPaneTab.newTab(int newTabId) =>
+      _RightPaneTab._(_RightPaneTabKind.newTab, newTabId: newTabId);
+
   factory _RightPaneTab.terminal(int sessionId) =>
       _RightPaneTab._(_RightPaneTabKind.terminal, terminalId: sessionId);
+
+  factory _RightPaneTab.pendingSide(int pendingId) =>
+      _RightPaneTab._(_RightPaneTabKind.pendingSide, pendingSideId: pendingId);
 
   factory _RightPaneTab.agent(_AgentRef ref) =>
       _RightPaneTab._(_RightPaneTabKind.agent, agent: ref);
 
   final _RightPaneTabKind kind;
+  final int? newTabId;
   final int? terminalId;
+  final int? pendingSideId;
   final _AgentRef? agent;
 
   String get id => switch (kind) {
+    _RightPaneTabKind.newTab => 'new-tab:$newTabId',
     _RightPaneTabKind.files => 'workspace:files',
     _RightPaneTabKind.git => 'workspace:git',
     _RightPaneTabKind.commandTerminal => 'workspace:terminal',
     _RightPaneTabKind.terminal => 'terminal:$terminalId',
+    _RightPaneTabKind.pendingSide => 'pending-side:$pendingSideId',
     _RightPaneTabKind.agent =>
       'agent:${agent!.owner}:${agent!.nativeKey ?? ''}',
   };
@@ -124,14 +169,19 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   final _sideFocus = FocusNode();
   final _terminals = DesktopTerminalPool();
   final _workspaceTab = ValueNotifier<int>(0);
+  final _openFileRequest = ValueNotifier<String?>(null);
   final _subagentPanels = <String, _AgentRef>{};
   final _rightPaneTabs = <String, List<_RightPaneTab>>{};
   final _activeRightTabs = <String, _RightPaneTab>{};
   final _lastKnownSideIds = <String, String?>{};
+  final _pendingSideChats = <int, _PendingSideChat>{};
+  int _nextNewTabId = 1;
+  int _nextPendingSideId = 1;
   String? _mountedWorkspaceCwd;
   _AgentRef? _mainNative;
   String? _nativeRoot;
   final _requestSelection = <String, DesktopPermissionRequest>{};
+  final Object _sidebarChromeOwner = Object();
 
   void _updateAgentPanel(VoidCallback change) => setState(change);
 
@@ -159,6 +209,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (record == null) return false;
     final active = _activeRightTabs[record.id];
     if (active == null) return controller.sideConversation != null;
+    if (active.kind == _RightPaneTabKind.pendingSide) return true;
     if (active.kind != _RightPaneTabKind.agent) return false;
     final target = active.agent!;
     if (target.nativeKey != null || target.owner == record.id) return false;
@@ -280,6 +331,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     } catch (_) {}
     unawaited(HomeGreetingSettingsService.load());
     HomeGreetingSettingsService.notifier.addListener(_handleControllerChanged);
+    AppBackgroundService.notifier.addListener(_handleBackgroundChanged);
+    AppBackgroundService.visualProfileNotifier.addListener(
+      _handleBackgroundChanged,
+    );
     controller.onNotice = _showSnack;
     controller.confirmAgentAction = (parent, title, details) async {
       if (!mounted) return false;
@@ -338,6 +393,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     HomeGreetingSettingsService.notifier.removeListener(
       _handleControllerChanged,
     );
+    AppBackgroundService.notifier.removeListener(_handleBackgroundChanged);
+    AppBackgroundService.visualProfileNotifier.removeListener(
+      _handleBackgroundChanged,
+    );
+    unawaited(
+      DesktopWindowChrome.instance.clearSidebarEffectOwner(
+        _sidebarChromeOwner,
+      ),
+    );
     controller.removeListener(_handleControllerChanged);
     _terminals.removeListener(_handleTerminalsChanged);
     _messageScrollController.dispose();
@@ -345,6 +409,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     _sideScroll.dispose();
     _terminals.dispose();
     _workspaceTab.dispose();
+    _openFileRequest.dispose();
     _workbenchFocusNode.dispose();
     _composerFocusNode.dispose();
     super.dispose();
@@ -361,12 +426,19 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     if (mounted) setState(() {});
   }
 
+  void _handleBackgroundChanged() {
+    if (mounted) setState(() {});
+  }
+
   void _handleControllerChanged() {
     if (!mounted) return;
     _requestSelection.removeWhere(
       (_, request) => !controller.runtime.sessions.values.any(
         (session) => session.pendingPermissions.contains(request),
       ),
+    );
+    _pendingSideChats.removeWhere(
+      (_, pending) => controller.recordById(pending.parentId) == null,
     );
     if (_nativeRoot != controller.selectedConversationId) {
       _nativeRoot = null;
@@ -498,6 +570,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           return KeyEventResult.handled;
         case (LogicalKeyboardKey.backquote, false):
           _presentWorkspace(2);
+          return KeyEventResult.handled;
+        case (LogicalKeyboardKey.keyJ, false):
+          _toggleTerminal();
           return KeyEventResult.handled;
         case (LogicalKeyboardKey.keyG, true):
           _presentWorkspace(1);
@@ -988,22 +1063,45 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
+    final backgroundActive = AppBackgroundService.current.isActive;
+    final translucentSidebar = controller.sidebarTranslucent;
     return FocusScope(
       node: _workbenchFocusNode,
       autofocus: true,
       onKeyEvent: _handleGlobalKeyEvent,
       child: Scaffold(
-        backgroundColor: palette.pageBackground,
+        backgroundColor: (backgroundActive || translucentSidebar)
+            ? Colors.transparent
+            : palette.pageBackground,
         body: LayoutBuilder(
           builder: (context, constraints) {
             if (!_isWorkspaceViewport()) {
+              unawaited(
+                DesktopWindowChrome.instance.syncSidebarEffect(
+                  enabled: translucentSidebar,
+                  owner: _sidebarChromeOwner,
+                  width: 0.0,
+                ),
+              );
               return _buildNarrowWorkspace(context);
             }
             return buildTabletWorkspace(
-              conversations: (leftHidden) => _buildSidebar(),
+              conversations: (leftHidden) => _buildSidebar(
+                translucent: translucentSidebar,
+                backgroundActive: backgroundActive,
+              ),
               chat: _buildTabletChatPane,
               workspace: _buildTabletWorkspacePane,
+              backgroundActive: backgroundActive,
               desktopChrome: true,
+              translucentSidebar: translucentSidebar,
+              onLeftPaneWidthChanged: (width) => unawaited(
+                DesktopWindowChrome.instance.syncSidebarEffect(
+                  enabled: translucentSidebar,
+                  owner: _sidebarChromeOwner,
+                  width: width,
+                ),
+              ),
             );
           },
         ),
@@ -1011,7 +1109,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     );
   }
 
-  Widget _buildSidebar() {
+  Widget _buildSidebar({
+    bool translucent = false,
+    bool backgroundActive = false,
+  }) {
     return DesktopSidebar(
       key: const ValueKey('desktop-sidebar'),
       projects: controller.projects,
@@ -1031,6 +1132,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       scheduleCount: controller.schedules
           .where((job) => job.enabled || job.pending)
           .length,
+      translucent: translucent,
+      backgroundActive: backgroundActive,
       callbacks: _buildSidebarCallbacks(),
     );
   }
@@ -1083,9 +1186,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     bool rightHidden,
   ) {
     final record = controller.selectedConversation;
+    final backgroundActive = AppBackgroundService.current.isActive;
     return _mainDestination(
       ColoredBox(
-        color: context.omniPalette.pageBackground,
+        color: backgroundActive
+            ? Colors.transparent
+            : context.omniPalette.pageBackground,
         child: OmniHeaderBody(
           header: _buildChatHeader(
             record: record,
@@ -1130,9 +1236,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       onMenuTap: _toggleLeftPaneUser,
       onConversationPaneTap: padHeader ? _toggleLeftPaneUser : null,
       onWorkspacePaneTap: _hasWorkspace ? _toggleFiles : null,
-      onSideChat: record == null
-          ? null
-          : () => unawaited(_newRelated(record.id)),
       onSchedules: leftHidden ? _showSchedulePane : null,
       onNewConversation: () => unawaited(_createConversationFlow()),
       actions: [
@@ -1191,16 +1294,19 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final session = record == null
         ? null
         : controller.runtime.lookup(record.id);
+    final backgroundActive = AppBackgroundService.current.isActive;
     final pageIndex = (_narrowPaneIndex == 2 && !_hasWorkspace)
         ? 1
         : _narrowPaneIndex;
     return IndexedStack(
       index: pageIndex,
       children: [
-        _buildSidebar(),
+        _buildSidebar(backgroundActive: backgroundActive),
         _mainDestination(
           ColoredBox(
-            color: context.omniPalette.pageBackground,
+            color: backgroundActive
+                ? Colors.transparent
+                : context.omniPalette.pageBackground,
             child: OmniHeaderBody(
               header: _buildChatHeader(
                 record: record,
@@ -1232,6 +1338,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final contentWidth = controller.chatContentWidth;
     final appearanceConfig = AppBackgroundService.current.copyWith(
       chatTextSize: controller.chatFontSize,
+    );
+    final visualProfile = AppBackgroundVisualProfile.derive(
+      config: appearanceConfig,
+      sampledImageLuminance:
+          AppBackgroundService.currentVisualProfile.sampledImageLuminance,
+      surfaceBrightness: Theme.of(context).brightness,
     );
     final composerFontSize = (controller.chatFontSize - 1).clamp(11.0, 21.0);
     final messages = record == null
@@ -1457,6 +1569,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       }
                     },
               useAcpPresentation: true,
+              visualProfile: visualProfile,
               appearanceConfig: appearanceConfig,
               activeAgentTurnIds: activeTurns,
               activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,

@@ -200,10 +200,12 @@ void main() {
         const DesktopPreferences(
           themeMode: 'dark',
           sidebarCollapsed: true,
+          sidebarTranslucent: true,
           sendWithEnter: false,
           composerMarkdown: false,
           generateApiTitles: false,
           defaultPresetId: 'kimi-code',
+          defaultPermissionPolicy: DesktopPermissionPolicy.edits,
         ),
       );
 
@@ -219,10 +221,17 @@ void main() {
       final prefs = reopened.loadPreferences();
       expect(prefs.themeMode, 'dark');
       expect(prefs.sidebarCollapsed, isTrue);
+      expect(prefs.sidebarTranslucent, isTrue);
       expect(prefs.sendWithEnter, isFalse);
       expect(prefs.copyWith(themeMode: 'system').composerMarkdown, isFalse);
       expect(prefs.generateApiTitles, isFalse);
+      expect(prefs.defaultPermissionPolicy, DesktopPermissionPolicy.edits);
       expect(DesktopPreferences.fromJson({}).composerMarkdown, isTrue);
+      expect(DesktopPreferences.fromJson({}).sidebarTranslucent, isFalse);
+      expect(
+        DesktopPreferences.fromJson({}).defaultPermissionPolicy,
+        DesktopPermissionPolicy.ask,
+      );
     });
 
     test('消息快照按会话独立文件完整保存、跨实例恢复与清除', () async {

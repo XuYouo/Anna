@@ -12,6 +12,7 @@ import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
+import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
 import 'package:ui/services/storage_service.dart';
@@ -193,11 +194,15 @@ void main() {
     await pumpFrames(tester);
     expect(phoneBridgeTapped, 1);
 
-    // Workspace right panel opens (real WorkspacePanel in temp directory).
+    // Workspace right panel opens to the New Tab launcher, then Files mounts
+    // the real WorkspacePanel in temp directory.
     await tester.tap(
       find.byKey(const ValueKey('chat-app-bar-workspace-button')),
     );
     await pumpFrames(tester, frames: 20);
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('right-pane-new-tab-files')));
+    await pumpFrames(tester, frames: 12);
     expect(find.byType(WorkspacePanel), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey('chat-app-bar-workspace-button')),

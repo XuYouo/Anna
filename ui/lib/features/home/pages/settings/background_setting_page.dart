@@ -2739,7 +2739,7 @@ class _BackgroundSettingPageState extends State<BackgroundSettingPage>
           const SizedBox(height: 8),
           OmniSlider(
             key: sliderKey,
-            value: value,
+            value: value.clamp(min, max).toDouble(),
             min: min,
             max: max,
             onChanged: onChanged,

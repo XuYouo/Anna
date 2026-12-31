@@ -247,6 +247,17 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     ChatMessageModel? editFrom,
     bool send = false,
   }) async {
+    if (kind == DesktopThreadKind.side &&
+        (!send || prompt == null || prompt.trim().isEmpty)) {
+      final parent = controller.recordById(id);
+      if (parent == null || parent.thread.linked) return;
+      _openPendingSideChat(
+        parent,
+        throughMessageId: throughMessageId,
+        initialDraft: prompt ?? '',
+      );
+      return;
+    }
     try {
       final child = await controller.startRelated(
         id,
@@ -272,6 +283,280 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     } catch (e) {
       _showSnack(workbenchError(e));
     }
+  }
+
+  void _openPendingSideChat(
+    DesktopConversationRecord parent, {
+    String? throughMessageId,
+    String initialDraft = '',
+    _RightPaneTab? replaceTab,
+  }) {
+    final pending = _PendingSideChat(
+      id: _nextPendingSideId++,
+      parentId: parent.id,
+      throughMessageId: throughMessageId,
+      initialDraft: initialDraft,
+    );
+    _pendingSideChats[pending.id] = pending;
+    final tab = _RightPaneTab.pendingSide(pending.id);
+    if (replaceTab != null) {
+      _replaceOrSelectRightPaneTab(parent, parent.cwd, replaceTab, tab);
+    } else {
+      _selectRightPaneTab(parent, parent.cwd, tab, replaceActiveNewTab: true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_schedulesOpen && controller.workspacePanelOpen) {
+        _sideKey.currentState?.requestComposerFocus();
+      }
+    });
+  }
+
+  Future<void> _sendFromPendingSideChat(
+    DesktopConversationRecord parent,
+    _PendingSideChat pending,
+  ) async {
+    if (pending.sending) return;
+    final text = pending.draft;
+    final files = List<DesktopAttachment>.of(pending.attachments);
+    if (text.trim().isEmpty && files.isEmpty) return;
+    if (controller.recordById(parent.id) == null) return;
+    final scope = _rightPaneScope(parent);
+    final pendingTab = _RightPaneTab.pendingSide(pending.id);
+    pending.sending = true;
+    _updateAgentPanel(() {});
+    try {
+      final preset = pending.presetIdOverride == null
+          ? null
+          : controller.presetById(pending.presetIdOverride!);
+      final childId = await controller.startRelated(
+        parent.id,
+        kind: DesktopThreadKind.side,
+        preset: preset,
+        model: pending.modelIdOverride,
+        initialDraft: text,
+        throughMessageId: pending.throughMessageId,
+        reveal: false,
+      );
+      if (childId == null || !mounted) {
+        pending.sending = false;
+        _updateAgentPanel(() {});
+        return;
+      }
+      if (pending.permissionOverride != null) {
+        controller.setPermissionPolicy(childId, pending.permissionOverride!);
+      }
+      if (files.isNotEmpty) {
+        controller.addAttachmentList(childId, files);
+      }
+      _pendingSideChats.remove(pending.id);
+      final realTab = _RightPaneTab.agent((owner: childId, nativeKey: null));
+      final list = _rightPaneTabs[scope];
+      if (list != null) {
+        final idx = list.indexOf(pendingTab);
+        if (idx >= 0) {
+          list[idx] = realTab;
+        } else if (!list.contains(realTab)) {
+          list.add(realTab);
+        }
+      }
+      _activeRightTabs[scope] = realTab;
+      _lastKnownSideIds[scope] = childId;
+      controller.showRelated(childId);
+      _updateAgentPanel(() {});
+      unawaited(_sendFromComposer(childId, parseCommands: false));
+      _focusThread(childId);
+    } catch (error) {
+      pending.sending = false;
+      if (mounted) {
+        _showSnack('创建侧聊失败：${workbenchError(error)}');
+        _updateAgentPanel(() {});
+      }
+    }
+  }
+
+  Future<void> _addAttachmentsToPendingSide(_PendingSideChat pending) async {
+    final picked = await controller.pickAttachments();
+    if (!mounted ||
+        picked.isEmpty ||
+        !_pendingSideChats.containsKey(pending.id)) {
+      return;
+    }
+    final existing = pending.attachments.map((f) => f.path).toSet();
+    for (final file in picked) {
+      if (existing.add(file.path)) pending.attachments.add(file);
+    }
+    _updateAgentPanel(() {});
+  }
+
+  Future<void> _receiveFilesForPendingSide(
+    _PendingSideChat pending,
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty || !_pendingSideChats.containsKey(pending.id)) return;
+    final added = <DesktopAttachment>[];
+    for (final path in paths.toSet()) {
+      final stat = await FileStat.stat(path);
+      if (stat.type == FileSystemEntityType.directory) {
+        added.add(
+          DesktopAttachment(
+            name: desktopFileName(path),
+            path: path,
+            kind: DesktopAttachmentKind.directory,
+          ),
+        );
+      } else if (stat.type == FileSystemEntityType.file) {
+        added.add(DesktopAttachment.fromPath(path, size: stat.size));
+      }
+    }
+    if (!mounted ||
+        added.isEmpty ||
+        !_pendingSideChats.containsKey(pending.id)) {
+      return;
+    }
+    final existing = pending.attachments.map((f) => f.path).toSet();
+    for (final file in added) {
+      if (existing.add(file.path)) pending.attachments.add(file);
+    }
+    _updateAgentPanel(() {});
+  }
+
+  Widget _buildPendingSideChatBody(
+    DesktopConversationRecord parent,
+    _PendingSideChat pending,
+  ) {
+    final palette = context.omniPalette;
+    final contentWidth = controller.chatContentWidth;
+    final composerFontSize = (controller.chatFontSize - 1).clamp(11.0, 21.0);
+    final activePresetId = pending.presetIdOverride ?? parent.presetId;
+    final effectivePermission =
+        pending.permissionOverride ?? parent.permissionPolicy;
+    final homeGreeting = HomeGreetingSettingsService.notifier.value;
+
+    return DesktopFileDropTarget(
+      onDrop: (paths) => unawaited(_receiveFilesForPendingSide(pending, paths)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: palette.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        LucideIcons.messagesSquare,
+                        size: 19,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '侧聊',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      pending.throughMessageId != null
+                          ? '基于所选消息之前的上下文展开临时讨论，发送首条消息后才会保存。'
+                          : '基于「${parent.title}」的上下文展开临时讨论，发送首条消息后才会保存。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          DesktopComposer(
+            key: _sideKey,
+            maxWidth: contentWidth,
+            fontSize: composerFontSize,
+            commands: const [],
+            modelMentions: (query) =>
+                controller.modelMentions(query, conversationId: parent.id),
+            phrases: homeGreeting.quickPrompts,
+            onMention: (path) {
+              final normalized = normalizeDesktopPath(path);
+              if (pending.attachments.every((a) => a.path != normalized)) {
+                pending.attachments.add(DesktopAttachment.fromPath(normalized));
+                _updateAgentPanel(() {});
+              }
+            },
+            onPasteImages: (images) {
+              final existing = pending.attachments.map((f) => f.path).toSet();
+              for (final image in images) {
+                if (existing.add(image.path)) pending.attachments.add(image);
+              }
+              _updateAgentPanel(() {});
+            },
+            queueEnabled: false,
+            modelControl: DesktopModelPicker(
+              controller: controller,
+              conversationId: null,
+              presetId: activePresetId,
+              onSelect: (preset, model) async {
+                pending.presetIdOverride = preset.id;
+                pending.modelIdOverride = model;
+                _updateAgentPanel(() {});
+                return true;
+              },
+              onManage: (presetId) => _openProviders(null, presetId),
+              onFocus: () => _sideKey.currentState?.requestComposerFocus(),
+              readOnly: pending.sending,
+            ),
+            conversationId: pending.composerKey,
+            initialDraft: pending.draft,
+            onDraftChanged: (value) => pending.draft = value,
+            attachments: List<DesktopAttachment>.unmodifiable(
+              pending.attachments,
+            ),
+            onAddAttachments: () =>
+                unawaited(_addAttachmentsToPendingSide(pending)),
+            onRemoveAttachment: (path) {
+              pending.attachments.removeWhere((a) => a.path == path);
+              _updateAgentPanel(() {});
+            },
+            busy: pending.sending,
+            sending: pending.sending,
+            onSend: () => unawaited(_sendFromPendingSideChat(parent, pending)),
+            onCancel: () {},
+            sendWithEnter: controller.sendWithEnter,
+            renderMarkdown: controller.composerMarkdown,
+            preferSteer: controller.preferSteer,
+            permissionControl: DesktopPermissionButton(
+              key: ValueKey('permission-${pending.composerKey}'),
+              controller: controller,
+              overridePolicy: effectivePermission,
+              overridePresetId: activePresetId,
+              onOverrideSelected: (policy) {
+                pending.permissionOverride = policy;
+                controller.setDefaultPermissionPolicy(policy);
+                _updateAgentPanel(() {});
+              },
+            ),
+            externalFocusNode: _sideFocus,
+            cwd: parent.cwd,
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openQueuedInSideChat(String id, String promptId) async {
@@ -325,14 +610,25 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     if (cwd == null) return;
     if (tab == 2) {
       if (launchDesktopPty != null) {
-        final existing = _terminals.current(cwd) ?? _terminals.tabs(cwd).lastOrNull;
+        final existing =
+            _terminals.current(cwd) ?? _terminals.tabs(cwd).lastOrNull;
         if (existing != null) {
-          _selectRightPaneTab(record, cwd, _RightPaneTab.terminal(existing.id));
+          _selectRightPaneTab(
+            record,
+            cwd,
+            _RightPaneTab.terminal(existing.id),
+            replaceActiveNewTab: true,
+          );
         } else {
-          _openNewTerminalTab(record, cwd);
+          _openNewTerminalTab(record, cwd, replaceActiveNewTab: true);
         }
       } else {
-        _selectRightPaneTab(record, cwd, _RightPaneTab.commandTerminal);
+        _selectRightPaneTab(
+          record,
+          cwd,
+          _RightPaneTab.commandTerminal,
+          replaceActiveNewTab: true,
+        );
       }
       return;
     }
@@ -340,7 +636,30 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       record,
       cwd,
       tab == 1 ? _RightPaneTab.git : _RightPaneTab.files,
+      replaceActiveNewTab: true,
     );
+  }
+
+  bool _isTerminalTabActive() {
+    if (!controller.workspacePanelOpen || !_hasWorkspace || _schedulesOpen) {
+      return false;
+    }
+    final record = controller.selectedConversation;
+    final cwd = record?.cwd ?? controller.newChatCwd;
+    if (cwd == null) return false;
+    final tabs = _liveRightPaneTabs(record, cwd);
+    final active = _resolveActiveRightTab(record, cwd, tabs);
+    return active.kind == _RightPaneTabKind.terminal ||
+        active.kind == _RightPaneTabKind.commandTerminal;
+  }
+
+  void _toggleTerminal() {
+    if (_isTerminalTabActive()) {
+      _closeWorkspacePane();
+      _focusThread(controller.selectedConversationId ?? _homeDraftKey);
+      return;
+    }
+    _presentWorkspace(2);
   }
 
   void _toggleFiles() {
@@ -467,18 +786,19 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     String cwd,
   ) {
     final scope = _rightPaneScope(record);
-    final stored = _rightPaneTabs.putIfAbsent(scope, () => [
-      _RightPaneTab.files,
-      _RightPaneTab.git,
-    ]);
+    final stored = _rightPaneTabs.putIfAbsent(scope, () => <_RightPaneTab>[]);
     final live = <_RightPaneTab>[];
     for (final tab in stored) {
       final valid = switch (tab.kind) {
+        _RightPaneTabKind.newTab ||
         _RightPaneTabKind.files ||
         _RightPaneTabKind.git ||
         _RightPaneTabKind.commandTerminal => true,
         _RightPaneTabKind.terminal =>
           _terminals.byId(cwd, tab.terminalId!) != null,
+        _RightPaneTabKind.pendingSide =>
+          record != null &&
+              _pendingSideChats[tab.pendingSideId!]?.parentId == record.id,
         _RightPaneTabKind.agent =>
           record != null &&
               controller.recordById(tab.agent!.owner)?.archived == false &&
@@ -511,7 +831,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       }
     }
     if (live.isEmpty) {
-      live.addAll(const [_RightPaneTab.files, _RightPaneTab.git]);
+      live.add(_RightPaneTab.newTab(_nextNewTabId++));
     }
     stored
       ..clear()
@@ -563,18 +883,67 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     return fallback;
   }
 
-  void _selectRightPaneTab(
+  void _openNewRightPaneTab(DesktopConversationRecord? record, String cwd) {
+    final tab = _RightPaneTab.newTab(_nextNewTabId++);
+    _selectRightPaneTab(record, cwd, tab);
+  }
+
+  void _replaceOrSelectRightPaneTab(
     DesktopConversationRecord? record,
     String cwd,
-    _RightPaneTab tab,
+    _RightPaneTab sourceNewTab,
+    _RightPaneTab target,
   ) {
     final scope = _rightPaneScope(record);
     final tabs = _liveRightPaneTabs(record, cwd);
-    if (!tabs.contains(tab)) {
-      _rightPaneTabs[scope]!.add(tab);
+    final list = _rightPaneTabs[scope]!;
+    final existingIdx = list.indexOf(target);
+    final sourceIdx = list.indexOf(sourceNewTab);
+    if (existingIdx >= 0) {
+      if (sourceIdx >= 0 && sourceNewTab != target) {
+        list.removeAt(sourceIdx);
+      }
+    } else if (sourceIdx >= 0) {
+      list[sourceIdx] = target;
+    } else if (!tabs.contains(target)) {
+      list.add(target);
+    }
+    _selectRightPaneTab(record, cwd, target);
+  }
+
+  void _selectRightPaneTab(
+    DesktopConversationRecord? record,
+    String cwd,
+    _RightPaneTab tab, {
+    bool replaceActiveNewTab = false,
+  }) {
+    final scope = _rightPaneScope(record);
+    final tabs = _liveRightPaneTabs(record, cwd);
+    final list = _rightPaneTabs[scope]!;
+    final current = _activeRightTabs[scope];
+    if (replaceActiveNewTab &&
+        current != null &&
+        current.kind == _RightPaneTabKind.newTab &&
+        tab.kind != _RightPaneTabKind.newTab) {
+      final existingIdx = list.indexOf(tab);
+      final currentIdx = list.indexOf(current);
+      if (existingIdx >= 0) {
+        if (currentIdx >= 0) list.removeAt(currentIdx);
+      } else if (currentIdx >= 0) {
+        list[currentIdx] = tab;
+      } else {
+        list.add(tab);
+      }
+    } else if (!tabs.contains(tab)) {
+      list.add(tab);
     }
     _activeRightTabs[scope] = tab;
     switch (tab.kind) {
+      case _RightPaneTabKind.newTab:
+      case _RightPaneTabKind.pendingSide:
+        if (!controller.workspacePanelOpen) {
+          controller.setWorkspacePanelOpen(true);
+        }
       case _RightPaneTabKind.files:
         _workspaceTab.value = 0;
         if (!controller.workspacePanelOpen) {
@@ -616,17 +985,46 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     _updateAgentPanel(() {});
   }
 
-  void _openNewTerminalTab(DesktopConversationRecord? record, String cwd) {
+  void _openNewTerminalTab(
+    DesktopConversationRecord? record,
+    String cwd, {
+    _RightPaneTab? replaceTab,
+    bool replaceActiveNewTab = false,
+  }) {
     if (launchDesktopPty != null) {
       try {
         final session = _terminals.start(cwd);
-        _selectRightPaneTab(record, cwd, _RightPaneTab.terminal(session.id));
+        final tab = _RightPaneTab.terminal(session.id);
+        if (replaceTab != null) {
+          _replaceOrSelectRightPaneTab(record, cwd, replaceTab, tab);
+        } else {
+          _selectRightPaneTab(
+            record,
+            cwd,
+            tab,
+            replaceActiveNewTab: replaceActiveNewTab,
+          );
+        }
       } catch (error) {
         _showSnack('无法启动终端：${workbenchError(error)}');
       }
       return;
     }
-    _selectRightPaneTab(record, cwd, _RightPaneTab.commandTerminal);
+    if (replaceTab != null) {
+      _replaceOrSelectRightPaneTab(
+        record,
+        cwd,
+        replaceTab,
+        _RightPaneTab.commandTerminal,
+      );
+    } else {
+      _selectRightPaneTab(
+        record,
+        cwd,
+        _RightPaneTab.commandTerminal,
+        replaceActiveNewTab: replaceActiveNewTab,
+      );
+    }
   }
 
   Future<void> _closeRightPaneTab(
@@ -655,6 +1053,10 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     final wasActive = _resolveActiveRightTab(record, cwd, tabs) == tab;
     final remaining = tabs.where((t) => t != tab).toList();
     _rightPaneTabs[scope]?.remove(tab);
+
+    if (tab.kind == _RightPaneTabKind.pendingSide) {
+      _pendingSideChats.remove(tab.pendingSideId!);
+    }
 
     if (tab.kind == _RightPaneTabKind.agent && record != null) {
       final target = tab.agent!;
@@ -690,6 +1092,21 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     required int terminalOrdinal,
   }) {
     switch (tab.kind) {
+      case _RightPaneTabKind.newTab:
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: ValueKey('right-pane-tab-new-${tab.newTabId}'),
+          label: '新标签页',
+          icon: const Icon(LucideIcons.plus),
+        );
+      case _RightPaneTabKind.pendingSide:
+        return DesktopRightPaneTabSpec(
+          id: tab.id,
+          tabKey: ValueKey('right-pane-tab-pending-side-${tab.pendingSideId}'),
+          label: '侧聊',
+          tooltip: '临时侧聊（发送消息后才会保存）',
+          icon: const Icon(LucideIcons.messagesSquare),
+        );
       case _RightPaneTabKind.files:
         return DesktopRightPaneTabSpec(
           id: tab.id,
@@ -906,33 +1323,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
           terminalOrdinal: terminalTabs.indexOf(tab) + 1,
         ),
     ];
-    final addOptions = <DesktopRightPaneAddOption>[
-      DesktopRightPaneAddOption(
-        id: 'terminal',
-        label: '新建终端',
-        icon: LucideIcons.terminal,
-        onSelected: () => _openNewTerminalTab(record, cwd),
-      ),
-      if (record != null)
-        DesktopRightPaneAddOption(
-          id: 'side-chat',
-          label: '新建侧聊',
-          icon: LucideIcons.messagesSquare,
-          onSelected: () => _newRelated(record.id),
-        ),
-      DesktopRightPaneAddOption(
-        id: 'files',
-        label: '文件',
-        icon: LucideIcons.folderOpen,
-        onSelected: () => _selectRightPaneTab(record, cwd, _RightPaneTab.files),
-      ),
-      DesktopRightPaneAddOption(
-        id: 'git',
-        label: 'Git',
-        icon: LucideIcons.gitBranch,
-        onSelected: () => _selectRightPaneTab(record, cwd, _RightPaneTab.git),
-      ),
-    ];
 
     Widget? narrowLeading;
     if (narrow) {
@@ -976,6 +1366,57 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
     Widget? activeNonWorkspaceBody;
     switch (active.kind) {
+      case _RightPaneTabKind.newTab:
+        final existingSideChats = record == null
+            ? const <DesktopConversationRecord>[]
+            : controller
+                  .childrenOf(record.id)
+                  .where((c) => c.thread.kind == DesktopThreadKind.side)
+                  .toList(growable: false);
+        activeNonWorkspaceBody = DesktopRightPaneNewTab(
+          key: ValueKey('new-tab-body-${active.newTabId}-$cwd'),
+          cwd: cwd,
+          onOpenFiles: () => _replaceOrSelectRightPaneTab(
+            record,
+            cwd,
+            active,
+            _RightPaneTab.files,
+          ),
+          onOpenGit: () => _replaceOrSelectRightPaneTab(
+            record,
+            cwd,
+            active,
+            _RightPaneTab.git,
+          ),
+          onOpenTerminal: () =>
+              _openNewTerminalTab(record, cwd, replaceTab: active),
+          onOpenFile: (relativePath) {
+            _openFileRequest.value = relativePath;
+            _replaceOrSelectRightPaneTab(
+              record,
+              cwd,
+              active,
+              _RightPaneTab.files,
+            );
+          },
+          onOpenSideChat: record == null
+              ? null
+              : () => _openPendingSideChat(record, replaceTab: active),
+          existingSideChats: existingSideChats,
+          onSelectExistingSideChat: record == null
+              ? null
+              : (sideId) => _replaceOrSelectRightPaneTab(
+                  record,
+                  cwd,
+                  active,
+                  _RightPaneTab.agent((owner: sideId, nativeKey: null)),
+                ),
+        );
+      case _RightPaneTabKind.pendingSide:
+        final pending = _pendingSideChats[active.pendingSideId!];
+        if (record != null && pending != null) {
+          activeNonWorkspaceBody = _buildPendingSideChatBody(record, pending);
+        }
       case _RightPaneTabKind.files:
       case _RightPaneTabKind.git:
       case _RightPaneTabKind.commandTerminal:
@@ -1015,6 +1456,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         }
     }
 
+    final backgroundActive = AppBackgroundService.current.isActive;
     final body = Stack(
       fit: StackFit.expand,
       children: [
@@ -1030,8 +1472,10 @@ extension _DesktopActions on DesktopWorkbenchPageState {
                   cwd: cwd,
                   embedded: true,
                   showChrome: false,
+                  transparentBackground: backgroundActive,
                   terminals: _terminals,
                   activeTab: _workspaceTab,
+                  openFileRequest: _openFileRequest,
                   guard: _guardWorkspaceMutation,
                   onOpenWorktree: (tree) => _openWorktree(record, tree),
                   onAskAgent: (text) => _appendReviewComment(inputId, text),
@@ -1053,7 +1497,11 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     );
 
     return ColoredBox(
-      color: context.omniPalette.pageBackground,
+      color: backgroundActive
+          ? context.omniPalette.pageBackground.withValues(
+              alpha: context.isDarkTheme ? 0.80 : 0.82,
+            )
+          : context.omniPalette.pageBackground,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1061,7 +1509,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
             tabs: specs,
             activeTabId: active.id,
             leading: narrowLeading,
-            addOptions: addOptions,
+            onAddTab: () => _openNewRightPaneTab(record, cwd),
             trailingActions: _trailingActionsForRightTab(record, active),
             onSelectTab: (id) {
               final target = tabs.where((t) => t.id == id).firstOrNull;

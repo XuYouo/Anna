@@ -29,8 +29,11 @@ class AppBackgroundLayer extends StatelessWidget {
     final alignment = Alignment(config.focalX, config.focalY);
     final image = _buildImage(alignment);
     final imageScale = config.imageScale.clamp(1.0, 3.0).toDouble();
-    final gradientTail =
-        ThemeData.estimateBrightnessForColor(fallbackColor) == Brightness.dark
+    final imageOpacity = config.imageOpacity.clamp(0.05, 1.0).toDouble();
+    final surfaceBrightness = ThemeData.estimateBrightnessForColor(
+      fallbackColor,
+    );
+    final gradientTail = surfaceBrightness == Brightness.dark
         ? Color.lerp(fallbackColor, const Color(0xFF1B2840), 0.5)!
         : Color.lerp(fallbackColor, Colors.white, 0.35)!;
 
@@ -51,39 +54,72 @@ class AppBackgroundLayer extends StatelessWidget {
         if (image != null)
           Positioned.fill(
             child: ClipRect(
-              child: Transform.scale(
-                scale: imageScale,
-                alignment: alignment,
-                child: image,
+              child: Opacity(
+                key: const ValueKey('app-background-image-opacity'),
+                opacity: imageOpacity,
+                child: Transform.scale(
+                  scale: imageScale,
+                  alignment: alignment,
+                  child: image,
+                ),
               ),
             ),
           ),
-        if (config.isActive) _buildMaskLayer(),
+        if (config.isActive) _buildMaskLayer(surfaceBrightness),
       ],
     );
   }
 
-  Widget _buildMaskLayer() {
-    final whiteMaskOpacity = resolvedWhiteMaskOpacity(config);
+  Widget _buildMaskLayer(Brightness surfaceBrightness) {
+    final isDark = surfaceBrightness == Brightness.dark;
     final darkMaskOpacity = resolvedDarkMaskOpacity(config);
     final blurSigma = config.blurSigma.clamp(0, 24).toDouble();
-    final whiteMask = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(
-              alpha: (whiteMaskOpacity + 0.04).clamp(0.0, 0.85),
-            ),
-            const Color(0xFFF6FAFF).withValues(alpha: whiteMaskOpacity),
-            const Color(
-              0xFFEDF4FF,
-            ).withValues(alpha: (whiteMaskOpacity * 0.9).clamp(0.0, 0.8)),
-          ],
-        ),
-      ),
-    );
+    final Widget frostMask;
+    if (isDark) {
+      final darkFrostOpacity = resolvedDarkFrostMaskOpacity(config);
+      frostMask = darkFrostOpacity > 0
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    const Color(0xFF151515).withValues(
+                      alpha: (darkFrostOpacity + 0.04).clamp(0.0, 0.90),
+                    ),
+                    const Color(0xFF191A1C).withValues(
+                      alpha: darkFrostOpacity,
+                    ),
+                    const Color(0xFF141517).withValues(
+                      alpha: (darkFrostOpacity * 0.92).clamp(0.0, 0.86),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : const SizedBox.expand();
+    } else {
+      final whiteMaskOpacity = resolvedWhiteMaskOpacity(config);
+      frostMask = whiteMaskOpacity > 0
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withValues(
+                      alpha: (whiteMaskOpacity + 0.04).clamp(0.0, 0.88),
+                    ),
+                    const Color(0xFFF6FAFF).withValues(alpha: whiteMaskOpacity),
+                    const Color(0xFFEDF4FF).withValues(
+                      alpha: (whiteMaskOpacity * 0.9).clamp(0.0, 0.82),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : const SizedBox.expand();
+    }
 
     return ClipRect(
       child: Stack(
@@ -92,10 +128,10 @@ class AppBackgroundLayer extends StatelessWidget {
           if (blurSigma > 0)
             BackdropFilter(
               filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-              child: whiteMask,
+              child: frostMask,
             )
           else
-            whiteMask,
+            frostMask,
           if (darkMaskOpacity > 0)
             DecoratedBox(
               decoration: BoxDecoration(

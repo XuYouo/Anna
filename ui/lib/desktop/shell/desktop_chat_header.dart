@@ -32,7 +32,6 @@ class DesktopChatHeader extends StatelessWidget {
     this.onConversationPaneTap,
     this.onWorkspacePaneTap,
     this.onNewConversation,
-    this.onSideChat,
     this.onSchedules,
     this.actions = const <ChatAppBarAction>[],
   });
@@ -50,7 +49,6 @@ class DesktopChatHeader extends StatelessWidget {
   final VoidCallback? onConversationPaneTap;
   final VoidCallback? onWorkspacePaneTap;
   final VoidCallback? onNewConversation;
-  final VoidCallback? onSideChat;
   final VoidCallback? onSchedules;
   final List<ChatAppBarAction> actions;
 
@@ -205,14 +203,6 @@ class DesktopChatHeader extends StatelessWidget {
                                 icon: LucideIcons.clock3,
                                 tooltip: '定时任务',
                                 onPressed: onSchedules,
-                              ),
-                            if (onSideChat != null &&
-                                constraints.maxWidth >= 470)
-                              DesktopToolbarIconButton(
-                                key: const ValueKey('side-chat'),
-                                icon: LucideIcons.messagesSquare,
-                                tooltip: '新建侧聊 (⇧⌘L)',
-                                onPressed: onSideChat,
                               ),
                             if (onWorkspacePaneTap != null) ...[
                               DesktopToolbarIconButton(

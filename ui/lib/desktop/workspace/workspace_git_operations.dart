@@ -35,6 +35,174 @@ class WorkspaceRevision {
   final String when;
 }
 
+enum WorkspaceCommitRefKind { head, localBranch, remoteBranch, tag }
+
+class WorkspaceCommitRef {
+  const WorkspaceCommitRef({
+    required this.kind,
+    required this.name,
+    this.isCurrent = false,
+  });
+
+  final WorkspaceCommitRefKind kind;
+  final String name;
+  final bool isCurrent;
+}
+
+class WorkspaceGraphCommit {
+  const WorkspaceGraphCommit({
+    required this.id,
+    required this.shortId,
+    required this.parents,
+    required this.refs,
+    required this.subject,
+    required this.author,
+    this.committedAt,
+  });
+
+  final String id;
+  final String shortId;
+  final List<String> parents;
+  final List<WorkspaceCommitRef> refs;
+  final String subject;
+  final String author;
+  final DateTime? committedAt;
+
+  bool get isMerge => parents.length > 1;
+  bool get isHead =>
+      refs.any((r) => r.isCurrent || r.kind == WorkspaceCommitRefKind.head);
+
+  String get shortDate {
+    final dt = committedAt;
+    if (dt == null) return '';
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  WorkspaceRevision toRevision() =>
+      WorkspaceRevision(id, shortId, subject, author, shortDate);
+
+  static List<WorkspaceCommitRef> parseDecorations(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const <WorkspaceCommitRef>[];
+    final result = <WorkspaceCommitRef>[];
+    for (final part in trimmed.split(',')) {
+      final token = part.trim();
+      if (token.isEmpty) continue;
+      if (token.startsWith('HEAD -> ')) {
+        final target = token.substring('HEAD -> '.length).trim();
+        final name = target.startsWith('refs/heads/')
+            ? target.substring('refs/heads/'.length)
+            : target;
+        if (name.isNotEmpty) {
+          result.add(
+            WorkspaceCommitRef(
+              kind: WorkspaceCommitRefKind.localBranch,
+              name: name,
+              isCurrent: true,
+            ),
+          );
+        }
+        continue;
+      }
+      if (token == 'HEAD') {
+        result.add(
+          const WorkspaceCommitRef(
+            kind: WorkspaceCommitRefKind.head,
+            name: 'HEAD',
+            isCurrent: true,
+          ),
+        );
+        continue;
+      }
+      if (token.startsWith('tag: ')) {
+        final target = token.substring('tag: '.length).trim();
+        final name = target.startsWith('refs/tags/')
+            ? target.substring('refs/tags/'.length)
+            : target;
+        if (name.isNotEmpty) {
+          result.add(
+            WorkspaceCommitRef(kind: WorkspaceCommitRefKind.tag, name: name),
+          );
+        }
+        continue;
+      }
+      if (token.startsWith('refs/heads/')) {
+        result.add(
+          WorkspaceCommitRef(
+            kind: WorkspaceCommitRefKind.localBranch,
+            name: token.substring('refs/heads/'.length),
+          ),
+        );
+        continue;
+      }
+      if (token.startsWith('refs/remotes/')) {
+        final remoteRef = token.substring('refs/remotes/'.length);
+        if (remoteRef.endsWith('/HEAD')) continue;
+        result.add(
+          WorkspaceCommitRef(
+            kind: WorkspaceCommitRefKind.remoteBranch,
+            name: remoteRef,
+          ),
+        );
+        continue;
+      }
+      if (token.startsWith('refs/tags/')) {
+        result.add(
+          WorkspaceCommitRef(
+            kind: WorkspaceCommitRefKind.tag,
+            name: token.substring('refs/tags/'.length),
+          ),
+        );
+        continue;
+      }
+      if (token.endsWith('/HEAD')) continue;
+      result.add(
+        WorkspaceCommitRef(kind: WorkspaceCommitRefKind.localBranch, name: token),
+      );
+    }
+    return List<WorkspaceCommitRef>.unmodifiable(result);
+  }
+
+  static List<WorkspaceGraphCommit> parseLog(String raw) {
+    final commits = <WorkspaceGraphCommit>[];
+    for (final record in raw.split('\x00')) {
+      final cleaned = record.trim();
+      if (cleaned.isEmpty) continue;
+      final fields = cleaned.split('\x1f');
+      if (fields.length < 7) continue;
+      final id = fields[0].trim();
+      if (id.isEmpty) continue;
+      final shortId = fields[1].trim();
+      final parents = fields[2]
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((p) => p.isNotEmpty)
+          .toList(growable: false);
+      final refs = parseDecorations(fields[3]);
+      final subject = fields[4];
+      final author = fields[5];
+      final seconds = int.tryParse(fields[6].trim());
+      commits.add(
+        WorkspaceGraphCommit(
+          id: id,
+          shortId: shortId.isEmpty ? id.substring(0, id.length.clamp(0, 8)) : shortId,
+          parents: List<String>.unmodifiable(parents),
+          refs: refs,
+          subject: subject,
+          author: author,
+          committedAt: seconds == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+        ),
+      );
+    }
+    return List<WorkspaceGraphCommit>.unmodifiable(commits);
+  }
+}
+
 class WorkspaceWorktree {
   const WorkspaceWorktree({
     required this.path,
@@ -242,6 +410,39 @@ extension WorkspaceRepository on WorkspaceGit {
     await _run(['merge', '--ff-only', '--no-autostash', source.commit]);
   }
 
+  Future<void> deleteBranch(WorkspaceBranch branch) async {
+    await _atRoot();
+    if (branch.remote) {
+      throw const WorkspaceGitException('仅支持安全删除本地分支');
+    }
+    if (branch.current) {
+      throw const WorkspaceGitException('不能删除当前检出的分支');
+    }
+    await _branchName(branch.name);
+    if (await _commitId(branch.ref) != branch.commit) {
+      throw const WorkspaceGitException('分支状态已变化，请刷新后重试');
+    }
+    await _run(['branch', '-d', '--', branch.name]);
+  }
+
+  Future<List<WorkspaceGraphCommit>> commitGraph({
+    bool allBranches = true,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    final data = await _text([
+      'log',
+      '-z',
+      if (allBranches) '--all',
+      '--topo-order',
+      '--decorate=full',
+      '--max-count=$limit',
+      '--skip=$offset',
+      '--format=%H%x1f%h%x1f%P%x1f%D%x1f%s%x1f%an%x1f%at',
+    ]);
+    return WorkspaceGraphCommit.parseLog(data);
+  }
+
   Future<List<WorkspaceRevision>> revisions({
     bool stash = false,
     int limit = 80,
@@ -251,8 +452,8 @@ extension WorkspaceRepository on WorkspaceGit {
       if (stash) ...['stash', 'list'] else 'log',
       '--max-count=$limit',
       '--skip=$offset',
-      '--date=short',
-      '--format=%H%x00${stash ? '%gd' : '%h'}%x00%s%x00%an%x00%ad',
+      if (!stash) '--date=short',
+      '--format=%H%x00${stash ? '%gd' : '%h'}%x00%s%x00%an%x00${stash ? '%as' : '%ad'}',
     ]);
     return [
       for (final line in data.split('\n'))
@@ -298,6 +499,38 @@ extension WorkspaceRepository on WorkspaceGit {
       throw const WorkspaceGitException('储藏列表已变化，请刷新');
     }
     await _run(['stash', 'apply', stash.id]);
+  }
+
+  Future<void> dropStash(WorkspaceRevision stash) async {
+    await _atRoot();
+    if (await _commitId(stash.label) != stash.id) {
+      throw const WorkspaceGitException('储藏列表已变化，请刷新');
+    }
+    await _run(['stash', 'drop', stash.label]);
+  }
+
+  Future<void> discardUntracked(String relativePath) async {
+    final path = _file(relativePath);
+    final current = await status();
+    final entry = current.entries.where((e) => e.path == path).firstOrNull;
+    if (entry == null || !entry.isUntracked || entry.hasStagedChange) {
+      throw const WorkspaceGitException('文件状态已变化，请刷新后重试');
+    }
+    final abs = fs.absoluteOf(path);
+    final parentCanonical = await WorkspaceFs.canonicalize(
+      WorkspacePath.dirname(abs),
+    );
+    if (!WorkspacePath.isWithinOrEqual(fs.root, parentCanonical)) {
+      throw const WorkspaceGitException('路径越出当前工作目录');
+    }
+    final type = await FileSystemEntity.type(abs, followLinks: false);
+    if (type == FileSystemEntityType.file) {
+      await File(abs).delete();
+    } else if (type == FileSystemEntityType.link) {
+      await Link(abs).delete();
+    } else {
+      throw const WorkspaceGitException('无法删除该未跟踪条目');
+    }
   }
 
   Future<void> restoreUnstaged(String path, String preview) async {

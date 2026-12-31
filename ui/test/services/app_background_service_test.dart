@@ -145,4 +145,77 @@ void main() {
     expect(customProfile.previewToneLabel, '自定义颜色');
     expect(customProfile.primaryTextColor, const Color(0xFF1D3E7B));
   });
+
+  test('imageOpacity and sourceLocalImagePath clamp and round-trip cleanly', () async {
+    final clampedLow = AppBackgroundConfig.fromJson(const <String, dynamic>{
+      'enabled': true,
+      'sourceType': 'local',
+      'localImagePath': '/tmp/cropped.png',
+      'sourceLocalImagePath': '/tmp/original.png',
+      'imageOpacity': 0.0,
+      'frostOpacity': 0.99,
+    });
+    expect(clampedLow.imageOpacity, 0.05);
+    expect(clampedLow.frostOpacity, 0.75);
+    expect(clampedLow.sourceLocalImagePath, '/tmp/original.png');
+
+    final clampedHigh = AppBackgroundConfig.fromJson(const <String, dynamic>{
+      'imageOpacity': 2.5,
+    });
+    expect(clampedHigh.imageOpacity, 1.0);
+
+    await AppBackgroundService.save(
+      const AppBackgroundConfig(
+        enabled: true,
+        sourceType: AppBackgroundSourceType.local,
+        localImagePath: '/tmp/cropped.png',
+        sourceLocalImagePath: '/tmp/original.png',
+        remoteImageUrl: '',
+        imageOpacity: 0.45,
+        blurSigma: 14,
+        frostOpacity: 0.35,
+        brightness: 1,
+        focalX: 0,
+        focalY: 0,
+      ),
+    );
+    AppBackgroundService.notifier.value = AppBackgroundConfig.defaults;
+    await AppBackgroundService.load();
+
+    expect(AppBackgroundService.current.imageOpacity, closeTo(0.45, 0.0001));
+    expect(AppBackgroundService.current.frostOpacity, closeTo(0.35, 0.0001));
+    expect(
+      AppBackgroundService.current.sourceLocalImagePath,
+      '/tmp/original.png',
+    );
+  });
+
+  test('derive adapts dark theme surfaces with dark frost and imageOpacity', () {
+    const config = AppBackgroundConfig(
+      enabled: true,
+      sourceType: AppBackgroundSourceType.remote,
+      localImagePath: '',
+      remoteImageUrl: 'https://example.com/bright.jpg',
+      imageOpacity: 0.3,
+      blurSigma: 8,
+      frostOpacity: 0.25,
+      brightness: 1,
+      focalX: 0,
+      focalY: 0,
+    );
+
+    final darkThemeLowOpacity = AppBackgroundVisualProfile.derive(
+      config: config,
+      sampledImageLuminance: 0.95,
+      surfaceBrightness: Brightness.dark,
+    );
+    expect(darkThemeLowOpacity.usesLightText, isTrue);
+
+    final darkThemeFullBright = AppBackgroundVisualProfile.derive(
+      config: config.copyWith(imageOpacity: 1.0, frostOpacity: 0.0),
+      sampledImageLuminance: 0.95,
+      surfaceBrightness: Brightness.dark,
+    );
+    expect(darkThemeFullBright.usesLightText, isFalse);
+  });
 }

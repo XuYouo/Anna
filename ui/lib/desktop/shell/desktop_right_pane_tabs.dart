@@ -4,7 +4,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/workspace/workspace_fs.dart';
+import 'package:ui/desktop/workspace/workspace_search.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/glass_popup.dart';
@@ -55,7 +58,8 @@ class DesktopRightPaneTabBar extends StatefulWidget {
     required this.activeTabId,
     required this.onSelectTab,
     required this.onCloseTab,
-    required this.addOptions,
+    this.onAddTab,
+    this.addOptions = const <DesktopRightPaneAddOption>[],
     this.leading,
     this.trailingActions = const <Widget>[],
     this.onClosePane,
@@ -65,6 +69,7 @@ class DesktopRightPaneTabBar extends StatefulWidget {
   final String activeTabId;
   final ValueChanged<String> onSelectTab;
   final ValueChanged<String> onCloseTab;
+  final VoidCallback? onAddTab;
   final List<DesktopRightPaneAddOption> addOptions;
   final Widget? leading;
   final List<Widget> trailingActions;
@@ -267,7 +272,17 @@ class _DesktopRightPaneTabBarState extends State<DesktopRightPaneTabBar> {
                       ),
                     ),
                   ),
-                  if (widget.addOptions.isNotEmpty) ...[
+                  if (widget.onAddTab != null) ...[
+                    const SizedBox(width: 4),
+                    DesktopToolbarIconButton(
+                      key: const ValueKey('right-pane-add-tab'),
+                      icon: LucideIcons.plus,
+                      tooltip: '新建标签页',
+                      size: 28,
+                      iconSize: 15,
+                      onPressed: widget.onAddTab,
+                    ),
+                  ] else if (widget.addOptions.isNotEmpty) ...[
                     const SizedBox(width: 4),
                     FlClashPopupSource(
                       glass: false,
@@ -462,5 +477,554 @@ class _RightPaneTabItemState extends State<_RightPaneTabItem> {
       );
     }
     return content;
+  }
+}
+
+/// Launcher page shown inside a fresh right-pane "新标签页" tab: lets the user
+/// search workspace files or open Files, Git, Terminal, or a Side Chat.
+class DesktopRightPaneNewTab extends StatefulWidget {
+  const DesktopRightPaneNewTab({
+    super.key,
+    required this.cwd,
+    required this.onOpenFiles,
+    required this.onOpenGit,
+    required this.onOpenTerminal,
+    required this.onOpenFile,
+    this.onOpenSideChat,
+    this.existingSideChats = const <DesktopConversationRecord>[],
+    this.onSelectExistingSideChat,
+  });
+
+  final String cwd;
+  final VoidCallback onOpenFiles;
+  final VoidCallback onOpenGit;
+  final VoidCallback onOpenTerminal;
+  final ValueChanged<String> onOpenFile;
+  final VoidCallback? onOpenSideChat;
+  final List<DesktopConversationRecord> existingSideChats;
+  final ValueChanged<String>? onSelectExistingSideChat;
+
+  @override
+  State<DesktopRightPaneNewTab> createState() => _DesktopRightPaneNewTabState();
+}
+
+class _DesktopRightPaneNewTabState extends State<DesktopRightPaneNewTab> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  WorkspaceSearchController? _search;
+  bool _loadingFs = false;
+  String? _fsError;
+  int _fsToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchFocusNode.addListener(_onSearchChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopRightPaneNewTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cwd != widget.cwd) {
+      _resetSearch();
+    }
+  }
+
+  void _resetSearch() {
+    _fsToken++;
+    _search?.removeListener(_onSearchChanged);
+    _search?.dispose();
+    _search = null;
+    _loadingFs = false;
+    _fsError = null;
+    _searchController.clear();
+  }
+
+  void _onSearchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _handleQueryChanged(String value) async {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      _search?.setQuery('');
+      setState(() => _fsError = null);
+      return;
+    }
+    if (_search != null) {
+      _search!.setQuery(trimmed);
+      setState(() {});
+      return;
+    }
+    if (_loadingFs) return;
+    final token = ++_fsToken;
+    setState(() {
+      _loadingFs = true;
+      _fsError = null;
+    });
+    try {
+      final fs = await WorkspaceFs.load(widget.cwd);
+      if (!mounted || token != _fsToken) return;
+      final controller = WorkspaceSearchController(fs: fs, maxResults: 60);
+      controller.addListener(_onSearchChanged);
+      _search = controller;
+      _loadingFs = false;
+      final latest = _searchController.text.trim();
+      if (latest.isNotEmpty) controller.setQuery(latest);
+      setState(() {});
+    } catch (error) {
+      if (!mounted || token != _fsToken) return;
+      setState(() {
+        _loadingFs = false;
+        _fsError = error.toString();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _fsToken++;
+    _search?.removeListener(_onSearchChanged);
+    _search?.dispose();
+    _searchFocusNode.removeListener(_onSearchChanged);
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
+    final query = _searchController.text.trim();
+    final hasQuery = query.isNotEmpty;
+    final results = _search?.results ?? const <WorkspaceSearchResult>[];
+    final searching = _loadingFs || (_search?.searching ?? false);
+
+    final cards = <({
+      Key key,
+      IconData icon,
+      String label,
+      String? tooltip,
+      VoidCallback onTap,
+    })>[
+      (
+        key: const ValueKey('right-pane-new-tab-files'),
+        icon: LucideIcons.folderOpen,
+        label: '文件',
+        tooltip: '浏览和编辑工作区文件',
+        onTap: widget.onOpenFiles,
+      ),
+      (
+        key: const ValueKey('right-pane-new-tab-git'),
+        icon: LucideIcons.gitBranch,
+        label: 'Git',
+        tooltip: '查看更改、分支和提交树 (⇧⌘G)',
+        onTap: widget.onOpenGit,
+      ),
+      (
+        key: const ValueKey('right-pane-new-tab-terminal'),
+        icon: LucideIcons.terminal,
+        label: '终端',
+        tooltip: '打开交互式终端 (⌘J)',
+        onTap: widget.onOpenTerminal,
+      ),
+      if (widget.onOpenSideChat != null)
+        (
+          key: const ValueKey('right-pane-new-tab-side-chat'),
+          icon: LucideIcons.messagesSquare,
+          label: '侧聊',
+          tooltip: '开启临时侧聊，发送消息后才保存 (⇧⌘L)',
+          onTap: widget.onOpenSideChat!,
+        ),
+    ];
+
+    return ColoredBox(
+      key: const ValueKey('desktop-right-pane-new-tab'),
+      color: palette.pageBackground,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final topGap = hasQuery
+              ? 24.0
+              : (constraints.maxHeight * 0.22).clamp(24.0, 170.0);
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(22, topGap, 22, 28),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 468),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? palette.surfacePrimary
+                            : palette.pageBackground,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: _searchFocusNode.hasFocus
+                              ? palette.borderStrong
+                              : palette.borderSubtle,
+                          width: 1,
+                        ),
+                        boxShadow: isDark
+                            ? null
+                            : [
+                                BoxShadow(
+                                  color: palette.shadowColor.withValues(
+                                    alpha: 0.06,
+                                  ),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          Icon(
+                            LucideIcons.search,
+                            size: 16,
+                            color: palette.textTertiary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              key: const ValueKey('right-pane-new-tab-search'),
+                              controller: _searchController,
+                              focusNode: _searchFocusNode,
+                              onChanged: (value) =>
+                                  unawaited(_handleQueryChanged(value)),
+                              onSubmitted: (_) {
+                                if (results.isNotEmpty) {
+                                  widget.onOpenFile(results.first.relativePath);
+                                }
+                              },
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: palette.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                isCollapsed: true,
+                                border: InputBorder.none,
+                                hintText: '搜索工作区文件…',
+                                hintStyle: TextStyle(
+                                  fontSize: 13.5,
+                                  color: palette.textTertiary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (hasQuery)
+                            IconButton(
+                              tooltip: '清空搜索',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 24,
+                                height: 24,
+                              ),
+                              icon: Icon(
+                                LucideIcons.x,
+                                size: 14,
+                                color: palette.textTertiary,
+                              ),
+                              onPressed: () {
+                                _searchController.clear();
+                                unawaited(_handleQueryChanged(''));
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    if (hasQuery) ...[
+                      if (searching && results.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 20),
+                          child: Center(
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      else if (_fsError != null)
+                        Text(
+                          _fsError!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        )
+                      else if (results.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: Text(
+                              '未找到匹配的文件',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: palette.surfaceSecondary.withValues(
+                              alpha: isDark ? 0.65 : 0.7,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: palette.borderSubtle,
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final result in results.take(15))
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      widget.onOpenFile(result.relativePath),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          LucideIcons.fileText,
+                                          size: 14.5,
+                                          color: palette.textSecondary,
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Expanded(
+                                          child: Text.rich(
+                                            TextSpan(
+                                              children: [
+                                                TextSpan(
+                                                  text: result.name,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: palette.textPrimary,
+                                                  ),
+                                                ),
+                                                if (result.directory.isNotEmpty)
+                                                  TextSpan(
+                                                    text:
+                                                        '  ${result.directory}',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color:
+                                                          palette.textTertiary,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ] else ...[
+                      Padding(
+                        padding: const EdgeInsets.only(left: 2, bottom: 12),
+                        child: Text(
+                          '打开',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                      LayoutBuilder(
+                        builder: (context, cardBox) {
+                          const spacing = 10.0;
+                          final cols = cardBox.maxWidth >= 380
+                              ? cards.length.clamp(1, 4)
+                              : 2;
+                          final tileWidth =
+                              (cardBox.maxWidth - spacing * (cols - 1)) / cols;
+                          return Wrap(
+                            spacing: spacing,
+                            runSpacing: spacing,
+                            children: [
+                              for (final card in cards)
+                                SizedBox(
+                                  width: tileWidth,
+                                  height: 92,
+                                  child: _NewTabActionCard(
+                                    key: card.key,
+                                    icon: card.icon,
+                                    label: card.label,
+                                    tooltip: card.tooltip,
+                                    onTap: card.onTap,
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                      if (widget.existingSideChats.isNotEmpty &&
+                          widget.onSelectExistingSideChat != null) ...[
+                        const SizedBox(height: 24),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 2, bottom: 10),
+                          child: Text(
+                            '已有侧聊',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final side in widget.existingSideChats)
+                              ActionChip(
+                                avatar: Icon(
+                                  LucideIcons.messagesSquare,
+                                  size: 13.5,
+                                  color: palette.textSecondary,
+                                ),
+                                label: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 180,
+                                  ),
+                                  child: Text(
+                                    side.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: palette.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                backgroundColor: palette.surfaceSecondary,
+                                side: BorderSide(
+                                  color: palette.borderSubtle,
+                                  width: 0.7,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                onPressed: () =>
+                                    widget.onSelectExistingSideChat!(side.id),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _NewTabActionCard extends StatefulWidget {
+  const _NewTabActionCard({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final String label;
+  final String? tooltip;
+  final VoidCallback onTap;
+
+  @override
+  State<_NewTabActionCard> createState() => _NewTabActionCardState();
+}
+
+class _NewTabActionCardState extends State<_NewTabActionCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
+    final bg = _hovered
+        ? (isDark ? palette.surfaceElevated : const Color(0xFFEBEBEF))
+        : palette.surfaceSecondary;
+    final border = _hovered
+        ? palette.borderStrong.withValues(alpha: isDark ? 0.8 : 0.7)
+        : palette.borderSubtle.withValues(alpha: isDark ? 0.45 : 0.55);
+
+    Widget tile = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 120),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: border, width: 0.8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(
+                widget.icon,
+                size: 18,
+                color: palette.textPrimary.withValues(alpha: 0.85),
+              ),
+              Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: palette.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+      tile = Tooltip(
+        message: widget.tooltip!,
+        waitDuration: const Duration(milliseconds: 500),
+        child: tile,
+      );
+    }
+    return tile;
   }
 }

@@ -321,8 +321,13 @@ extension DesktopThreads on DesktopWorkbenchController {
     final inheritedConfig = sameModel
         ? parent.thread.config
         : _withoutModelOptions(parent.presetId, parent.thread.config);
+    final targetCwd = cwd ?? parent.cwd;
+    final canInheritParentPolicy =
+        (kind == DesktopThreadKind.side || kind == DesktopThreadKind.fork) &&
+        targetCwd == parent.cwd &&
+        providerFor(childPreset.id)?.tools != false;
     final child = await createConversation(
-      cwd: cwd ?? parent.cwd,
+      cwd: targetCwd,
       preset: childPreset,
       title: title ?? '$label · ${parent.title}',
       select: reveal && kind == DesktopThreadKind.fork,
@@ -332,6 +337,8 @@ extension DesktopThreads on DesktopWorkbenchController {
               childPolicy != null &&
               childPolicy.index <= parent.permissionPolicy.index
           ? childPolicy
+          : canInheritParentPolicy
+          ? parent.permissionPolicy
           : DesktopPermissionPolicy.ask,
       modelId:
           model ?? (parent.presetId == childPreset.id ? parent.modelId : null),

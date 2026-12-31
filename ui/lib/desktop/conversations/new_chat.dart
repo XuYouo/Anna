@@ -27,7 +27,7 @@ extension DesktopNewChat on DesktopWorkbenchController {
     _newChatCwd = null;
     _newChatModeId = null;
     _newChatBranch = null;
-    _newChatPermission = DesktopPermissionPolicy.ask;
+    _newChatPermission = _effectiveDefaultPermission(defaultPresetId);
   }
 
   void setNewChatPermission(DesktopPermissionPolicy policy) {
@@ -36,6 +36,8 @@ extension DesktopNewChat on DesktopWorkbenchController {
       return;
     }
     _newChatPermission = policy;
+    defaultPermissionPolicy = policy;
+    _persistPreferences();
     _changed();
   }
 
@@ -84,8 +86,8 @@ extension DesktopNewChat on DesktopWorkbenchController {
     _newChatCwd = target;
     _newChatBranch = branch;
     _newChatModeId = modeId;
-    _newChatPermission = DesktopPermissionPolicy.ask;
     if (preset != null) defaultPresetId = preset.id;
+    _newChatPermission = _effectiveDefaultPermission(defaultPresetId);
     _persistPreferences();
     _changed();
   }

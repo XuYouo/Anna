@@ -268,7 +268,7 @@ void main() {
 
       controller.beginNewChat(cwd: project.path);
       expect(controller.draftFor(controller.newChatDraftKey), '项目里的未发草稿');
-      expect(controller.newChatPermission, DesktopPermissionPolicy.ask);
+      expect(controller.newChatPermission, DesktopPermissionPolicy.edits);
       await controller.selectModelForChat(profile.preset, 'test-a');
       final inProject = await sendFirst('项目消息');
       expect(controller.recordById(inProject)!.cwd, project.path);

@@ -1372,11 +1372,15 @@ void main() {
     runtime.finishTurn(id, assistantText: '验证成功');
     runtime.autoRespond = true;
     await settle();
-    await tap(key('side-chat'));
-    final side = c.sideConversation!.id;
+    await tap(key('chat-app-bar-workspace-button'));
+    await tap(key('right-pane-new-tab-side-chat'));
+    // Unsent side chat is not persisted yet.
+    expect(c.sideConversation, isNull);
+    expect(c.conversations, hasLength(1));
     expect(key('desktop-composer-field'), findsNWidgets(2));
     await enter(key('desktop-composer-field').last, '补充说明');
     await tap(key('desktop-send-button').last);
+    final side = c.sideConversation!.id;
     expect(runtime.sentPrompts.last.$1, side);
     expect(runtime.sentPrompts.last.$2, contains('验证成功'));
     expect(runtime.sentPrompts.last.$2, contains('补充说明'));
@@ -1465,8 +1469,20 @@ void main() {
     );
     commands.actions['侧聊']!('可引用');
     await settle();
+    // Pending side chat pre-fills the quote without persisting a record yet.
+    expect(c.sideConversation, isNull);
+    expect(c.conversations, hasLength(1));
+    expect(
+      tester
+          .widget<TextField>(key('desktop-composer-field').last)
+          .controller!
+          .text,
+      '> 可引用\n\n',
+    );
+    expect(c.draftFor(id), parentDraft);
+    // Sending materializes the side chat, adds it to RelatedThreadBar and search.
+    await tap(key('desktop-send-button').last);
     final side = c.sideConversation!;
-    expect(c.draftFor(side.id), '> 可引用\n\n');
     expect(c.draftFor(id), parentDraft);
     expect(key('sidebar-conv-${side.id}'), findsNothing);
     expect(key('related-${side.id}'), findsOneWidget);
@@ -1485,7 +1501,7 @@ void main() {
     final fork = c.selectedConversation!;
     expect(fork.thread.parentId, id);
     expect(fork.thread.pendingContext, contains('这是一条可引用的回复'));
-    expect(runtime.sentPrompts, hasLength(1));
+    expect(runtime.sentPrompts, hasLength(2));
     expect(c.draftFor(id), parentDraft);
     await mouse.removePointer();
     await close();
@@ -1863,7 +1879,11 @@ void main() {
   workbenchTest('侧聊连接出错时，小窗口内保留恢复入口', (tester) async {
     await boot(tester);
     runtime.openFailureForCwd = cwd.path;
-    await tap(key('side-chat'));
+    await tap(key('chat-app-bar-workspace-button'));
+    await tap(key('right-pane-new-tab-side-chat'));
+    expect(c.sideConversation, isNull);
+    await enter(key('desktop-composer-field').last, '触发连接检查');
+    await tap(key('desktop-send-button').last);
     expect(c.sideConversation, isNotNull);
     expect(key('retry-open-button'), findsOneWidget);
     tester.view.physicalSize = const Size(960, 640);

@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
+import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:xterm/xterm.dart';
 
@@ -254,87 +255,235 @@ class _DesktopTerminalPaneState extends State<DesktopTerminalPane> {
           ),
         );
       }
-      return Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final (index, session) in tabs.indexed)
-                        TextButton(
-                          onPressed: () => widget.pool.select(cwd, index),
-                          child: Text(
-                            '终端 ${index + 1}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: active == session
-                                  ? context.omniPalette.accentPrimary
-                                  : context.omniPalette.textSecondary,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+      final palette = context.omniPalette;
+      return ColoredBox(
+        color: palette.pageBackground,
+        child: Column(
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: palette.pageBackground,
+                border: Border(
+                  bottom: BorderSide(color: palette.borderSubtle, width: 1),
                 ),
               ),
-              DesktopToolbarIconButton(
-                icon: LucideIcons.plus,
-                tooltip: '新终端',
-                onPressed: _open,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final (index, session) in tabs.indexed)
+                            TextButton(
+                              onPressed: () => widget.pool.select(cwd, index),
+                              child: Text(
+                                '终端 ${index + 1}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: active == session
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: active == session
+                                      ? palette.textPrimary
+                                      : palette.textSecondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  DesktopToolbarIconButton(
+                    icon: LucideIcons.plus,
+                    tooltip: '新终端',
+                    onPressed: _open,
+                  ),
+                  DesktopToolbarIconButton(
+                    icon: LucideIcons.trash2,
+                    tooltip: '结束终端',
+                    onPressed: () async {
+                      if (active.running &&
+                          !await confirmWorkbenchAction(
+                            context,
+                            title: '结束终端？',
+                            message: '将关闭当前 shell 和其中运行的前台进程。',
+                            action: '结束',
+                            destructive: true,
+                          )) {
+                        return;
+                      }
+                      if (mounted) {
+                        _userClosedAll = tabs.length <= 1;
+                        widget.pool.close(active);
+                      }
+                    },
+                  ),
+                ],
               ),
-              DesktopToolbarIconButton(
-                icon: LucideIcons.trash2,
-                tooltip: '结束终端',
-                onPressed: () async {
-                  if (active.running &&
-                      !await confirmWorkbenchAction(
-                        context,
-                        title: '结束终端？',
-                        message: '将关闭当前 shell 和其中运行的前台进程。',
-                        action: '结束',
-                        destructive: true,
-                      )) {
-                    return;
-                  }
-                  if (mounted) {
-                    _userClosedAll = tabs.length <= 1;
-                    widget.pool.close(active);
-                  }
-                },
+            ),
+            Expanded(
+              child: DesktopTerminalView(
+                key: ObjectKey(active),
+                session: active,
               ),
-            ],
-          ),
-          Expanded(
-            child: DesktopTerminalView(key: ObjectKey(active), session: active),
-          ),
-        ],
+            ),
+          ],
+        ),
       );
     },
   );
 }
 
+/// Builds a terminal color theme derived from the current app palette and
+/// brightness so the terminal surface and ANSI colors stay legible in both
+/// light and dark themes.
+TerminalTheme desktopTerminalThemeFor(
+  OmniThemePalette palette,
+  Brightness brightness,
+) {
+  if (brightness == Brightness.dark) {
+    return TerminalTheme(
+      cursor: palette.brandPrimary,
+      selection: palette.brandPrimary.withValues(alpha: 0.32),
+      foreground: palette.textPrimary,
+      background: palette.pageBackground,
+      black: const Color(0xFF2B2B2B),
+      red: const Color(0xFFFF6B6B),
+      green: const Color(0xFF7EE2A8),
+      yellow: const Color(0xFFE5C07B),
+      blue: const Color(0xFF6EA6FF),
+      magenta: const Color(0xFFD2A8FF),
+      cyan: const Color(0xFF56D4DD),
+      white: const Color(0xFFD8D8D8),
+      brightBlack: const Color(0xFF7A7A7A),
+      brightRed: const Color(0xFFFF8F8F),
+      brightGreen: const Color(0xFF9BEEC0),
+      brightYellow: const Color(0xFFF3D599),
+      brightBlue: const Color(0xFF95BEFF),
+      brightMagenta: const Color(0xFFE4C9FF),
+      brightCyan: const Color(0xFF83E4EB),
+      brightWhite: const Color(0xFFFFFFFF),
+      searchHitBackground: const Color(0x66E5C07B),
+      searchHitBackgroundCurrent: const Color(0xB3E5A93C),
+      searchHitForeground: palette.pageBackground,
+    );
+  }
+  return TerminalTheme(
+    cursor: palette.brandPrimary,
+    selection: palette.brandPrimary.withValues(alpha: 0.22),
+    foreground: palette.textPrimary,
+    background: palette.pageBackground,
+    black: const Color(0xFF24292F),
+    red: const Color(0xFFCF222E),
+    green: const Color(0xFF116329),
+    yellow: const Color(0xFF9A6700),
+    blue: const Color(0xFF0969DA),
+    magenta: const Color(0xFF8250DF),
+    cyan: const Color(0xFF1B7C83),
+    white: const Color(0xFF6E7781),
+    brightBlack: const Color(0xFF57606A),
+    brightRed: const Color(0xFFA40E26),
+    brightGreen: const Color(0xFF1A7F37),
+    brightYellow: const Color(0xFF7D4E00),
+    brightBlue: const Color(0xFF218BFF),
+    brightMagenta: const Color(0xFFA475F9),
+    brightCyan: const Color(0xFF3192AA),
+    brightWhite: const Color(0xFF8C959F),
+    searchHitBackground: const Color(0x66FFE066),
+    searchHitBackgroundCurrent: const Color(0xAAFF9F1C),
+    searchHitForeground: palette.textPrimary,
+  );
+}
+
+TerminalTheme desktopTerminalTheme(BuildContext context) =>
+    desktopTerminalThemeFor(context.omniPalette, Theme.of(context).brightness);
+
 class DesktopTerminalView extends StatelessWidget {
-  const DesktopTerminalView({super.key, required this.session});
+  const DesktopTerminalView({
+    super.key,
+    required this.session,
+    this.framed = false,
+  });
+
   final DesktopTerminalSession session;
+  final bool framed;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
-    builder: (context, _) => Padding(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: TerminalView(
-          session.terminal,
-          readOnly: !session.running,
-          autofocus: true,
-          padding: const EdgeInsets.all(8),
-          textStyle: const TerminalStyle(fontSize: 12.5, fontFamily: 'Menlo'),
+    builder: (context, _) {
+      final palette = context.omniPalette;
+      final brightness = Theme.of(context).brightness;
+      final terminalTheme = desktopTerminalThemeFor(palette, brightness);
+      final terminalWidget = TerminalView(
+        session.terminal,
+        theme: terminalTheme,
+        readOnly: !session.running,
+        autofocus: true,
+        keyboardAppearance: brightness,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        textStyle: const TerminalStyle(
+          fontSize: 12.5,
+          height: 1.38,
+          fontFamily: 'Menlo',
+          fontFamilyFallback: ['SF Mono', 'Monaco', 'PingFang SC', 'monospace'],
         ),
-      ),
-    ),
+      );
+      final body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: terminalWidget),
+          if (!session.running && session.exitCode != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: palette.surfaceSecondary,
+                border: Border(
+                  top: BorderSide(color: palette.borderSubtle, width: 1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    session.exitCode == 0
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.circleAlert,
+                    size: 13,
+                    color: session.exitCode == 0
+                        ? palette.textSecondary
+                        : Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '终端进程已退出（退出码 ${session.exitCode}）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+      if (!framed) {
+        return ColoredBox(color: terminalTheme.background, child: body);
+      }
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: terminalTheme.background,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: palette.borderSubtle, width: 1),
+        ),
+        child: ClipRRect(borderRadius: BorderRadius.circular(9.5), child: body),
+      );
+    },
   );
 }
 
@@ -357,7 +506,7 @@ Future<bool> showAgentLogin(
         title: '登录 · ${File(command.first).uri.pathSegments.last}',
         subtitle: '按终端提示完成登录，关闭窗口后会结束当前登录进程。',
         height: 480,
-        child: DesktopTerminalView(session: session),
+        child: DesktopTerminalView(session: session, framed: true),
       ),
       width: 800,
     );

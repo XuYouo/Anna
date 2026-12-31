@@ -5,6 +5,7 @@ import 'package:ui/widgets/omni_segmented_slider.dart';
 import 'package:ui/widgets/settings_ui.dart';
 
 import 'workspace_git.dart';
+import 'workspace_git_graph.dart';
 import 'workspace_review_view.dart';
 
 import 'package:ui/desktop/shell/desktop_detail.dart';
@@ -59,10 +60,12 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
   List<WorkspaceBranch> _branches = [];
   List<WorkspaceWorktree> _worktrees = [];
   List<String> _remotes = [];
-  List<WorkspaceRevision> _revisions = [];
+  List<WorkspaceGraphCommit> _graphCommits = [];
+  bool _hasMoreGraph = false;
   List<WorkspaceRevision> _stashes = [];
-  int _page = 0;
+  int _graphLimit = _pageSize;
   WorkspaceComparison? _comparison;
+  String? _comparisonInitialPath;
   static const _pageSize = 50;
 
   @override
@@ -83,12 +86,17 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
     _worktrees = trees;
     _remotes = remotes;
     if (_section == _Section.history) {
-      _revisions = status.noCommitsYet
-          ? []
-          : await git.revisions(
-              offset: _page * _pageSize,
-              limit: _pageSize + 1,
-            );
+      if (status.noCommitsYet) {
+        _graphCommits = [];
+        _hasMoreGraph = false;
+      } else {
+        final raw = await git.commitGraph(
+          allBranches: true,
+          limit: _graphLimit + 1,
+        );
+        _hasMoreGraph = raw.length > _graphLimit;
+        _graphCommits = raw.take(_graphLimit).toList(growable: false);
+      }
     } else if (_section == _Section.stashes) {
       _stashes = await git.revisions(stash: true);
     }
@@ -135,15 +143,20 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
     }
   }
 
-  Future<void> _create({required bool tree, WorkspaceBranch? from}) async {
+  Future<void> _create({
+    required bool tree,
+    WorkspaceBranch? from,
+    String? baseCommit,
+    String? baseLabel,
+  }) async {
     final name = await editWorkbenchText(
       context,
       title: tree ? '新建工作树' : '新建并切换分支',
-      hint: '新分支名称 · 基于 ${from?.name ?? _status?.branch ?? 'HEAD'}',
+      hint: '新分支名称 · 基于 ${baseLabel ?? from?.name ?? _status?.branch ?? 'HEAD'}',
       action: '创建',
     );
     if (name == null || name.isEmpty || !mounted) return;
-    final base = from?.commit ?? 'HEAD';
+    final base = baseCommit ?? from?.commit ?? 'HEAD';
     if (!tree) {
       await _run(
         action: () => git.createBranch(name, base: base),
@@ -324,10 +337,14 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
     );
   }
 
-  Future<void> _showCommit(WorkspaceRevision revision) async {
+  Future<void> _showCommit(
+    WorkspaceRevision revision, {
+    String? initialPath,
+  }) async {
     await _run(
       action: () async {
         _comparison = await git.compareCommit(revision);
+        _comparisonInitialPath = initialPath;
       },
     );
   }
@@ -336,6 +353,7 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
     await _run(
       action: () async {
         _comparison = await git.compareTo(branch);
+        _comparisonInitialPath = null;
       },
     );
   }
@@ -493,53 +511,50 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
           if (_remotes.isEmpty) _hint('尚未配置远端。添加后可获取分支或推送当前分支。'),
         ];
       case _Section.history:
-      case _Section.stashes:
-        final stash = _section == _Section.stashes;
-        final rows = stash ? _stashes : _revisions;
         return [
-          if (stash && status.entries.isNotEmpty && !status.noCommitsYet)
+          WorkspaceCommitGraphView(
+            git: git,
+            commits: _graphCommits,
+            uncommittedCount: status.entries.length,
+            hasMore: _hasMoreGraph,
+            onLoadMore: () {
+              _graphLimit += _pageSize;
+              _run();
+            },
+            onInspectCommit: (commit) => _showCommit(commit.toRevision()),
+            onOpenCommitFile: (comparison, path) => setState(() {
+              _comparison = comparison;
+              _comparisonInitialPath = path;
+            }),
+            onCreateBranchFromCommit: (commit) => _create(
+              tree: false,
+              baseCommit: commit.id,
+              baseLabel: commit.shortId,
+            ),
+          ),
+        ];
+      case _Section.stashes:
+        final rows = _stashes;
+        return [
+          if (status.entries.isNotEmpty && !status.noCommitsYet)
             _action(
               LucideIcons.archive,
               '储藏当前改动',
               _saveStash,
               detail: '包含已暂存、未暂存和未跟踪文件',
             ),
-          if (rows.isEmpty) _hint(stash ? '没有储藏记录' : '没有提交记录'),
-          for (final r in rows.take(stash ? rows.length : _pageSize))
+          if (rows.isEmpty) _hint('没有储藏记录'),
+          for (final r in rows)
             _action(
-              stash ? LucideIcons.archive : LucideIcons.gitCommitHorizontal,
+              LucideIcons.archive,
               r.subject,
               () => _showCommit(r),
               detail: '${r.label} · ${r.author} · ${r.when}',
-              trailing: stash
-                  ? _icon(
-                      LucideIcons.archiveRestore,
-                      '应用并保留储藏',
-                      () => _applyStash(r),
-                    )
-                  : null,
-            ),
-          if (!stash && (_page != 0 || rows.length > _pageSize))
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_page > 0)
-                  TextButton(
-                    onPressed: () {
-                      _page--;
-                      _run();
-                    },
-                    child: const Text('较新提交'),
-                  ),
-                if (rows.length > _pageSize)
-                  TextButton(
-                    onPressed: () {
-                      _page++;
-                      _run();
-                    },
-                    child: const Text('更早提交'),
-                  ),
-              ],
+              trailing: _icon(
+                LucideIcons.archiveRestore,
+                '应用并保留储藏',
+                () => _applyStash(r),
+              ),
             ),
         ];
     }
@@ -550,11 +565,17 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
     final status = _status;
     final comparison = _comparison;
     if (comparison != null) {
-      return WorkspaceReviewView(
-        git: git,
-        comparison: comparison,
-        onBack: () => setState(() => _comparison = null),
-        onComment: widget.onComment,
+      return Scaffold(
+        body: WorkspaceReviewView(
+          git: git,
+          comparison: comparison,
+          initialPath: _comparisonInitialPath,
+          onBack: () => setState(() {
+            _comparison = null;
+            _comparisonInitialPath = null;
+          }),
+          onComment: widget.onComment,
+        ),
       );
     }
     return Scaffold(
@@ -590,7 +611,7 @@ class _WorkspaceRepositoryPageState extends State<WorkspaceRepositoryPage> {
                 onChanged: (next) {
                   setState(() {
                     _section = next;
-                    _page = 0;
+                    _graphLimit = _pageSize;
                   });
                   _run();
                 },

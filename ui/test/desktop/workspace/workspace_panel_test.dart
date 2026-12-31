@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
 
+import 'temp_workspace.dart';
+
 /// WorkspacePanel 组件测试。
 ///
 /// 重要:testWidgets 运行在 FakeAsync zone 里,**不能用真实异步 IO**
@@ -211,5 +213,83 @@ void main() {
     await pumpPanel(tester, cwd: dirB.path);
     expect(find.text('b_only.txt'), findsOneWidget);
     expect(find.text('a_only.txt'), findsNothing);
+  });
+
+  testWidgets('Git 标签页:同屏展示更改、分支与提交树，支持展开提交查看文件差异且窄宽无溢出', (
+    tester,
+  ) async {
+    final gitBin = await tester.runAsync(resolveGitBinary);
+    if (gitBin == null) return;
+    final dir = createTempSync('omni_ws_panel_git_vscode_');
+    final env = {
+      ...isolatedGitEnv('/dev/null'),
+      'GIT_AUTHOR_NAME': 'Omni',
+      'GIT_AUTHOR_EMAIL': 'test@example.org',
+      'GIT_COMMITTER_NAME': 'Omni',
+      'GIT_COMMITTER_EMAIL': 'test@example.org',
+    };
+    void runGit(List<String> args) {
+      final r = Process.runSync(
+        gitBin,
+        args,
+        workingDirectory: dir.path,
+        environment: env,
+      );
+      if (r.exitCode != 0) fail('git ${args.join(' ')} failed: ${r.stderr}');
+    }
+
+    runGit(['init', '-q', '-b', 'main']);
+    File('${dir.path}/app.dart').writeAsStringSync('void main() {}\n');
+    runGit(['add', 'app.dart']);
+    runGit(['commit', '-m', 'Initial commit']);
+    runGit(['switch', '-c', 'feat/git-graph']);
+    File('${dir.path}/graph.dart').writeAsStringSync('class Graph {}\n');
+    runGit(['add', 'graph.dart']);
+    runGit(['commit', '-m', 'Add graph feature']);
+    // Unstaged + staged changes simultaneously.
+    File('${dir.path}/app.dart').writeAsStringSync('void main() { print(1); }\n');
+    File('${dir.path}/staged.txt').writeAsStringSync('ready\n');
+    runGit(['add', 'staged.txt']);
+
+    await pumpPanel(tester, cwd: dir.path, embedded: true, width: 320);
+
+    await tester.tap(find.text('Git'));
+    await pumpUntil(tester, find.byKey(const ValueKey('git-section-graph')));
+
+    expect(find.byKey(const ValueKey('git-section-staged')), findsOneWidget);
+    expect(find.byKey(const ValueKey('git-section-changes')), findsOneWidget);
+    expect(find.byKey(const ValueKey('git-section-branches')), findsOneWidget);
+    expect(find.byKey(const ValueKey('git-section-graph')), findsOneWidget);
+    expect(find.text('main'), findsWidgets);
+    expect(find.text('feat/git-graph'), findsWidgets);
+    expect(find.text('Add graph feature'), findsWidgets);
+    expect(find.text('Initial commit'), findsWidgets);
+
+    // Expand commit in tree to inspect its changed files and open inline diff.
+    final graphCommit = find.descendant(
+      of: find.byType(WorkspaceCommitGraphView),
+      matching: find.text('Add graph feature'),
+    );
+    expect(graphCommit, findsOneWidget);
+    await tester.ensureVisible(graphCommit);
+    await tester.pump();
+    await tester.tap(graphCommit);
+    await pumpUntil(tester, find.text('变更的文件 (1)'));
+    expect(find.text('变更的文件 (1)'), findsOneWidget);
+
+    final commitFile = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key as ValueKey<String>).value.startsWith('git-graph-details-'),
+      ),
+      matching: find.textContaining('graph.dart'),
+    );
+    await tester.ensureVisible(commitFile);
+    await tester.pump();
+    await tester.tap(commitFile);
+    await pumpUntil(tester, find.textContaining('+class Graph {}'));
+    expect(find.textContaining('+class Graph {}'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

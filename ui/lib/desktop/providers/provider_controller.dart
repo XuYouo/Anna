@@ -204,7 +204,11 @@ extension DesktopProviders on DesktopWorkbenchController {
       if (old != null &&
           old.tools != profile.tools &&
           record.permissionPolicy != DesktopPermissionPolicy.ask) {
-        setPermissionPolicy(record.id, DesktopPermissionPolicy.ask);
+        setPermissionPolicy(
+          record.id,
+          DesktopPermissionPolicy.ask,
+          remember: false,
+        );
       }
       if (routeChanged || missingModel) {
         final history = messagesFor(record.id);
@@ -592,7 +596,11 @@ extension DesktopProviders on DesktopWorkbenchController {
     return next?.isReady == true && openErrors[id] == null;
   }
 
-  void setPermissionPolicy(String id, DesktopPermissionPolicy policy) {
+  void setPermissionPolicy(
+    String id,
+    DesktopPermissionPolicy policy, {
+    bool remember = true,
+  }) {
     final record = recordById(id);
     if (record == null) return;
     if (record.thread.linked && policy != DesktopPermissionPolicy.ask) {
@@ -607,7 +615,15 @@ extension DesktopProviders on DesktopWorkbenchController {
       }
     }
     _updateRecord(id, (r) => r.copyWith(permissionPolicy: policy));
-    runtime.lookup(id)?.permissionPolicy = recordById(id)!.permissionPolicy;
+    final updated = recordById(id)!.permissionPolicy;
+    runtime.lookup(id)?.permissionPolicy = updated;
+    if (remember &&
+        record.thread.kind != DesktopThreadKind.delegated &&
+        !record.thread.linked &&
+        providerFor(record.presetId)?.tools != false) {
+      defaultPermissionPolicy = updated;
+      _persistPreferences();
+    }
     _persistConversations();
     _changed();
   }

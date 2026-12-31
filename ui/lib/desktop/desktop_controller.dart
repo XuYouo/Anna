@@ -195,6 +195,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
   ThemeMode themeMode = ThemeMode.system;
   bool sidebarCollapsed = false;
+  bool sidebarTranslucent = false;
   bool workspacePanelOpen = false;
   double workspacePanelWidth = 420;
   double chatFontSize = DesktopPreferences.defaultChatFontSize;
@@ -206,6 +207,12 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool openRelatedInMain = false;
   bool recordTurnChanges = true;
   String defaultPresetId = '';
+  DesktopPermissionPolicy defaultPermissionPolicy = DesktopPermissionPolicy.ask;
+
+  DesktopPermissionPolicy _effectiveDefaultPermission(String presetId) =>
+      providerFor(presetId)?.tools == false
+      ? DesktopPermissionPolicy.ask
+      : defaultPermissionPolicy;
 
   List<DesktopProjectGroup> _projects = const <DesktopProjectGroup>[];
   List<DesktopProjectGroup> get projects => List.unmodifiable(_projects);
@@ -358,6 +365,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       _ => ThemeMode.system,
     };
     sidebarCollapsed = prefs.sidebarCollapsed;
+    sidebarTranslucent = prefs.sidebarTranslucent;
     workspacePanelOpen = prefs.workspacePanelOpen;
     workspacePanelWidth = prefs.workspacePanelWidth.clamp(370.0, 520.0);
     chatFontSize = prefs.chatFontSize
@@ -378,6 +386,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     preferSteer = prefs.preferSteer;
     openRelatedInMain = prefs.openRelatedInMain;
     recordTurnChanges = prefs.recordTurnChanges;
+    defaultPermissionPolicy = prefs.defaultPermissionPolicy;
     final savedDefaultPresetId = prefs.defaultPresetId.trim();
     _cliProbeResults
       ..clear()
@@ -393,6 +402,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
           _pickBestInstalledPreset()?.id ??
           (effectivePresets.isNotEmpty ? effectivePresets.first.id : '');
     }
+    _newChatPermission = _effectiveDefaultPermission(defaultPresetId);
 
     await Future.wait<void>(<Future<void>>[
       for (final conversation in _conversations)
@@ -496,6 +506,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
         ThemeMode.system => 'system',
       },
       sidebarCollapsed: sidebarCollapsed,
+      sidebarTranslucent: sidebarTranslucent,
       workspacePanelOpen: workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth,
       chatFontSize: chatFontSize,
@@ -503,6 +514,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       selectedConversationId: selectedConversationId,
       newChatProject: selectedConversationId == null ? _newChatCwd ?? '' : null,
       defaultPresetId: defaultPresetId,
+      defaultPermissionPolicy: defaultPermissionPolicy,
       sendWithEnter: sendWithEnter,
       composerMarkdown: composerMarkdown,
       generateApiTitles: generateApiTitles,
@@ -601,9 +613,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
   void setDefaultPreset(String presetId) {
     if (defaultPresetId != presetId) {
       _newChatModeId = null;
-      _newChatPermission = DesktopPermissionPolicy.ask;
+      _newChatPermission = _effectiveDefaultPermission(presetId);
     }
     defaultPresetId = presetId;
+    _persistPreferences();
+    notifyListeners();
+  }
+
+  void setDefaultPermissionPolicy(DesktopPermissionPolicy policy) {
+    defaultPermissionPolicy = policy;
+    if (selectedConversationId == null) {
+      _newChatPermission = _effectiveDefaultPermission(defaultPresetId);
+    }
     _persistPreferences();
     notifyListeners();
   }
@@ -994,6 +1015,13 @@ class DesktopWorkbenchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setSidebarTranslucent(bool value) {
+    if (sidebarTranslucent == value) return;
+    sidebarTranslucent = value;
+    _persistPreferences();
+    notifyListeners();
+  }
+
   void toggleWorkspacePanel() {
     workspacePanelOpen = !workspacePanelOpen;
     _persistPreferences();
@@ -1154,7 +1182,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     String? modelId,
     String? modeId,
     String? nativeSessionId,
-    DesktopPermissionPolicy permissionPolicy = DesktopPermissionPolicy.ask,
+    DesktopPermissionPolicy? permissionPolicy,
   }) async {
     final requested = normalizeDesktopPath(cwd ?? '');
     final projectless = requested.isEmpty || _isScratchPath(requested);
@@ -1171,6 +1199,16 @@ class DesktopWorkbenchController extends ChangeNotifier {
         (effectivePresets.isEmpty
             ? kDefaultAgentCliPresets.first
             : effectivePresets.first);
+    final resolvedPermission =
+        providerFor(chosenPreset.id)?.tools == false
+        ? DesktopPermissionPolicy.ask
+        : permissionPolicy ??
+              (nativeSessionId == null &&
+                      thread.kind == DesktopThreadKind.main &&
+                      !thread.linked &&
+                      thread.taskId == null
+                  ? _effectiveDefaultPermission(chosenPreset.id)
+                  : DesktopPermissionPolicy.ask);
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final id = _generateConversationId();
@@ -1202,7 +1240,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
           providerFor(chosenPreset.id)?.models.first,
       modeId: providerFor(chosenPreset.id) != null ? 'on-request' : modeId,
       sessionId: nativeSessionId,
-      permissionPolicy: permissionPolicy,
+      permissionPolicy: resolvedPermission,
       executable: chosenPreset.executable,
       args: List<String>.unmodifiable(chosenPreset.args),
       createdAt: now,
@@ -2206,14 +2244,18 @@ class DesktopWorkbenchController extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  Future<void> pickAndAddAttachments(String conversationId) async {
-    if (!_ownsComposer(conversationId)) return;
+  Future<List<DesktopAttachment>> pickAttachments() async {
     try {
-      final picked = await _pickFiles();
-      addAttachmentList(conversationId, picked);
+      return await _pickFiles();
     } catch (error) {
       onNotice?.call('添加附件失败：${_cleanErrorMessage(error)}');
+      return const <DesktopAttachment>[];
     }
+  }
+
+  Future<void> pickAndAddAttachments(String conversationId) async {
+    if (!_ownsComposer(conversationId)) return;
+    addAttachmentList(conversationId, await pickAttachments());
   }
 
   void addAttachmentList(String conversationId, List<DesktopAttachment> items) {

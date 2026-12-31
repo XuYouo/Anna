@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/conversations/thread_controls.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/providers/provider_page.dart';
+import 'package:ui/desktop/shell/desktop_background_settings.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/desktop/shell/desktop_navigation.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
@@ -13,6 +17,7 @@ import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/features/home/pages/settings/app_icon_setting.dart';
 import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
 import 'package:ui/features/home/widgets/home_quick_prompt_icon.dart';
+import 'package:ui/services/app_background_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
@@ -27,12 +32,12 @@ enum DesktopSettingsSection {
   general(
     '通用',
     LucideIcons.slidersHorizontal,
-    '发送 默认 输入 回车 Markdown 实时渲染 富文本 会话标题 自动命名 Git 改动 文件历史 后台 定时',
+    '发送 默认 权限 审批 逐次确认 自动批准 输入 回车 Markdown 实时渲染 富文本 会话标题 自动命名 Git 改动 文件历史 后台 定时',
   ),
   appearance(
     '外观',
     LucideIcons.palette,
-    '外观 主题 浅色 深色 跟随系统 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 字体 大小 字号 聊天 宽度 内容 排版 输入框',
+    '外观 主题 浅色 深色 跟随系统 应用图标 Dock Anna 墨影 蓝橙 山茶 白墨 薄荷 夜紫 背景 壁纸 图片 裁剪 透明度 磨砂 模糊 毛玻璃 侧栏 透明 macOS 字体 大小 字号 聊天 宽度 内容 排版 输入框',
   ),
   phrases('快捷短语', LucideIcons.textQuote, '首页 问候语 指令 提示词 固定 prompt'),
   shortcuts('键盘快捷键', LucideIcons.keyboard, '按键 快捷操作 keyboard'),
@@ -90,6 +95,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   final _search = FocusNode();
   final _providers = GlobalKey<DesktopProvidersPageState>();
   final _phrases = GlobalKey<_QuickPhrasesState>();
+  final Object _sidebarChromeOwner = Object();
   late String? _selectedAgent = widget.initialPresetId;
   bool _registry = false;
   bool _leaving = false;
@@ -107,6 +113,11 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   @override
   void dispose() {
+    unawaited(
+      DesktopWindowChrome.instance.clearSidebarEffectOwner(
+        _sidebarChromeOwner,
+      ),
+    );
     _scope.dispose();
     _search.dispose();
     _query.dispose();
@@ -212,10 +223,17 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
     return KeyEventResult.ignored;
   }
 
-  Widget _side() {
+  Widget _side({
+    required bool translucent,
+    required bool backgroundActive,
+  }) {
     final palette = context.omniPalette;
     return ColoredBox(
-      color: desktopSidebarColor(context),
+      color: desktopSidebarColor(
+        context,
+        translucent: translucent,
+        backgroundActive: backgroundActive,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -332,31 +350,53 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   };
 
   @override
-  Widget build(BuildContext context) => FocusScope(
-    node: _scope,
-    autofocus: true,
-    onKeyEvent: _key,
-    child: Scaffold(
-      key: const ValueKey('desktop-settings-page'),
-      backgroundColor: context.omniPalette.pageBackground,
-      body: LayoutBuilder(
-        builder: (context, box) {
-          final sidebarWidth = (box.maxWidth * .224).clamp(202.0, 260.0);
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(width: sidebarWidth, child: _side()),
-              VerticalDivider(
-                width: 1,
-                thickness: .65,
-                color: context.omniPalette.borderSubtle,
-              ),
-              Expanded(child: _body()),
-            ],
-          );
-        },
-      ),
-    ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([c, AppBackgroundService.notifier]),
+    builder: (context, _) {
+      final backgroundActive = AppBackgroundService.current.isActive;
+      final translucentSidebar = c.sidebarTranslucent;
+      return FocusScope(
+        node: _scope,
+        autofocus: true,
+        onKeyEvent: _key,
+        child: Scaffold(
+          key: const ValueKey('desktop-settings-page'),
+          backgroundColor: (backgroundActive || translucentSidebar)
+              ? Colors.transparent
+              : context.omniPalette.pageBackground,
+          body: LayoutBuilder(
+            builder: (context, box) {
+              final sidebarWidth = (box.maxWidth * .224).clamp(202.0, 260.0);
+              unawaited(
+                DesktopWindowChrome.instance.syncSidebarEffect(
+                  enabled: translucentSidebar,
+                  owner: _sidebarChromeOwner,
+                  width: sidebarWidth,
+                ),
+              );
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: sidebarWidth,
+                    child: _side(
+                      translucent: translucentSidebar,
+                      backgroundActive: backgroundActive,
+                    ),
+                  ),
+                  VerticalDivider(
+                    width: 1,
+                    thickness: .65,
+                    color: context.omniPalette.borderSubtle,
+                  ),
+                  Expanded(child: _body()),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+    },
   );
 }
 
@@ -398,6 +438,32 @@ class _GeneralSettings extends StatelessWidget {
                     ],
                     onChanged: (id) {
                       if (id != null) c.setDefaultPreset(id);
+                    },
+                  ),
+                ),
+                OmniSettingsTile(
+                  title: '默认工具审批',
+                  subtitle: '新建会话默认继承此权限设置，在输入框中切换权限时也会自动记住。',
+                  translateText: false,
+                  padding: padding,
+                  trailing: OmniSettingsDropdown<DesktopPermissionPolicy>(
+                    compact: true,
+                    dropdownKey: const ValueKey('default-permission-policy'),
+                    value: c.defaultPermissionPolicy,
+                    options: [
+                      for (final policy in DesktopPermissionPolicy.values)
+                        OmniSettingsOption(value: policy, label: policy.label),
+                    ],
+                    onChanged: (policy) async {
+                      if (policy == null ||
+                          policy == c.defaultPermissionPolicy) {
+                        return;
+                      }
+                      if (!await confirmDesktopToolPolicy(context, policy) ||
+                          !context.mounted) {
+                        return;
+                      }
+                      c.setDefaultPermissionPolicy(policy);
                     },
                   ),
                 ),
@@ -536,10 +602,12 @@ class _AppearanceSettings extends StatelessWidget {
       listenable: c,
       builder: (context, _) => DesktopDetailPane(
         title: '外观',
-        subtitle: '自定义工作台主题、字体大小与聊天内容宽度。',
-        child: ListView(
+        subtitle: '自定义工作台主题、侧栏材质、聊天背景与排版尺寸。',
+        child: SingleChildScrollView(
           key: const PageStorageKey('settings-appearance'),
-          children: [
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             DesktopDetailSection(
               title: '主题与图标',
               children: [
@@ -580,6 +648,32 @@ class _AppearanceSettings extends StatelessWidget {
                   },
                 ),
                 const AppIconSetting(desktop: true),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '窗口与侧栏',
+              children: [
+                OmniSettingsTile(
+                  title: '左侧栏使用 macOS 透明效果',
+                  subtitle: '开启后窗口左侧边栏将使用 macOS 原生半透明毛玻璃材质，随系统桌面与窗口状态自适应变化。',
+                  translateText: false,
+                  padding: padding,
+                  onTap: () => c.setSidebarTranslucent(!c.sidebarTranslucent),
+                  trailing: OmniSettingsSwitch(
+                    key: const ValueKey('appearance-sidebar-translucent-switch'),
+                    compact: true,
+                    value: c.sidebarTranslucent,
+                    onToggle: c.setSidebarTranslucent,
+                  ),
+                ),
+              ],
+            ),
+            DesktopDetailSection(
+              title: '自定义背景',
+              children: [
+                DesktopBackgroundSettingsSection(
+                  sidebarTranslucent: c.sidebarTranslucent,
+                ),
               ],
             ),
             DesktopDetailSection(
@@ -626,7 +720,8 @@ class _AppearanceSettings extends StatelessWidget {
                 ),
               ],
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -808,7 +903,7 @@ class _Shortcuts extends StatelessWidget {
             ('切换追加方式', sendWithEnter ? '⌘ Enter' : '⇧⌘ Enter'),
             ('新建侧聊', '⌘ ⇧ L'),
             ('打开 Git 面板', '⌘ ⇧ G'),
-            ('打开终端', '⌘ `'),
+            ('打开或收起终端', '⌘ J 或 ⌘ `'),
             ('停止当前生成', 'Esc'),
           ]),
         ],

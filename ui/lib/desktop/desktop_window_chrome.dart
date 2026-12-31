@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/shell/composer_paste.dart';
@@ -33,12 +34,27 @@ class DesktopWindowChrome extends ChangeNotifier {
 
   bool _isFullScreen = false;
   Brightness? _lastSyncedBrightness;
+  bool _sidebarTranslucent = false;
+  final Map<Object, double> _sidebarWidthOwners = <Object, double>{};
+  bool? _lastSyncedSidebarEnabled;
+  double? _lastSyncedSidebarWidth;
+  bool _notifyScheduled = false;
 
   /// Optional test hook to simulate integrated macOS traffic lights on any host
   /// platform in widget tests.
   bool? _debugHasTrafficLightsOverride;
 
   bool get isFullScreen => _isFullScreen;
+
+  bool get sidebarTranslucent => _sidebarTranslucent;
+
+  /// Active left sidebar width (in logical pixels) currently backed by the
+  /// native macOS vibrancy effect view. Returns `0` when disabled or collapsed.
+  double get activeSidebarWidth {
+    if (!_sidebarTranslucent || _sidebarWidthOwners.isEmpty) return 0.0;
+    final width = _sidebarWidthOwners.values.last;
+    return width > 0.5 ? width : 0.0;
+  }
 
   /// Whether the native macOS traffic lights currently occupy the top-left
   /// corner of the integrated window titlebar.
@@ -48,6 +64,21 @@ class DesktopWindowChrome extends ChangeNotifier {
     return !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.macOS &&
         !_isFullScreen;
+  }
+
+  void _notifySafely() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_notifyScheduled) return;
+      _notifyScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _notifyScheduled = false;
+        notifyListeners();
+      });
+      return;
+    }
+    notifyListeners();
   }
 
   @visibleForTesting
@@ -66,9 +97,17 @@ class DesktopWindowChrome extends ChangeNotifier {
 
   @visibleForTesting
   void resetDebugOverrides() {
-    final changed = _debugHasTrafficLightsOverride != null || _isFullScreen;
+    final changed =
+        _debugHasTrafficLightsOverride != null ||
+        _isFullScreen ||
+        _sidebarTranslucent ||
+        _sidebarWidthOwners.isNotEmpty;
     _debugHasTrafficLightsOverride = null;
     _isFullScreen = false;
+    _sidebarTranslucent = false;
+    _sidebarWidthOwners.clear();
+    _lastSyncedSidebarEnabled = null;
+    _lastSyncedSidebarWidth = null;
     if (changed) notifyListeners();
   }
 
@@ -149,6 +188,64 @@ class DesktopWindowChrome extends ChangeNotifier {
       await desktopHostChannel.invokeMethod<void>(
         'setBrightness',
         brightness == Brightness.dark ? 'dark' : 'light',
+      );
+    } on MissingPluginException {
+      // Ignore in widget tests / non-native hosts.
+    } catch (_) {}
+  }
+
+  /// Synchronizes the native macOS sidebar vibrancy strip (`NSVisualEffectView`)
+  /// with the active desktop route's sidebar width and user preference.
+  Future<void> syncSidebarEffect({
+    bool? enabled,
+    Object? owner,
+    double? width,
+  }) async {
+    final previousEnabled = _sidebarTranslucent;
+    final previousWidth = activeSidebarWidth;
+
+    if (enabled != null) {
+      _sidebarTranslucent = enabled;
+    }
+    if (owner != null && width != null) {
+      _sidebarWidthOwners[owner] = width.clamp(0.0, 600.0).toDouble();
+    }
+
+    final nextEnabled = _sidebarTranslucent;
+    final nextWidth = activeSidebarWidth;
+
+    if (nextEnabled != previousEnabled ||
+        (nextWidth - previousWidth).abs() >= 0.5) {
+      _notifySafely();
+    }
+
+    await _pushSidebarEffectToNative(nextEnabled, nextWidth);
+  }
+
+  Future<void> clearSidebarEffectOwner(Object owner) async {
+    if (!_sidebarWidthOwners.containsKey(owner)) return;
+    final previousWidth = activeSidebarWidth;
+    _sidebarWidthOwners.remove(owner);
+    final nextWidth = activeSidebarWidth;
+    if ((nextWidth - previousWidth).abs() >= 0.5) {
+      _notifySafely();
+    }
+    await _pushSidebarEffectToNative(_sidebarTranslucent, nextWidth);
+  }
+
+  Future<void> _pushSidebarEffectToNative(bool enabled, double width) async {
+    if (_lastSyncedSidebarEnabled == enabled &&
+        _lastSyncedSidebarWidth != null &&
+        (_lastSyncedSidebarWidth! - width).abs() < 0.5) {
+      return;
+    }
+    _lastSyncedSidebarEnabled = enabled;
+    _lastSyncedSidebarWidth = width;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await desktopHostChannel.invokeMethod<void>(
+        'setSidebarEffect',
+        <String, Object>{'enabled': enabled, 'width': width},
       );
     } on MissingPluginException {
       // Ignore in widget tests / non-native hosts.

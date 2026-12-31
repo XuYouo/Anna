@@ -17,6 +17,7 @@ class WorkspaceReviewView extends StatefulWidget {
     required this.git,
     required this.comparison,
     required this.onBack,
+    this.initialPath,
     this.onComment,
     this.onRestore,
     this.restoreDeletes,
@@ -24,6 +25,7 @@ class WorkspaceReviewView extends StatefulWidget {
   final WorkspaceGit git;
   final WorkspaceComparison comparison;
   final VoidCallback onBack;
+  final String? initialPath;
   final ValueChanged<String>? onComment;
   final Future<void> Function(String path, bool redo)? onRestore;
   final bool Function(String path, bool redo)? restoreDeletes;
@@ -52,7 +54,13 @@ class _WorkspaceReviewViewState extends State<WorkspaceReviewView> {
     super.initState();
     _filter.addListener(_match);
     if (widget.comparison.files.isNotEmpty) {
-      _load(widget.comparison.files.first.path);
+      final preferred = widget.initialPath;
+      final initial =
+          preferred != null &&
+              widget.comparison.files.any((f) => f.path == preferred)
+          ? preferred
+          : widget.comparison.files.first.path;
+      _load(initial);
     }
   }
 

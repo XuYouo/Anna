@@ -129,19 +129,25 @@ class DesktopPermissionButton extends StatelessWidget {
     super.key,
     required this.controller,
     this.record,
+    this.overridePolicy,
+    this.overridePresetId,
+    this.onOverrideSelected,
   });
 
   final DesktopWorkbenchController controller;
   final DesktopConversationRecord? record;
+  final DesktopPermissionPolicy? overridePolicy;
+  final String? overridePresetId;
+  final ValueChanged<DesktopPermissionPolicy>? onOverrideSelected;
 
   DesktopPermissionPolicy get policy =>
-      record?.permissionPolicy ?? controller.newChatPermission;
+      overridePolicy ?? record?.permissionPolicy ?? controller.newChatPermission;
 
   Future<void> _choose(BuildContext context) async {
     final c = controller;
     final id = record?.id;
     final draftKey = c.newChatDraftKey;
-    final presetId = record?.presetId ?? c.defaultPresetId;
+    final presetId = overridePresetId ?? record?.presetId ?? c.defaultPresetId;
     final before = policy;
     final parent = c.recordById(record?.thread.parentId);
     final max = record?.thread.kind == DesktopThreadKind.delegated
@@ -149,6 +155,7 @@ class DesktopPermissionButton extends StatelessWidget {
         : DesktopPermissionPolicy.allow;
     bool isCurrent() {
       if (!context.mounted) return false;
+      if (onOverrideSelected != null) return true;
       if (id == null) {
         return c.selectedConversationId == null &&
             draftKey == c.newChatDraftKey &&
@@ -188,7 +195,9 @@ class DesktopPermissionButton extends StatelessWidget {
       return;
     }
     if (!await confirmDesktopToolPolicy(context, value) || !isCurrent()) return;
-    if (id == null) {
+    if (onOverrideSelected != null) {
+      onOverrideSelected!(value);
+    } else if (id == null) {
       c.setNewChatPermission(value);
     } else {
       c.setPermissionPolicy(id, value);
@@ -199,7 +208,7 @@ class DesktopPermissionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
     final provider = controller.providerFor(
-      record?.presetId ?? controller.defaultPresetId,
+      overridePresetId ?? record?.presetId ?? controller.defaultPresetId,
     );
     final chatOnly = provider?.tools == false;
     final elevated = !chatOnly && policy == DesktopPermissionPolicy.allow;

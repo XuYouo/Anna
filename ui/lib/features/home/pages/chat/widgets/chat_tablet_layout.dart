@@ -134,6 +134,8 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
     required Widget Function() workspace,
     bool backgroundActive = false,
     bool desktopChrome = false,
+    bool translucentSidebar = false,
+    ValueChanged<double>? onLeftPaneWidthChanged,
   }) {
     _hdPadDesktopChrome = desktopChrome;
     final shellPadding = desktopChrome
@@ -169,6 +171,7 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
         );
         final leftHidden = layout.leftWidth == 0;
         final rightHidden = layout.rightWidth == 0;
+        onLeftPaneWidthChanged?.call(layout.leftWidth);
         final leftContentWidth = leftHidden
             ? expandedLeft.leftWidth
             : layout.leftWidth;
@@ -384,16 +387,23 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
           ],
         );
 
+        final Color canvasColor;
+        if (desktopChrome && (translucentSidebar || backgroundActive)) {
+          canvasColor = Colors.transparent;
+        } else if (backgroundActive) {
+          canvasColor = backgroundSurfaceColor(
+            translucent: true,
+            baseColor: context.omniPalette.surfacePrimary,
+            opacity: 0.72,
+          );
+        } else {
+          canvasColor = context.omniPalette.pageBackground;
+        }
+
         return ColoredBox(
           // The panes share one canvas, including a single tint over wallpaper.
           // Their content stays clipped while resizing, without separate cards.
-          color: backgroundActive
-              ? backgroundSurfaceColor(
-                  translucent: true,
-                  baseColor: context.omniPalette.surfacePrimary,
-                  opacity: 0.72,
-                )
-              : context.omniPalette.pageBackground,
+          color: canvasColor,
           child: Padding(
             padding: shellPadding,
             child: desktopChrome

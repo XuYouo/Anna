@@ -142,21 +142,43 @@ class AppBackgroundVisualProfile {
   static AppBackgroundVisualProfile derive({
     required AppBackgroundConfig config,
     double? sampledImageLuminance,
+    Brightness? surfaceBrightness,
   }) {
     if (!config.isActive) {
       return defaultProfile;
     }
     final imageLuminance = (sampledImageLuminance ?? 0.72).clamp(0.0, 1.0);
-    final whiteMaskOpacity = resolvedWhiteMaskOpacity(config);
-    final darkMaskOpacity = resolvedDarkMaskOpacity(config);
-    final afterWhiteMask = ui.lerpDouble(
+    final imageOpacity = config.imageOpacity.clamp(0.05, 1.0).toDouble();
+    final isDarkSurface = surfaceBrightness == Brightness.dark;
+    final baseSurfaceLuminance = isDarkSurface ? 0.08 : 0.97;
+    final blendedImageLuminance = ui.lerpDouble(
+      baseSurfaceLuminance,
       imageLuminance,
-      0.97,
-      whiteMaskOpacity,
+      imageOpacity,
     )!;
-    final effectiveLuminance = ui
-        .lerpDouble(afterWhiteMask, 0.0, darkMaskOpacity)!
-        .clamp(0.0, 1.0);
+    final darkMaskOpacity = resolvedDarkMaskOpacity(config);
+    final double effectiveLuminance;
+    if (isDarkSurface) {
+      final darkFrostOpacity = resolvedDarkFrostMaskOpacity(config);
+      final afterDarkFrost = ui.lerpDouble(
+        blendedImageLuminance,
+        0.08,
+        darkFrostOpacity,
+      )!;
+      effectiveLuminance = ui
+          .lerpDouble(afterDarkFrost, 0.0, darkMaskOpacity)!
+          .clamp(0.0, 1.0);
+    } else {
+      final whiteMaskOpacity = resolvedWhiteMaskOpacity(config);
+      final afterWhiteMask = ui.lerpDouble(
+        blendedImageLuminance,
+        0.97,
+        whiteMaskOpacity,
+      )!;
+      effectiveLuminance = ui
+          .lerpDouble(afterWhiteMask, 0.0, darkMaskOpacity)!
+          .clamp(0.0, 1.0);
+    }
     final textTone = effectiveLuminance < 0.56
         ? AppBackgroundTextTone.light
         : AppBackgroundTextTone.dark;
@@ -177,7 +199,9 @@ class AppBackgroundConfig {
   final bool enabled;
   final AppBackgroundSourceType sourceType;
   final String localImagePath;
+  final String sourceLocalImagePath;
   final String remoteImageUrl;
+  final double imageOpacity;
   final double blurSigma;
   final double frostOpacity;
   final double brightness;
@@ -193,7 +217,9 @@ class AppBackgroundConfig {
     required this.enabled,
     required this.sourceType,
     required this.localImagePath,
+    this.sourceLocalImagePath = '',
     required this.remoteImageUrl,
+    this.imageOpacity = 1,
     required this.blurSigma,
     required this.frostOpacity,
     required this.brightness,
@@ -210,7 +236,9 @@ class AppBackgroundConfig {
     enabled: false,
     sourceType: AppBackgroundSourceType.none,
     localImagePath: '',
+    sourceLocalImagePath: '',
     remoteImageUrl: '',
+    imageOpacity: 1,
     blurSigma: 8,
     frostOpacity: 0.18,
     brightness: 1,
@@ -242,7 +270,9 @@ class AppBackgroundConfig {
     bool? enabled,
     AppBackgroundSourceType? sourceType,
     String? localImagePath,
+    String? sourceLocalImagePath,
     String? remoteImageUrl,
+    double? imageOpacity,
     double? blurSigma,
     double? frostOpacity,
     double? brightness,
@@ -258,7 +288,9 @@ class AppBackgroundConfig {
       enabled: enabled ?? this.enabled,
       sourceType: sourceType ?? this.sourceType,
       localImagePath: localImagePath ?? this.localImagePath,
+      sourceLocalImagePath: sourceLocalImagePath ?? this.sourceLocalImagePath,
       remoteImageUrl: remoteImageUrl ?? this.remoteImageUrl,
+      imageOpacity: imageOpacity ?? this.imageOpacity,
       blurSigma: blurSigma ?? this.blurSigma,
       frostOpacity: frostOpacity ?? this.frostOpacity,
       brightness: brightness ?? this.brightness,
@@ -277,7 +309,9 @@ class AppBackgroundConfig {
       'enabled': enabled,
       'sourceType': sourceType.name,
       'localImagePath': localImagePath,
+      'sourceLocalImagePath': sourceLocalImagePath,
       'remoteImageUrl': remoteImageUrl,
+      'imageOpacity': imageOpacity,
       'blurSigma': blurSigma,
       'frostOpacity': frostOpacity,
       'brightness': brightness,
@@ -310,13 +344,19 @@ class AppBackgroundConfig {
       enabled: json['enabled'] == true,
       sourceType: sourceType,
       localImagePath: (json['localImagePath'] as String? ?? '').trim(),
+      sourceLocalImagePath: (json['sourceLocalImagePath'] as String? ?? '')
+          .trim(),
       remoteImageUrl: (json['remoteImageUrl'] as String? ?? '').trim(),
+      imageOpacity:
+          ((json['imageOpacity'] as num?)?.toDouble() ?? defaults.imageOpacity)
+              .clamp(0.05, 1.0)
+              .toDouble(),
       blurSigma: ((json['blurSigma'] as num?)?.toDouble() ?? defaults.blurSigma)
           .clamp(0, 24)
           .toDouble(),
       frostOpacity:
           ((json['frostOpacity'] as num?)?.toDouble() ?? defaults.frostOpacity)
-              .clamp(0, 0.55)
+              .clamp(0, 0.75)
               .toDouble(),
       brightness:
           ((json['brightness'] as num?)?.toDouble() ?? defaults.brightness)
@@ -353,7 +393,11 @@ class AppBackgroundConfig {
 
 double resolvedWhiteMaskOpacity(AppBackgroundConfig config) {
   final lightenBoost = ((config.brightness - 1).clamp(0.0, 0.5) / 0.5) * 0.18;
-  return (0.14 + config.frostOpacity + lightenBoost).clamp(0.12, 0.78);
+  return (config.frostOpacity * 1.15 + lightenBoost).clamp(0.0, 0.86);
+}
+
+double resolvedDarkFrostMaskOpacity(AppBackgroundConfig config) {
+  return (config.frostOpacity * 1.15).clamp(0.0, 0.86);
 }
 
 double resolvedDarkMaskOpacity(AppBackgroundConfig config) {
@@ -411,6 +455,17 @@ class AppBackgroundService {
     visualProfileNotifier.value = AppBackgroundVisualProfile.defaultProfile;
   }
 
+  /// Updates the live background immediately for interactive slider drags
+  /// without waiting for disk persistence.
+  static void applyTransient(AppBackgroundConfig config) {
+    notifier.value = config;
+    final currentSampled = visualProfileNotifier.value.sampledImageLuminance;
+    visualProfileNotifier.value = AppBackgroundVisualProfile.derive(
+      config: config,
+      sampledImageLuminance: currentSampled,
+    );
+  }
+
   static Future<void> save(AppBackgroundConfig config) async {
     await StorageService.setString(_storageKey, jsonEncode(config.toJson()));
     notifier.value = config;
@@ -420,9 +475,14 @@ class AppBackgroundService {
 
   static Future<void> reset() async {
     final previous = notifier.value;
-    if (previous.sourceType == AppBackgroundSourceType.local &&
-        previous.localImagePath.trim().isNotEmpty) {
-      await deleteManagedLocalImage(previous.localImagePath);
+    if (previous.sourceType == AppBackgroundSourceType.local) {
+      if (previous.localImagePath.trim().isNotEmpty) {
+        await deleteManagedLocalImage(previous.localImagePath);
+      }
+      if (previous.sourceLocalImagePath.trim().isNotEmpty &&
+          previous.sourceLocalImagePath != previous.localImagePath) {
+        await deleteManagedLocalImage(previous.sourceLocalImagePath);
+      }
     }
     await StorageService.remove(_storageKey);
     notifier.value = AppBackgroundConfig.defaults;
@@ -451,9 +511,25 @@ class AppBackgroundService {
     final directory = await _backgroundDirectory();
     final extension = _normalizedExtension(sourcePath);
     final fileName =
-        'background_${DateTime.now().millisecondsSinceEpoch}$extension';
+        'background_${DateTime.now().microsecondsSinceEpoch}$extension';
     final targetFile = File('${directory.path}/$fileName');
     await sourceFile.copy(targetFile.path);
+    return targetFile.path;
+  }
+
+  static Future<String> saveLocalImageBytes(
+    Uint8List bytes, {
+    String extension = '.png',
+  }) async {
+    if (bytes.isEmpty) {
+      throw ArgumentError.value(bytes, 'bytes', 'Image bytes cannot be empty');
+    }
+    final directory = await _backgroundDirectory();
+    final normalizedExt = _normalizedExtension('image$extension');
+    final fileName =
+        'background_${DateTime.now().microsecondsSinceEpoch}$normalizedExt';
+    final targetFile = File('${directory.path}/$fileName');
+    await targetFile.writeAsBytes(bytes, flush: true);
     return targetFile.path;
   }
 
@@ -462,14 +538,29 @@ class AppBackgroundService {
     if (trimmed.isEmpty) {
       return;
     }
-    final file = File(trimmed);
-    if (await file.exists()) {
-      await file.delete();
-    }
+    try {
+      final file = File(trimmed);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 
   static Future<Directory> _backgroundDirectory() async {
-    final baseDirectory = await getApplicationSupportDirectory();
+    Directory baseDirectory;
+    if (_isFlutterTest || Platform.environment['FLUTTER_TEST'] == 'true') {
+      baseDirectory = Directory(
+        '${Directory.systemTemp.path}/omni_test_backgrounds_$pid',
+      );
+    } else {
+      try {
+        baseDirectory = await getApplicationSupportDirectory();
+      } catch (_) {
+        baseDirectory = Directory(
+          '${Directory.systemTemp.path}/omni_backgrounds',
+        );
+      }
+    }
     final directory = Directory('${baseDirectory.path}/backgrounds');
     if (!await directory.exists()) {
       await directory.create(recursive: true);

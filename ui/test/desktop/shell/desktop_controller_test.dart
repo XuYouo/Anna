@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_storage.dart';
@@ -110,12 +111,13 @@ void main() {
     expect(controller.draftFor(projectKey), isEmpty);
     expect(controller.attachmentsFor(projectKey), isEmpty);
     controller.beginNewChat();
-    expect(controller.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(controller.newChatPermission, DesktopPermissionPolicy.edits);
+    expect(controller.defaultPermissionPolicy, DesktopPermissionPolicy.edits);
     expect(controller.newChatCwd, isNull);
     expect(controller.projects, hasLength(1));
   });
 
-  test('重启恢复未发送的项目草稿和附件，审批重置，不唤起之前的会话', () async {
+  test('重启恢复未发送的项目草稿和附件，记住权限设置，不唤起之前的会话', () async {
     await controller.init(restoreSelectedSession: false);
     await controller.createConversation(cwd: '/project');
     controller.beginNewChat(cwd: '/project', initialDraft: '稍后检查');
@@ -132,10 +134,67 @@ void main() {
     expect(restored.selectedConversationId, isNull);
     expect(restored.conversations, hasLength(1));
     expect(restored.newChatCwd, '/project');
-    expect(restored.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(restored.defaultPermissionPolicy, DesktopPermissionPolicy.allow);
+    expect(restored.newChatPermission, DesktopPermissionPolicy.allow);
     expect(restored.draftFor(restored.newChatDraftKey), '稍后检查');
     expect(restored.attachmentsFor(restored.newChatDraftKey), hasLength(1));
     expect(runtime.openCalls, isEmpty);
+  });
+
+  test('在已有会话调整权限后会持久化记住，新建会话与切换 Agent 默认继承，子智能体和纯对话不污染默认值', () async {
+    await controller.init(restoreSelectedSession: false);
+    final first = (await controller.createConversation(cwd: '/project'))!;
+    expect(
+      controller.recordById(first)!.permissionPolicy,
+      DesktopPermissionPolicy.ask,
+    );
+
+    controller.setPermissionPolicy(first, DesktopPermissionPolicy.edits);
+    expect(controller.defaultPermissionPolicy, DesktopPermissionPolicy.edits);
+
+    // Delegated child changing policy must not overwrite global default.
+    final delegated = (await controller.startRelated(
+      first,
+      kind: DesktopThreadKind.delegated,
+      childPolicy: DesktopPermissionPolicy.edits,
+      reveal: false,
+    ))!;
+    controller.setPermissionPolicy(delegated, DesktopPermissionPolicy.ask);
+    expect(controller.defaultPermissionPolicy, DesktopPermissionPolicy.edits);
+
+    // Side chat in the same workspace inherits parent permission policy.
+    final side = (await controller.startRelated(
+      first,
+      kind: DesktopThreadKind.side,
+      reveal: false,
+    ))!;
+    expect(
+      controller.recordById(side)!.permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+
+    // New chat and direct createConversation inherit remembered permission.
+    controller.beginNewChat(cwd: '/project');
+    expect(controller.newChatPermission, DesktopPermissionPolicy.edits);
+    controller.setDefaultPreset('codex');
+    expect(controller.newChatPermission, DesktopPermissionPolicy.edits);
+
+    final second = (await controller.createConversation(cwd: '/project-b'))!;
+    expect(
+      controller.recordById(second)!.permissionPolicy,
+      DesktopPermissionPolicy.edits,
+    );
+
+    await controller.flushAll();
+    final restarted = DesktopWorkbenchController(store: store, runtime: runtime);
+    addTearDown(() async {
+      restarted.dispose();
+      await restarted.drainBackgroundWrites();
+    });
+    await restarted.init(restoreSelectedSession: false);
+    expect(restarted.defaultPermissionPolicy, DesktopPermissionPolicy.edits);
+    restarted.beginNewChat();
+    expect(restarted.newChatPermission, DesktopPermissionPolicy.edits);
   });
 
   test('发送消息自动连接、自动命名、清空草稿并持久化会话 ID', () async {

@@ -17,6 +17,7 @@ import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/shell/desktop_chat_header.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
+import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
 import 'package:ui/desktop/shell/desktop_workbench_page.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
@@ -254,6 +255,10 @@ void main() {
     );
     await pumpFrames(tester, frames: 20);
 
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('right-pane-new-tab-files')));
+    await pumpFrames(tester, frames: 12);
+
     expect(find.byType(WorkspacePanel), findsOneWidget);
     expect(
       tester.widget<WorkspacePanel>(find.byType(WorkspacePanel)).embedded,
@@ -289,7 +294,7 @@ void main() {
 
     final layoutAtStart = const HdPadPaneLayoutResolver().resolve(952);
     expect(layoutAtStart.rightWidth, 0);
-    expect(find.byType(WorkspacePanel), findsNothing);
+    expect(find.byType(DesktopRightPaneNewTab), findsNothing);
     expect(
       find.byKey(const ValueKey('chat-app-bar-workspace-button')),
       findsOneWidget,
@@ -301,7 +306,7 @@ void main() {
     await pumpFrames(tester, frames: 20);
 
     expect(controller.workspacePanelOpen, isTrue);
-    expect(find.byType(WorkspacePanel), findsOneWidget);
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
     expect(controller.sidebarCollapsed, isTrue);
     expect(
       find.byKey(const ValueKey('chat-workspace-resize-handle')),
@@ -316,6 +321,7 @@ void main() {
     await tester.tapAt(handleCenter);
     await pumpFrames(tester, frames: 20);
 
+    expect(find.byType(DesktopRightPaneNewTab), findsNothing);
     expect(find.byType(WorkspacePanel), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -472,6 +478,10 @@ void main() {
       find.byKey(const ValueKey('chat-app-bar-workspace-button')),
     );
     await pumpFrames(tester, frames: 20);
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    expect(find.byKey(const ValueKey('right-pane-new-tab-side-chat')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('right-pane-new-tab-files')));
+    await pumpFrames(tester, frames: 12);
     expect(find.byType(WorkspacePanel), findsOneWidget);
     expect(c.newChatCwd, project.path);
     expect(find.byKey(const ValueKey('desktop-project-clear')), findsNothing);
@@ -481,6 +491,7 @@ void main() {
     await pumpFrames(tester);
     await tester.tap(find.text('无项目'));
     await pumpFrames(tester, frames: 20);
+    expect(find.byType(DesktopRightPaneNewTab), findsNothing);
     expect(find.byType(WorkspacePanel), findsNothing);
     expect(c.newChatCwd, isNull);
     expect(runtime.openCalls, isEmpty);
@@ -514,7 +525,7 @@ void main() {
     await tap(find.byKey(const ValueKey('welcome-open-directory-button')));
     await tap(find.text('/tmp/notes'));
     expect(c.newChatCwd, '/tmp/notes');
-    expect(c.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(c.newChatPermission, DesktopPermissionPolicy.allow);
     expect(c.conversations, isEmpty);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -588,11 +599,12 @@ void main() {
     expect(runtime.openCalls.single.cwd, old.cwd);
     expect(runtime.sentPrompts.single.$2, contains('检查这个项目'));
     await tap('new-conversation-button');
-    expect(c.newChatPermission, DesktopPermissionPolicy.ask);
+    expect(c.newChatPermission, DesktopPermissionPolicy.edits);
     expect(input(), '稍后单独发送');
     await tap('desktop-send-button');
     final single = c.selectedConversation!;
     expect(single.projectless, isTrue);
+    expect(single.permissionPolicy, DesktopPermissionPolicy.edits);
     expect(find.byType(DesktopProjectBar), findsNothing);
     expect(runtime.openCalls.last.cwd, single.cwd);
     expect(runtime.sentPrompts.last.$2, contains('稍后单独发送'));

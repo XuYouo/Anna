@@ -24,11 +24,20 @@ import 'package:ui/widgets/omni_menu.dart';
 const Duration _kSectionToggleDuration = Duration(milliseconds: 260);
 
 /// Sidebar surface shared with the desktop shell.
-Color desktopSidebarColor(BuildContext context) {
+Color desktopSidebarColor(
+  BuildContext context, {
+  bool translucent = false,
+  bool backgroundActive = false,
+}) {
+  if (translucent) return Colors.transparent;
   final palette = context.omniPalette;
-  return context.isDarkTheme
+  final base = context.isDarkTheme
       ? const Color(0xFF1B1B1B)
       : palette.surfaceSecondary;
+  if (backgroundActive) {
+    return base.withValues(alpha: context.isDarkTheme ? 0.74 : 0.72);
+  }
+  return base;
 }
 
 class _ConversationMenuActionSpec {
@@ -219,6 +228,8 @@ class DesktopSidebar extends StatefulWidget {
   final bool phoneBridgeRunning;
   final bool showingSchedules;
   final int scheduleCount;
+  final bool translucent;
+  final bool backgroundActive;
   final DesktopSidebarCallbacks callbacks;
 
   const DesktopSidebar({
@@ -238,6 +249,8 @@ class DesktopSidebar extends StatefulWidget {
     required this.phoneBridgeRunning,
     this.showingSchedules = false,
     this.scheduleCount = 0,
+    this.translucent = false,
+    this.backgroundActive = false,
     required this.callbacks,
   });
 
@@ -354,8 +367,16 @@ class DesktopSidebarState extends State<DesktopSidebar> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final listPadding = constraints.maxWidth < 230 ? 6.0 : 9.0;
+        final sidebarBg = desktopSidebarColor(
+          context,
+          translucent: widget.translucent,
+          backgroundActive: widget.backgroundActive,
+        );
         return Material(
-          color: desktopSidebarColor(context),
+          type: widget.translucent
+              ? MaterialType.transparency
+              : MaterialType.canvas,
+          color: sidebarBg,
           child: SizedBox.expand(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

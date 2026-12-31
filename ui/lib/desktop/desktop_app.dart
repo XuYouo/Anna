@@ -109,6 +109,7 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
   StackTrace? _bootstrapErrorStack;
   int _bootstrapAttempt = 0;
   bool _syncingTheme = false;
+  bool _sidebarTranslucent = false;
 
   final List<String> _nonFatalWarnings = <String>[];
   List<String> get nonFatalWarnings => List.unmodifiable(_nonFatalWarnings);
@@ -171,6 +172,12 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
       final controller = await _prepareController();
       if (!mounted || attempt != _bootstrapAttempt) return;
       _syncThemeModeSilently(controller);
+      _sidebarTranslucent = controller.sidebarTranslucent;
+      unawaited(
+        DesktopWindowChrome.instance.syncSidebarEffect(
+          enabled: _sidebarTranslucent,
+        ),
+      );
       setState(() {
         _bootstrapping = false;
         _ready = true;
@@ -292,9 +299,13 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
   }
 
   void _syncThemeFromControllerToProvider() {
-    if (!_storageReady || !_ready || _syncingTheme) return;
+    if (!_storageReady || !_ready) return;
     final controller = _controller;
     if (controller == null) return;
+    if (_sidebarTranslucent != controller.sidebarTranslucent && mounted) {
+      setState(() => _sidebarTranslucent = controller.sidebarTranslucent);
+    }
+    if (_syncingTheme) return;
     try {
       final current = _scopeContainer
           .read(appThemeModeProvider)
@@ -407,16 +418,18 @@ class OmniDesktopAppState extends State<OmniDesktopApp>
         return ValueListenableBuilder<AppBackgroundConfig>(
           valueListenable: AppBackgroundService.notifier,
           builder: (context, backgroundConfig, _) {
+            final transparentScaffold =
+                backgroundConfig.isActive || _sidebarTranslucent;
             return MaterialApp(
               title: 'Anna',
               debugShowCheckedModeBanner: false,
               theme: desktopThemeData(
                 Brightness.light,
-                transparentScaffold: backgroundConfig.isActive,
+                transparentScaffold: transparentScaffold,
               ),
               darkTheme: desktopThemeData(
                 Brightness.dark,
-                transparentScaffold: backgroundConfig.isActive,
+                transparentScaffold: transparentScaffold,
               ),
               themeMode: storageThemeMode,
               themeAnimationCurve: Curves.easeInOutCubic,

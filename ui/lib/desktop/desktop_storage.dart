@@ -444,6 +444,7 @@ class DesktopPreferences {
 
   final String themeMode;
   final bool sidebarCollapsed;
+  final bool sidebarTranslucent;
   final bool workspacePanelOpen;
   final double workspacePanelWidth;
   final double chatFontSize;
@@ -453,6 +454,7 @@ class DesktopPreferences {
   /// Null restores a thread. The empty string restores a projectless composer.
   final String? newChatProject;
   final String defaultPresetId;
+  final DesktopPermissionPolicy defaultPermissionPolicy;
   final bool sendWithEnter;
   final bool composerMarkdown;
   final bool generateApiTitles;
@@ -463,6 +465,7 @@ class DesktopPreferences {
   const DesktopPreferences({
     this.themeMode = 'system',
     this.sidebarCollapsed = false,
+    this.sidebarTranslucent = false,
     this.workspacePanelOpen = false,
     this.workspacePanelWidth = 420,
     this.chatFontSize = defaultChatFontSize,
@@ -470,6 +473,7 @@ class DesktopPreferences {
     this.selectedConversationId,
     this.newChatProject,
     this.defaultPresetId = '',
+    this.defaultPermissionPolicy = DesktopPermissionPolicy.ask,
     this.sendWithEnter = true,
     this.composerMarkdown = true,
     this.generateApiTitles = true,
@@ -481,6 +485,7 @@ class DesktopPreferences {
   DesktopPreferences copyWith({
     String? themeMode,
     bool? sidebarCollapsed,
+    bool? sidebarTranslucent,
     bool? workspacePanelOpen,
     double? workspacePanelWidth,
     double? chatFontSize,
@@ -489,6 +494,7 @@ class DesktopPreferences {
     String? newChatProject,
     bool clearSelectedConversation = false,
     String? defaultPresetId,
+    DesktopPermissionPolicy? defaultPermissionPolicy,
     bool? sendWithEnter,
     bool? composerMarkdown,
     bool? generateApiTitles,
@@ -499,6 +505,7 @@ class DesktopPreferences {
     return DesktopPreferences(
       themeMode: themeMode ?? this.themeMode,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+      sidebarTranslucent: sidebarTranslucent ?? this.sidebarTranslucent,
       workspacePanelOpen: workspacePanelOpen ?? this.workspacePanelOpen,
       workspacePanelWidth: workspacePanelWidth ?? this.workspacePanelWidth,
       chatFontSize: chatFontSize ?? this.chatFontSize,
@@ -512,6 +519,8 @@ class DesktopPreferences {
           ? null
           : (newChatProject ?? this.newChatProject),
       defaultPresetId: defaultPresetId ?? this.defaultPresetId,
+      defaultPermissionPolicy:
+          defaultPermissionPolicy ?? this.defaultPermissionPolicy,
       sendWithEnter: sendWithEnter ?? this.sendWithEnter,
       composerMarkdown: composerMarkdown ?? this.composerMarkdown,
       generateApiTitles: generateApiTitles ?? this.generateApiTitles,
@@ -524,6 +533,7 @@ class DesktopPreferences {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'themeMode': themeMode,
     'sidebarCollapsed': sidebarCollapsed,
+    'sidebarTranslucent': sidebarTranslucent,
     'workspacePanelOpen': workspacePanelOpen,
     'workspacePanelWidth': workspacePanelWidth,
     'chatFontSize': chatFontSize,
@@ -531,6 +541,7 @@ class DesktopPreferences {
     'selectedConversationId': selectedConversationId,
     if (newChatProject != null) 'newChatProject': newChatProject,
     'defaultPresetId': defaultPresetId,
+    'defaultPermissionPolicy': defaultPermissionPolicy.name,
     'sendWithEnter': sendWithEnter,
     'composerMarkdown': composerMarkdown,
     'generateApiTitles': generateApiTitles,
@@ -549,6 +560,7 @@ class DesktopPreferences {
     return DesktopPreferences(
       themeMode: (json['themeMode'] ?? 'system').toString(),
       sidebarCollapsed: json['sidebarCollapsed'] as bool? ?? false,
+      sidebarTranslucent: json['sidebarTranslucent'] == true,
       workspacePanelOpen: json['workspacePanelOpen'] as bool? ?? false,
       workspacePanelWidth: width.clamp(370.0, 520.0).toDouble(),
       chatFontSize: fontSize
@@ -564,6 +576,11 @@ class DesktopPreferences {
           : null,
       newChatProject: json['newChatProject'] as String?,
       defaultPresetId: (json['defaultPresetId'] ?? '').toString(),
+      defaultPermissionPolicy:
+          DesktopPermissionPolicy.values
+              .where((p) => p.name == json['defaultPermissionPolicy'])
+              .firstOrNull ??
+          DesktopPermissionPolicy.ask,
       sendWithEnter: json['sendWithEnter'] as bool? ?? true,
       composerMarkdown: json['composerMarkdown'] != false,
       generateApiTitles: json['generateApiTitles'] != false,

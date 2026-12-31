@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/theme/app_theme.dart';
 import 'package:ui/theme/liquid_glass_controller.dart';
@@ -46,19 +47,27 @@ Widget buildDesktopAppBuilderContent({
       quality: glassSettings.quality,
       child: LiquidGlassHost(
         enabled: useGlass,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: backgroundConfig.isActive
-                  ? AppBackgroundLayer(
-                      config: backgroundConfig,
-                      fallbackColor: context.omniPalette.pageBackground,
-                    )
-                  : ColoredBox(color: theme.scaffoldBackgroundColor),
-            ),
-            Positioned.fill(child: content),
-          ],
+        child: ListenableBuilder(
+          listenable: DesktopWindowChrome.instance,
+          builder: (context, _) {
+            final sidebarInset =
+                DesktopWindowChrome.instance.activeSidebarWidth;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fill(
+                  left: sidebarInset,
+                  child: backgroundConfig.isActive
+                      ? AppBackgroundLayer(
+                          config: backgroundConfig,
+                          fallbackColor: context.omniPalette.pageBackground,
+                        )
+                      : ColoredBox(color: context.omniPalette.pageBackground),
+                ),
+                Positioned.fill(child: content),
+              ],
+            );
+          },
         ),
       ),
     ),

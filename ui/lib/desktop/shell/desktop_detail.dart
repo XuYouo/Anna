@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/services/app_background_service.dart';
 import 'package:ui/theme/theme_context.dart';
 
 /// A full-height window destination. The header and the list use the same
@@ -17,6 +18,7 @@ class DesktopDetailPane extends StatelessWidget {
     this.leading,
     this.insetTrafficLights = false,
     this.maxWidth = 884,
+    this.backgroundColor,
   });
   final String title;
   final String? subtitle;
@@ -27,6 +29,7 @@ class DesktopDetailPane extends StatelessWidget {
   final Widget? leading;
   final bool insetTrafficLights;
   final double maxWidth;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
@@ -34,8 +37,18 @@ class DesktopDetailPane extends StatelessWidget {
     final theme = Theme.of(context);
     const density = VisualDensity(horizontal: -2, vertical: -2);
     const text = TextStyle(fontSize: 13, fontWeight: FontWeight.w500);
+    final resolvedBg =
+        backgroundColor ??
+        (AppBackgroundService.current.isActive
+            ? palette.pageBackground.withValues(
+                alpha: context.isDarkTheme ? 0.78 : 0.80,
+              )
+            : palette.pageBackground);
     return Material(
-      color: palette.pageBackground,
+      type: resolvedBg.a == 0
+          ? MaterialType.transparency
+          : MaterialType.canvas,
+      color: resolvedBg,
       child: Theme(
         data: theme.copyWith(
           visualDensity: density,
