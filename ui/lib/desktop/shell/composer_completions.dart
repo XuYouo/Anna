@@ -295,6 +295,15 @@ extension _CompletionActions on DesktopComposerState {
                 itemCount: _choices.length,
                 itemBuilder: (context, i) {
                   final item = _choices[i];
+                  final IconData? leadingIcon = item.phrase != null
+                      ? LucideIcons.textQuote
+                      : item.path != null
+                      ? LucideIcons.file
+                      : item.token.startsWith('@')
+                      ? LucideIcons.network
+                      : item.token.startsWith(r'$')
+                      ? LucideIcons.sparkles
+                      : null;
                   return InkWell(
                     key: ValueKey('suggest-${item.path ?? item.token}'),
                     onTap: () => _accept(item),
@@ -306,20 +315,14 @@ extension _CompletionActions on DesktopComposerState {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
                           children: [
-                            Icon(
-                              item.phrase != null
-                                  ? LucideIcons.textQuote
-                                  : item.path == null
-                                  ? item.token.startsWith('@')
-                                        ? LucideIcons.network
-                                        : item.token.startsWith(r'$')
-                                        ? LucideIcons.sparkles
-                                        : LucideIcons.slash
-                                  : LucideIcons.file,
-                              size: 14,
-                              color: palette.textSecondary,
-                            ),
-                            const SizedBox(width: 9),
+                            if (leadingIcon != null) ...[
+                              Icon(
+                                leadingIcon,
+                                size: 14,
+                                color: palette.textSecondary,
+                              ),
+                              const SizedBox(width: 9),
+                            ],
                             ConstrainedBox(
                               constraints: BoxConstraints(
                                 maxWidth: target.size.width * 0.42,

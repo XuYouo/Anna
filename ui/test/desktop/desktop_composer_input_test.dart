@@ -351,6 +351,13 @@ void main() {
     await tester.enterText(field, '/re');
     await tester.pumpAndSettle();
     expect(find.text('/review'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('composer-suggestions')),
+        matching: find.byType(Icon),
+      ),
+      findsNothing,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     expect(draft, '/review ');
