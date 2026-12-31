@@ -227,6 +227,25 @@ class AppTheme {
           ),
         ),
       ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        elevation: 6,
+        backgroundColor: isDark
+            ? const Color(0xFF232427)
+            : palette.surfacePrimary,
+        contentTextStyle: TextStyle(
+          color: palette.textPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: palette.brandPrimary,
+        closeIconColor: palette.textSecondary,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: palette.borderSubtle),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      ),
     );
 
     return baseTheme.copyWith(

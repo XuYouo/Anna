@@ -12,6 +12,7 @@ import 'package:ui/desktop/providers/provider_page.dart';
 import 'package:ui/desktop/shell/desktop_background_settings.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/desktop/shell/desktop_navigation.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/features/home/pages/settings/app_icon_setting.dart';
@@ -323,8 +324,11 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
           if (id != null) _selectedAgent = id;
         });
         if (id != null) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已添加智能体，可检查 ACP 连接')));
+          showDesktopNotification(
+            context,
+            '已添加智能体，可检查 ACP 连接',
+            tone: DesktopNotificationTone.success,
+          );
         }
       },
     ),
@@ -573,8 +577,10 @@ class _GeneralSettings extends StatelessWidget {
                         await c.setBackgroundSchedules(value);
                       } catch (e) {
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(workbenchError(e))),
+                          showDesktopNotification(
+                            context,
+                            workbenchError(e),
+                            tone: DesktopNotificationTone.error,
                           );
                         }
                       }

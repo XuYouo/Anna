@@ -1014,29 +1014,32 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
           onTap: widget.onToggle,
           borderRadius: BorderRadius.circular(10),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 3, 2, 3),
+            padding: const EdgeInsets.fromLTRB(6, 3, 2, 3),
             child: Row(
               children: [
-                AnimatedSwitcher(
+                AnimatedRotation(
+                  turns: widget.expanded ? 0 : -0.25,
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
-                      : _kSectionToggleDuration,
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
                   child: Icon(
-                    _hover
-                        ? (widget.expanded
-                              ? LucideIcons.chevronDown
-                              : LucideIcons.chevronRight)
-                        : project == null
-                        ? LucideIcons.messagesSquare
-                        : (widget.expanded
-                              ? LucideIcons.folderOpen
-                              : LucideIcons.folder),
-                    key: ValueKey((_hover, widget.expanded)),
-                    size: 16,
-                    color: palette.textSecondary,
+                    LucideIcons.chevronDown,
+                    size: 13,
+                    color: _hover
+                        ? palette.textSecondary
+                        : palette.textTertiary,
                   ),
                 ),
-                const SizedBox(width: 9),
+                const SizedBox(width: 4),
+                Icon(
+                  project == null
+                      ? LucideIcons.messagesSquare
+                      : LucideIcons.folder,
+                  size: 15,
+                  color: palette.textSecondary,
+                ),
+                const SizedBox(width: 7),
                 Expanded(
                   child: Tooltip(
                     message: project?.cwd ?? '每个会话使用独立目录',

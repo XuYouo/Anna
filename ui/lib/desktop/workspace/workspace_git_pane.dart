@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/navigation/page_route.dart';
@@ -227,11 +228,10 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
 
   void _toast(String message, {int seconds = 2}) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: Duration(seconds: seconds),
-      ),
+    showDesktopNotification(
+      context,
+      message,
+      duration: Duration(seconds: seconds),
     );
   }
 

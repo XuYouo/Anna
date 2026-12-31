@@ -5,10 +5,29 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
 import 'package:ui/theme/theme_context.dart';
-import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/omni_menu.dart';
+
+/// Descriptor for an existing side chat listed inside the chat header's `...`
+/// overflow menu.
+class DesktopHeaderSideChatItem {
+  const DesktopHeaderSideChatItem({
+    required this.id,
+    required this.title,
+    required this.active,
+    required this.busy,
+    required this.waitingPermission,
+    required this.onSelected,
+  });
+
+  final String id;
+  final String title;
+  final bool active;
+  final bool busy;
+  final bool waitingPermission;
+  final VoidCallback onSelected;
+}
 
 /// Full-width integrated desktop top bar for the right-side chat column.
 ///
@@ -20,10 +39,6 @@ class DesktopChatHeader extends StatelessWidget {
   const DesktopChatHeader({
     super.key,
     required this.title,
-    required this.activeAcpAgentId,
-    required this.agentLabel,
-    this.workspaceName,
-    this.workspacePath,
     this.showMenuButton = false,
     this.showSidebarExpandButton = false,
     this.showTrafficLightInset = false,
@@ -34,13 +49,10 @@ class DesktopChatHeader extends StatelessWidget {
     this.onNewConversation,
     this.onSchedules,
     this.actions = const <ChatAppBarAction>[],
+    this.sideChats = const <DesktopHeaderSideChatItem>[],
   });
 
   final String? title;
-  final String? activeAcpAgentId;
-  final String agentLabel;
-  final String? workspaceName;
-  final String? workspacePath;
   final bool showMenuButton;
   final bool showSidebarExpandButton;
   final bool showTrafficLightInset;
@@ -51,22 +63,27 @@ class DesktopChatHeader extends StatelessWidget {
   final VoidCallback? onNewConversation;
   final VoidCallback? onSchedules;
   final List<ChatAppBarAction> actions;
+  final List<DesktopHeaderSideChatItem> sideChats;
+
+  bool get _hasOverflowItems => actions.isNotEmpty || sideChats.isNotEmpty;
 
   Future<void> _openActionsMenu(BuildContext anchorContext) async {
-    if (actions.isEmpty) return;
+    if (!_hasOverflowItems) return;
     final items = actions;
+    final chats = sideChats;
     final tapTarget = glassPopupAnchorFromContext(anchorContext);
     if (tapTarget == null) return;
-    final selected = await showOmniMenu<int>(
+    final palette = anchorContext.omniPalette;
+    final selected = await showOmniMenu<String>(
       context: anchorContext,
       sourceContext: anchorContext,
       anchor: tapTarget,
-      width: 224,
+      width: chats.isNotEmpty ? 248 : 224,
       requestFocus: true,
       items: [
         for (var index = 0; index < items.length; index++)
-          OmniPopupMenuItem<int>(
-            value: index,
+          OmniPopupMenuItem<String>(
+            value: 'action:$index',
             child: Row(
               children: [
                 Icon(items[index].icon, size: 17),
@@ -75,23 +92,80 @@ class DesktopChatHeader extends StatelessWidget {
               ],
             ),
           ),
+        if (chats.isNotEmpty) ...[
+          if (items.isNotEmpty) const PopupMenuDivider(height: 8),
+          PopupMenuItem<String>(
+            enabled: false,
+            height: 26,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Text(
+              '侧聊 (${chats.length})',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: palette.textTertiary,
+              ),
+            ),
+          ),
+          for (final chat in chats)
+            OmniPopupMenuItem<String>(
+              key: ValueKey('header-side-chat-${chat.id}'),
+              value: 'side:${chat.id}',
+              selected: chat.active,
+              child: Row(
+                children: [
+                  if (chat.waitingPermission)
+                    const Icon(LucideIcons.shieldAlert, size: 15)
+                  else if (chat.busy)
+                    const SizedBox.square(
+                      dimension: 13,
+                      child: CircularProgressIndicator(strokeWidth: 1.6),
+                    )
+                  else
+                    const Icon(LucideIcons.messagesSquare, size: 15),
+                  const SizedBox(width: OmniMenuStyle.iconGap),
+                  Expanded(
+                    child: Text(
+                      chat.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (chat.active) ...[
+                    const SizedBox(width: 6),
+                    const Icon(LucideIcons.check, size: 14),
+                  ],
+                ],
+              ),
+            ),
+        ],
       ],
     );
-    if (selected != null && anchorContext.mounted) {
-      await items[selected].onSelected(anchorContext);
+    if (selected == null || !anchorContext.mounted) return;
+    if (selected.startsWith('action:')) {
+      final index = int.tryParse(selected.substring('action:'.length));
+      if (index != null && index >= 0 && index < items.length) {
+        await items[index].onSelected(anchorContext);
+      }
+      return;
+    }
+    if (selected.startsWith('side:')) {
+      final id = selected.substring('side:'.length);
+      for (final chat in chats) {
+        if (chat.id == id) {
+          chat.onSelected();
+          return;
+        }
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    final isDark = context.isDarkTheme;
     final titleText = (title?.trim().isNotEmpty ?? false)
         ? title!.trim()
         : '新对话';
-    final agentId = activeAcpAgentId?.trim().isNotEmpty == true
-        ? activeAcpAgentId!
-        : 'xiaowan-acp';
 
     return TextFieldTapRegion(
       child: ListenableBuilder(
@@ -116,9 +190,6 @@ class DesktopChatHeader extends StatelessWidget {
               height: kDesktopTopBarHeight,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final showWorkspaceBadge =
-                      (workspaceName?.trim().isNotEmpty ?? false) &&
-                      constraints.maxWidth >= 760;
                   return AnimatedPadding(
                     duration: duration,
                     curve: Curves.easeOutCubic,
@@ -149,47 +220,24 @@ class DesktopChatHeader extends StatelessWidget {
                           const SizedBox(width: 8),
                         ],
                         Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Tooltip(
-                                  message: titleText,
-                                  excludeFromSemantics: true,
-                                  child: Semantics(
-                                    header: true,
-                                    child: Text(
-                                      titleText,
-                                      key: const ValueKey('chat-app-bar-title'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        height: 1.2,
-                                        fontWeight: FontWeight.w600,
-                                        color: palette.textPrimary,
-                                      ),
-                                    ),
-                                  ),
+                          child: Tooltip(
+                            message: titleText,
+                            excludeFromSemantics: true,
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                titleText,
+                                key: const ValueKey('chat-app-bar-title'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.textPrimary,
                                 ),
                               ),
-                              if (constraints.maxWidth >= 620)
-                                const SizedBox(width: 8),
-                              if (constraints.maxWidth >= 620)
-                                _HeaderAgentPill(
-                                  agentId: agentId,
-                                  label: agentLabel,
-                                  isDark: isDark,
-                                ),
-                              if (showWorkspaceBadge) ...[
-                                const SizedBox(width: 6),
-                                _HeaderWorkspacePill(
-                                  name: workspaceName!.trim(),
-                                  fullPath: workspacePath,
-                                  active: workspacePaneVisible,
-                                  onTap: onWorkspacePaneTap,
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -232,9 +280,9 @@ class DesktopChatHeader extends StatelessWidget {
                                 iconSize: 15,
                                 onPressed: onNewConversation,
                               ),
-                              if (actions.isNotEmpty) const SizedBox(width: 4),
+                              if (_hasOverflowItems) const SizedBox(width: 4),
                             ],
-                            if (actions.isNotEmpty)
+                            if (_hasOverflowItems)
                               FlClashPopupSource(
                                 glass: false,
                                 color: Colors.transparent,
@@ -264,139 +312,6 @@ class DesktopChatHeader extends StatelessWidget {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _HeaderAgentPill extends StatelessWidget {
-  const _HeaderAgentPill({
-    required this.agentId,
-    required this.label,
-    required this.isDark,
-  });
-
-  final String agentId;
-  final String label;
-  final bool isDark;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.omniPalette;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 150),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(
-          color: palette.surfaceSecondary.withValues(alpha: isDark ? 0.9 : 0.8),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(
-              child: SizedBox.square(
-                key: const ValueKey('chat-app-bar-mode-icon'),
-                dimension: 13,
-                child: AgentBrandIcon(
-                  agentId: agentId,
-                  size: 13,
-                  fallbackColor: palette.textSecondary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                key: const ValueKey('chat-app-bar-mode-label'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.15,
-                  fontWeight: FontWeight.w500,
-                  color: palette.textSecondary,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeaderWorkspacePill extends StatefulWidget {
-  const _HeaderWorkspacePill({
-    required this.name,
-    this.fullPath,
-    required this.active,
-    this.onTap,
-  });
-
-  final String name;
-  final String? fullPath;
-  final bool active;
-  final VoidCallback? onTap;
-
-  @override
-  State<_HeaderWorkspacePill> createState() => _HeaderWorkspacePillState();
-}
-
-class _HeaderWorkspacePillState extends State<_HeaderWorkspacePill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.omniPalette;
-    final fg = widget.active
-        ? palette.accentPrimary
-        : (_hovered ? palette.textPrimary : palette.textTertiary);
-    final bg = widget.active
-        ? palette.accentPrimary.withValues(alpha: 0.1)
-        : (_hovered
-              ? palette.textPrimary.withValues(alpha: 0.05)
-              : Colors.transparent);
-    return Tooltip(
-      message: widget.fullPath?.isNotEmpty == true
-          ? widget.fullPath!
-          : widget.name,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 160),
-        child: MouseRegion(
-          cursor: widget.onTap != null
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(LucideIcons.folder, size: 12, color: fg),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      widget.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, height: 1.15, color: fg),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

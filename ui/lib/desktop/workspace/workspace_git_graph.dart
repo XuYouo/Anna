@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/theme/theme_context.dart';
 
 import 'workspace_git.dart';
@@ -1043,11 +1044,11 @@ class _ExpandedCommitDetails extends StatelessWidget {
                 iconSize: 13,
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: commit.id));
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    const SnackBar(
-                      content: Text('已复制提交哈希'),
-                      duration: Duration(seconds: 1),
-                    ),
+                  showDesktopNotification(
+                    context,
+                    '已复制提交哈希',
+                    tone: DesktopNotificationTone.success,
+                    duration: const Duration(milliseconds: 1600),
                   );
                 },
                 icon: Icon(

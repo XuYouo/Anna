@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -43,17 +44,14 @@ Future<void> openDesktopChatLink(
 }) async {
   void report(String message) {
     if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.removeCurrentSnackBar();
-    messenger?.showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 420.0),
-        content: Text(message, maxLines: 3, overflow: TextOverflow.ellipsis),
-        action: SnackBarAction(
-          label: '复制链接',
-          onPressed: () => Clipboard.setData(ClipboardData(text: href)),
-        ),
+    showDesktopNotification(
+      context,
+      message,
+      tone: DesktopNotificationTone.error,
+      dedupeKey: 'chat-link',
+      action: DesktopNotificationAction(
+        label: '复制链接',
+        onPressed: () => Clipboard.setData(ClipboardData(text: href)),
       ),
     );
   }

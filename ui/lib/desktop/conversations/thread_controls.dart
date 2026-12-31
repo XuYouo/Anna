@@ -990,7 +990,11 @@ class RelatedThreadBar extends StatelessWidget {
     final parent = controller.recordById(record.thread.parentId);
     final children = controller
         .childrenOf(record.id)
-        .where((c) => c.thread.kind != DesktopThreadKind.delegated);
+        .where(
+          (c) =>
+              c.thread.kind != DesktopThreadKind.delegated &&
+              c.thread.kind != DesktopThreadKind.side,
+        );
     if (parent == null && children.isEmpty && agents == null) {
       return const SizedBox.shrink();
     }

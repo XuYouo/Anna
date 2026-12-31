@@ -26,6 +26,7 @@ import 'package:ui/desktop/shell/desktop_chat_link.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
 import 'package:ui/desktop/shell/desktop_message_item.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/desktop_file_drop.dart';
@@ -537,16 +538,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
 
   void _showSnack(String message) {
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.hideCurrentSnackBar();
-    messenger?.showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 360.0),
-        content: Text(message, style: const TextStyle(fontSize: 12.5)),
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    showDesktopNotification(context, message);
   }
 
   KeyEventResult _handleGlobalKeyEvent(FocusNode node, KeyEvent event) {
@@ -1217,18 +1209,29 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     required bool rightHidden,
     required bool padHeader,
   }) {
-    final activePresetId = record?.presetId ?? controller.defaultPresetId;
-    final agentLabel = record == null
-        ? controller.presetById(activePresetId).name
-        : presetLabelFor(record);
+    final sideChats = record == null
+        ? const <DesktopHeaderSideChatItem>[]
+        : <DesktopHeaderSideChatItem>[
+            for (final child in controller.childrenOf(record.id))
+              if (child.thread.kind == DesktopThreadKind.side)
+                DesktopHeaderSideChatItem(
+                  id: child.id,
+                  title: child.title,
+                  active:
+                      controller.sideConversation?.id == child.id &&
+                      controller.workspacePanelOpen,
+                  busy: controller.isThreadOccupied(child.id),
+                  waitingPermission: controller.hasPendingPermission(child.id),
+                  onSelected: () => _openAgent(
+                    (owner: child.id, nativeKey: null),
+                    main: _openInAlternatePane
+                        ? !controller.openRelatedInMain
+                        : null,
+                  ),
+                ),
+          ];
     return DesktopChatHeader(
       title: record?.title,
-      activeAcpAgentId: activePresetId,
-      agentLabel: agentLabel,
-      workspaceName: record == null
-          ? _pendingProjectName
-          : _workspaceDisplayName(record),
-      workspacePath: record?.cwd ?? controller.newChatCwd,
       showMenuButton: !padHeader,
       showSidebarExpandButton: padHeader && leftHidden,
       showTrafficLightInset: !padHeader || leftHidden,
@@ -1238,6 +1241,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       onWorkspacePaneTap: _hasWorkspace ? _toggleFiles : null,
       onSchedules: leftHidden ? _showSchedulePane : null,
       onNewConversation: () => unawaited(_createConversationFlow()),
+      sideChats: sideChats,
       actions: [
         if (record != null) ...[
           ChatAppBarAction(
@@ -1771,11 +1775,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     } catch (_) {
       return const <String>{};
     }
-  }
-
-  String? get _pendingProjectName {
-    final cwd = controller.newChatCwd;
-    return cwd == null ? null : _projectName(cwd);
   }
 
   String _workspaceDisplayName(DesktopConversationRecord record) =>

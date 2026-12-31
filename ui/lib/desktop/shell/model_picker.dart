@@ -214,8 +214,11 @@ class _DesktopModelPickerState extends State<DesktopModelPicker> {
       if (current()) widget.onFocus();
     } catch (e) {
       if (mounted && current()) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(workbenchError(e))));
+        showDesktopNotification(
+          context,
+          workbenchError(e),
+          tone: DesktopNotificationTone.error,
+        );
       }
     } finally {
       if (mounted) setState(() => _applying = false);

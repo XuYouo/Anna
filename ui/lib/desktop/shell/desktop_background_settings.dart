@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -269,9 +270,11 @@ class _DesktopBackgroundCropDialogState
       Navigator.of(context).pop(bytes);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
+      showDesktopNotification(
         context,
-      ).showSnackBar(SnackBar(content: Text('裁剪失败：$error')));
+        '裁剪失败：$error',
+        tone: DesktopNotificationTone.error,
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -768,9 +771,11 @@ class _DesktopBackgroundSettingsSectionState
       final file = File(pickedPath);
       if (!await file.exists()) {
         if (mounted) {
-          ScaffoldMessenger.of(
+          showDesktopNotification(
             context,
-          ).showSnackBar(const SnackBar(content: Text('所选图片文件不存在')));
+            '所选图片文件不存在',
+            tone: DesktopNotificationTone.error,
+          );
         }
         return;
       }
@@ -822,9 +827,11 @@ class _DesktopBackgroundSettingsSectionState
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        showDesktopNotification(
           context,
-        ).showSnackBar(SnackBar(content: Text('设置背景失败：$error')));
+          '设置背景失败：$error',
+          tone: DesktopNotificationTone.error,
+        );
       }
     } finally {
       if (mounted) setState(() => _picking = false);
@@ -871,9 +878,11 @@ class _DesktopBackgroundSettingsSectionState
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        showDesktopNotification(
           context,
-        ).showSnackBar(SnackBar(content: Text('裁剪背景失败：$error')));
+          '裁剪背景失败：$error',
+          tone: DesktopNotificationTone.error,
+        );
       }
     } finally {
       if (mounted) setState(() => _picking = false);

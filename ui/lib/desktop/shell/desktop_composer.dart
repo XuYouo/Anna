@@ -12,6 +12,7 @@ import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/shell/composer_markdown.dart';
 import 'package:ui/desktop/shell/composer_paste.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/shell/desktop_dictation.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
@@ -179,12 +180,10 @@ class DesktopComposerState extends State<DesktopComposer>
       _insertText(text);
     } catch (error) {
       if (!mounted || _dictation != token) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(
-            error is StateError ? error.message : '听写不可用，请检查系统语音识别设置',
-          ),
-        ),
+      showDesktopNotification(
+        context,
+        error is StateError ? error.message : '听写不可用，请检查系统语音识别设置',
+        tone: DesktopNotificationTone.error,
       );
     } finally {
       if (mounted && _dictation == token) setState(() => _dictation = null);

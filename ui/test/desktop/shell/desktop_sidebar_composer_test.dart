@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
@@ -119,11 +120,48 @@ void main() {
       final normalDy = tester.getTopLeft(find.text('普通会话')).dy;
       expect(pinnedDy, lessThan(normalDy));
 
-      // Collapse project group via header tap.
-      await tester.tap(find.byKey(const ValueKey('project-header-/work/app')));
+      // Collapse project group via header tap: steady folder icon + rotating chevron.
+      final projectHeader = find.byKey(const ValueKey('project-header-/work/app'));
+      expect(
+        find.descendant(
+          of: projectHeader,
+          matching: find.byIcon(LucideIcons.folder),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.descendant(
+                of: projectHeader,
+                matching: find.byType(AnimatedRotation),
+              ),
+            )
+            .turns,
+        0.0,
+      );
+      await tester.tap(projectHeader);
       await tester.pump(const Duration(milliseconds: 350));
       expect(groupCollapsed, isTrue);
       expect(find.text('置顶会话'), findsNothing);
+      expect(
+        find.descendant(
+          of: projectHeader,
+          matching: find.byIcon(LucideIcons.folder),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.descendant(
+                of: projectHeader,
+                matching: find.byType(AnimatedRotation),
+              ),
+            )
+            .turns,
+        -0.25,
+      );
 
       final search = find.byKey(const ValueKey('sidebar-search-button'));
       final collapse = find.byKey(const ValueKey('sidebar-collapse-button'));

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 
 import 'workspace_change_notifier.dart';
 import 'workspace_fs.dart';
@@ -446,11 +447,11 @@ class _TreeFileRow extends StatelessWidget {
           ClipboardData(text: controller.fs.absoluteOf(entry.relativePath)),
         );
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('已复制绝对路径'),
-              duration: Duration(seconds: 1),
-            ),
+          showDesktopNotification(
+            context,
+            '已复制绝对路径',
+            tone: DesktopNotificationTone.success,
+            duration: const Duration(milliseconds: 1600),
           );
         }
     }

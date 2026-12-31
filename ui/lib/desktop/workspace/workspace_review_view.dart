@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -141,8 +142,11 @@ class _WorkspaceReviewViewState extends State<WorkspaceReviewView> {
         _anchor = null;
         _end = null;
       });
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('已$action $path')));
+      showDesktopNotification(
+        context,
+        '已$action $path',
+        tone: DesktopNotificationTone.success,
+      );
     } catch (e) {
       if (mounted) setState(() => _error = workbenchError(e));
     } finally {

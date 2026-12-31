@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/desktop_models.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 
 /// Both the Edit menu and the keyboard use the focused field's paste action.
 class ComposerPaste extends StatelessWidget {
@@ -67,9 +68,11 @@ class _PasteImages extends Action<PasteTextIntent> {
       // The host may only support standard text editing.
     } on PlatformException {
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(
+        showDesktopNotification(
           context,
-        )?.showSnackBar(const SnackBar(content: Text('无法读取剪贴板图片，请重新复制或选择文件')));
+          '无法读取剪贴板图片，请重新复制或选择文件',
+          tone: DesktopNotificationTone.error,
+        );
       }
       return;
     }

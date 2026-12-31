@@ -138,11 +138,12 @@ class _InstallHint extends StatelessWidget {
 Future<void> _copyValue(BuildContext context, String value) async {
   await Clipboard.setData(ClipboardData(text: value));
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('已复制'), duration: Duration(seconds: 1)),
-      );
+    showDesktopNotification(
+      context,
+      '已复制',
+      tone: DesktopNotificationTone.success,
+      duration: const Duration(milliseconds: 1600),
+    );
   }
 }
 

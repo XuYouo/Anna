@@ -1480,12 +1480,22 @@ void main() {
       '> 可引用\n\n',
     );
     expect(c.draftFor(id), parentDraft);
-    // Sending materializes the side chat, adds it to RelatedThreadBar and search.
+    // Sending materializes the side chat; it stays out of the inline bar and
+    // is accessible from the header `...` menu and quick search.
     await tap(key('desktop-send-button').last);
     final side = c.sideConversation!;
     expect(c.draftFor(id), parentDraft);
     expect(key('sidebar-conv-${side.id}'), findsNothing);
-    expect(key('related-${side.id}'), findsOneWidget);
+    expect(key('related-${side.id}'), findsNothing);
+    expect(key('chat-app-bar-mode-icon'), findsNothing);
+    expect(key('chat-app-bar-mode-label'), findsNothing);
+    c.hideRelated(revealWorkspace: false);
+    await settle();
+    await tap(key('chat-app-bar-more-button'));
+    expect(key('header-side-chat-${side.id}'), findsOneWidget);
+    await tap(key('header-side-chat-${side.id}'));
+    expect(c.sideConversation?.id, side.id);
+    expect(c.workspacePanelOpen, isTrue);
     await tap(key('sidebar-search-button'));
     await enter(key('quick-search-field'), '侧聊');
     expect(key('quick-search-item-${side.id}'), findsOneWidget);

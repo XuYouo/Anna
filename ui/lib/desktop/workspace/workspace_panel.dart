@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 
@@ -691,34 +692,37 @@ class _WorkspacePanelState extends State<WorkspacePanel>
     }
     switch (result.status) {
       case WorkspaceWriteStatus.written:
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已保存'), duration: Duration(seconds: 1)),
+        showDesktopNotification(
+          context,
+          '已保存',
+          tone: DesktopNotificationTone.success,
+          duration: const Duration(milliseconds: 1600),
         );
         return true;
       case WorkspaceWriteStatus.conflict:
         return _showConflictDialog(bootstrap);
       case WorkspaceWriteStatus.binaryConflict:
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('文件已被外部改成二进制内容,无法继续保存'),
-            duration: Duration(seconds: 3),
-          ),
+        showDesktopNotification(
+          context,
+          '文件已被外部改成二进制内容,无法继续保存',
+          tone: DesktopNotificationTone.error,
+          duration: const Duration(seconds: 3),
         );
         return false;
       case WorkspaceWriteStatus.missing:
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('文件已被外部删除,保存中止'),
-            duration: Duration(seconds: 3),
-          ),
+        showDesktopNotification(
+          context,
+          '文件已被外部删除,保存中止',
+          tone: DesktopNotificationTone.error,
+          duration: const Duration(seconds: 3),
         );
         return false;
       case WorkspaceWriteStatus.notAccessible:
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('保存失败: ${result.detail ?? '不可访问'}'),
-            duration: const Duration(seconds: 3),
-          ),
+        showDesktopNotification(
+          context,
+          '保存失败: ${result.detail ?? '不可访问'}',
+          tone: DesktopNotificationTone.error,
+          duration: const Duration(seconds: 3),
         );
         return false;
     }
@@ -756,11 +760,11 @@ class _WorkspacePanelState extends State<WorkspacePanel>
       if (!mounted) {
         return false;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已重新加载外部修改(本地编辑已丢弃)'),
-          duration: Duration(seconds: 2),
-        ),
+      showDesktopNotification(
+        context,
+        '已重新加载外部修改(本地编辑已丢弃)',
+        tone: DesktopNotificationTone.info,
+        duration: const Duration(seconds: 2),
       );
       return false;
     }
@@ -769,16 +773,19 @@ class _WorkspacePanelState extends State<WorkspacePanel>
       return false;
     }
     if (result.status == WorkspaceWriteStatus.written) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已覆盖保存'), duration: Duration(seconds: 1)),
+      showDesktopNotification(
+        context,
+        '已覆盖保存',
+        tone: DesktopNotificationTone.success,
+        duration: const Duration(milliseconds: 1600),
       );
       return true;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('保存失败: ${result.detail ?? result.status.name}'),
-        duration: const Duration(seconds: 3),
-      ),
+    showDesktopNotification(
+      context,
+      '保存失败: ${result.detail ?? result.status.name}',
+      tone: DesktopNotificationTone.error,
+      duration: const Duration(seconds: 3),
     );
     return false;
   }

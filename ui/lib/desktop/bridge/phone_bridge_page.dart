@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:ui/desktop/bridge/phone_bridge.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/navigation/page_route.dart';
@@ -110,15 +111,13 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
 
   void _copyPayload(String payload) {
     Clipboard.setData(ClipboardData(text: payload));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _text(
-            '配对信息已复制，可粘贴到手机或另一台电脑',
-            'Pairing info copied. Paste it on your phone or another computer.',
-          ),
-        ),
+    showDesktopNotification(
+      context,
+      _text(
+        '配对信息已复制，可粘贴到手机或另一台电脑',
+        'Pairing info copied. Paste it on your phone or another computer.',
       ),
+      tone: DesktopNotificationTone.success,
     );
   }
 
@@ -131,15 +130,13 @@ class _PhoneBridgePageState extends State<PhoneBridgePage> {
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _text(
-              '无法打开浏览器，请手动访问链接：$url',
-              'Cannot open a browser; visit this link manually: $url',
-            ),
-          ),
+      showDesktopNotification(
+        context,
+        _text(
+          '无法打开浏览器，请手动访问链接：$url',
+          'Cannot open a browser; visit this link manually: $url',
         ),
+        tone: DesktopNotificationTone.error,
       );
     }
   }

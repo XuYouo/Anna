@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/l10n/l10n.dart';
 import 'package:ui/theme/app_icon_controller.dart';
 import 'package:ui/theme/app_icon_variant.dart';
@@ -65,13 +66,23 @@ class AppIconSetting extends StatelessWidget {
                               variant,
                             );
                             if (!applied && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    context.l10n.appearanceAppIconUpdateFailed,
+                              if (desktop) {
+                                showDesktopNotification(
+                                  context,
+                                  context.l10n.appearanceAppIconUpdateFailed,
+                                  tone: DesktopNotificationTone.error,
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      context
+                                          .l10n
+                                          .appearanceAppIconUpdateFailed,
+                                    ),
                                   ),
-                                ),
-                              );
+                                );
+                              }
                             }
                           },
                         ),

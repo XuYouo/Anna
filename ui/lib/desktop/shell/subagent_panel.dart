@@ -680,8 +680,11 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
               'https',
               'mailto',
             }.contains(Uri.tryParse(href)?.scheme)) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('请在远端电脑打开此文件')));
+          showDesktopNotification(
+            context,
+            '请在远端电脑打开此文件',
+            tone: DesktopNotificationTone.warning,
+          );
           return;
         }
         await openDesktopChatLink(
