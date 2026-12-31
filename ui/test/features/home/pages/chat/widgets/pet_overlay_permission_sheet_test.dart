@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/features/home/pages/authorize/widgets/permission_prompt_sheet.dart';
-import 'package:ui/features/home/pages/authorize/widgets/permission_section.dart';
+import 'package:ui/widgets/permissions/permission_section.dart';
 import 'package:ui/features/home/pages/chat/widgets/pet_overlay_permission_sheet.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/widgets/omni_glass.dart';

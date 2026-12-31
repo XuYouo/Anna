@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_details_sheet.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/artifact_card.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
+import 'package:ui/chat/timeline/agent_run_details_sheet.dart';
+import 'package:ui/chat/cards/artifact_card.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_message_model.dart';

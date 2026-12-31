@@ -80,12 +80,12 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     var profile = resolvedSelection == null
         ? null
         : _modelProviderProfiles
-              .where((item) => item.id == resolvedSelection!.providerProfileId)
+              .where((item) => item.id == resolvedSelection.providerProfileId)
               .firstOrNull;
     profile ??= resolvedSelection == null
         ? null
         : profilesPayload.profiles
-              .where((item) => item.id == resolvedSelection!.providerProfileId)
+              .where((item) => item.id == resolvedSelection.providerProfileId)
               .firstOrNull;
     if (profile == null) {
       // Older builds let normal-chat model selection live only in Flutter
@@ -506,8 +506,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
         current: serverEffort,
         options: extractAcpReasoningEffortIds(response),
       );
-      final effortConfigId =
-          extractAcpReasoningEffortConfigId(response) ?? 'reasoning_effort';
       if (!mounted ||
           !isCurrentAgentModelLoad(
             requestId: requestId,
@@ -543,7 +541,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
             ? normalizedServerEffort
             : effortOptions.firstOrNull;
         _agentReasoningEffortOptions = effortOptions;
-        _agentReasoningEffortConfigId = effortConfigId;
         _agentModelListError = null;
       });
     } catch (error) {
@@ -642,7 +639,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _selectAgentModel(
     String modelId, {
     bool clearComposer = true,
@@ -700,44 +696,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
       _messageController.clear();
       _hideSlashCommandPanel();
     }
-  }
-
-  @override
-  Future<void> _selectAgentReasoningEffort(String effort) async {
-    final normalized = _normalizeAgentReasoningEffort(effort);
-    if (normalized == null ||
-        !_agentReasoningEffortOptions.contains(normalized)) {
-      return;
-    }
-    try {
-      await _setAgentConfigOption(
-        configId: _agentReasoningEffortConfigId ?? 'reasoning_effort',
-        value: normalized,
-      );
-    } catch (error) {
-      if (mounted) {
-        showToast(
-          formatAgentRuntimeErrorForUser(
-            error,
-            english: LegacyTextLocalizer.isEnglish,
-          ),
-          type: ToastType.error,
-        );
-      }
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _activeAgentReasoningEffort = normalized;
-      _agentReasoningEffortOptions = _mergeAgentReasoningEffortOptions(
-        current: normalized,
-        options: _agentReasoningEffortOptions,
-      );
-    });
-    await _writeAgentPreference(
-      _kAgentReasoningEffortPreferenceKey,
-      normalized,
-    );
   }
 
   @override
@@ -803,7 +761,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Future<void> _activateAgentPlanMode({
     bool persistOnly = false,
     bool dismissPanel = true,
@@ -839,7 +796,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _deactivateAgentPlanMode({bool dismissPanel = true}) async {
     if (_isAgentCollaborationModeListLoading) return;
     final generation = _conversationTargetRequestId;
@@ -1011,7 +967,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _executeAgentInitCommand({
     List<Map<String, dynamic>> attachments = const [],
   }) async {
@@ -1022,7 +977,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Future<void> _startAgentReviewCommand() async {
     if (_availableAcpCommandForText('/review') == null) {
       _showSnackBar(
@@ -1035,7 +989,6 @@ mixin _ChatPageAgentMixin on _ChatPageStateBase {
     if (_isAiResponding) {
       return;
     }
-    final generation = _conversationTargetRequestId;
     _inputFocusNode.unfocus();
     _messageController.clear();
     _hideSlashCommandPanel();

@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
+import 'package:ui/constants/execution_permissions.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/permission_registry.dart';
 import 'package:ui/services/permission_service.dart';

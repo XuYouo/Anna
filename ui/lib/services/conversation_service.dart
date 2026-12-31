@@ -5,8 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:ui/models/conversation_model.dart';
 import 'package:ui/models/conversation_thread_target.dart';
 import 'package:ui/services/storage_service.dart';
-import 'package:ui/services/assists_core_service.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 
 class ConversationService {
   static const Duration recentConversationWindow = Duration(days: 7);

@@ -4,7 +4,7 @@ import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/flclash/page_activity.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:ui/features/home/pages/authorize/accessibility_permission_prompt.dart';
+import 'package:ui/widgets/permissions/accessibility_permission_prompt.dart';
 import 'package:ui/l10n/l10n.dart';
 import 'package:ui/services/special_permission.dart';
 import 'package:ui/services/personal_context_service.dart';

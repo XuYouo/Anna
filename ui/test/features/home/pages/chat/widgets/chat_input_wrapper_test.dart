@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 
 void main() {
   testWidgets(

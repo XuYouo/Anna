@@ -706,9 +706,9 @@ class _AgentTranscriptState extends State<_AgentTranscript> {
             surfaceBrightness: Theme.of(context).brightness,
           );
           return ChatMessageList(
+            key: ValueKey(row.ref),
             messages: messages,
             scrollController: _scroll,
-            onBeforeTaskExecute: () async {},
             showEmptyGreeting: false,
             useAcpPresentation: true,
             visualProfile: visualProfile,

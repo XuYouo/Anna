@@ -1,44 +1,39 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
-import 'package:ui/utils/picked_attachment_metadata.dart';
+import 'package:ui/features/home/pages/common/chat_attachment_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:ui/chat/messages/chat_attachments.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
-import 'package:ui/models/chat_link_preview.dart';
+import 'package:ui/chat/messages/chat_link_previews.dart';
+import 'package:ui/chat/messages/observable_chat_message_list.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/models/conversation_model.dart';
 
-import 'widgets/message_bubble.dart';
-import 'widgets/chat_input_area.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 
 import 'package:ui/services/agent_runtime_service.dart';
 import 'package:ui/features/home/pages/command_overlay/services/manual_recording_flow_controller.dart';
 import 'package:ui/features/home/pages/command_overlay/services/manual_recording_result_card.dart';
 import 'package:ui/features/task/run_log/omniflow_tool_client.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
 import 'package:ui/features/home/pages/chat/utils/deep_thinking_persistence.dart';
 import 'package:ui/features/home/pages/chat/utils/keyboard_inset_motion_tracker.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_group_message.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
+import 'package:ui/chat/widgets/chat_empty_greeting.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/services/screen_dialog_service.dart';
 import 'package:ui/services/conversation_service.dart';
 import 'package:ui/services/conversation_history_service.dart';
 import 'package:ui/services/scene_model_config_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
-import 'package:ui/services/link_preview_service.dart';
 import 'package:ui/widgets/ai_generated_badge.dart';
 import 'package:ui/constants/openclaw/openclaw_keys.dart';
 import 'package:ui/utils/ui.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/flclash/liquid_glass.dart';
 import 'package:ui/widgets/omni_sheet_motion.dart';
 
-/// 聊天上下文存储的key
-const String kChatContextStorageKey = 'chat_context_for_summary';
 const String kChatResumeAfterAuthKey = 'chat_resume_after_auth';
 
 /// 启动场景类型
@@ -82,7 +77,9 @@ class _ChatBotSheetState extends State<ChatBotSheet>
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
   late final _sheetElastic = OmniSheetElasticController(this);
-  final List<ChatMessageModel> _messages = [];
+  // Before admission the sheet holds the user's draft. From admission on
+  // this references the coordinator's observable list, including on follow-up.
+  List<ChatMessageModel> _messages = [];
   final FocusNode _inputFocusNode = FocusNode();
   final GlobalKey<ChatInputAreaState> _chatInputAreaKey =
       GlobalKey<ChatInputAreaState>();
@@ -91,16 +88,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
   final List<ChatInputAttachment> _pendingAttachments = <ChatInputAttachment>[];
 
   bool _isAiResponding = false;
-  bool _isCheckingExecutableTask = false; // 是否正在判断可执行任务
   bool _isPopupVisible = false;
-
-  final Map<String, String> _currentAiMessages = {};
-  bool _autoStickMessageListToLatest = true;
-  bool _messageStickToLatestScheduled = false;
-  bool _messageListScrollWasUserDriven = false;
-  ScrollDirection _lastMessageUserScrollDirection = ScrollDirection.idle;
-  bool _isProgrammaticMessageStickToLatest = false;
-  static const double _messageLatestEdgeTolerance = 48.0;
 
   String? _currentDispatchTurnId;
   String? _acpSessionId;
@@ -133,7 +121,6 @@ class _ChatBotSheetState extends State<ChatBotSheet>
 
   // 控制输入框显示/隐藏
   bool _isInputAreaVisible = true;
-  bool _isExecutingTask = false; // 是否正在执行任务
 
   // 对话持久化相关
   int? _currentConversationId;
@@ -156,15 +143,15 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     // 根据启动场景处理上下文
     if (widget.launchScene == ChatBotLaunchScene.summary) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadSavedContextAndNotifyNative();
+        if (mounted) _addLoadingMessage();
       });
     } else if (widget.launchScene == ChatBotLaunchScene.resumeAfterAuth) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadResumeDataAndResend();
+        if (!mounted || _closeRequested) return;
+        _restoreAuthorizationDraft();
       });
     } else {
-      // 普通场景：清空保存的上下文和恢复数据
-      _clearSavedContext();
+      // A fresh command supersedes a pending authorization draft.
       StorageService.remove(kChatResumeAfterAuthKey);
 
       // 如果有初始文本或附件，立即发送
@@ -173,6 +160,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
           widget.initialAttachments.isNotEmpty;
       if (hasInitialPayload) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _closeRequested) return;
           _pendingAttachments
             ..clear()
             ..addAll(_chatInputAttachmentsFromMaps(widget.initialAttachments));
@@ -431,32 +419,20 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     return true;
   }
 
-  /// 保存当前聊天上下文到本地存储
-  Future<void> _saveChatContext() async {
-    try {
-      final List<Map<String, dynamic>> contextList = _messages
-          .where((msg) => !msg.isLoading)
-          .map((msg) => msg.toJson())
-          .toList();
-      await StorageService.setJson(kChatContextStorageKey, contextList);
-    } catch (e) {
-      debugPrint('保存聊天上下文失败: $e');
-    }
-  }
-
-  Future<void> _handleBeforeTaskExecute() async {
-    await _saveChatContext();
-    await _saveConversationToDb();
-  }
-
   /// 保存对话到数据库，用于持久化对话历史
   Future<void> _saveConversationToDb({bool markComplete = false}) async {
     if (_messages.isEmpty) return;
 
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
-      final lastMessage = _messages.isNotEmpty ? (_messages[0].text ?? '') : '';
+      final lastMessage = _messages.first.text ?? '';
       final messageCount = _messages.length;
+      final thinkingCards = _messages
+          .where(
+            (item) =>
+                item.type == 2 && item.cardData?['type'] == 'deep_thinking',
+          )
+          .toList(growable: false);
 
       final firstUserMessage = _messages.firstWhere(
         (m) => m.user == 1,
@@ -494,9 +470,6 @@ class _ChatBotSheetState extends State<ChatBotSheet>
             createdAt: now,
             updatedAt: now,
           );
-          // 同步对话ID到Kotlin层，用于任务完成后导航
-          await ConversationService.setCurrentConversationId(newId);
-          await ConversationHistoryService.saveCurrentConversationId(newId);
           debugPrint('[ChatBotSheet] 创建对话成功，ID: $newId');
         }
       }
@@ -535,10 +508,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
           preserveLatestMetadata: true,
         );
         _currentConversation = updatedConversation;
-        for (final message in _messages.where((item) {
-          final cardData = item.cardData;
-          return item.type == 2 && cardData?['type'] == 'deep_thinking';
-        })) {
+        for (final message in thinkingCards) {
           final cardData = message.cardData;
           if (cardData == null) continue;
           await ConversationHistoryService.upsertConversationUiCard(
@@ -562,37 +532,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     }
   }
 
-  /// 加载保存的聊天上下文并通知原生层
-  Future<void> _loadSavedContextAndNotifyNative() async {
-    try {
-      // final savedContext = StorageService.getJson<List<dynamic>>(kChatContextStorageKey);
-      // if (savedContext != null && savedContext.isNotEmpty) {
-      //   final List<ChatMessageModel> loadedMessages = savedContext
-      //       .map((json) => ChatMessageModel.fromJson(Map<String, dynamic>.from(json)))
-      //       .toList();
-      //   setState(() {
-      //     _messages.clear();
-      //     _messages.addAll(loadedMessages);
-      //   });
-      // }
-
-      // 添加loading消息
-      _addLoadingMessage();
-    } catch (e) {
-      debugPrint('加载聊天上下文失败: $e');
-    }
-  }
-
-  /// 清空保存的聊天上下文
-  Future<void> _clearSavedContext() async {
-    try {
-      await StorageService.remove(kChatContextStorageKey);
-    } catch (e) {
-      debugPrint('清空聊天上下文失败: $e');
-    }
-  }
-
-  Future<void> _loadResumeDataAndResend() async {
+  Future<void> _restoreAuthorizationDraft() async {
     try {
       final resumeData = StorageService.getJson<Map<String, dynamic>>(
         kChatResumeAfterAuthKey,
@@ -601,10 +541,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
 
       final timestamp = resumeData['timestamp'] as int? ?? 0;
       final now = DateTime.now().millisecondsSinceEpoch;
-      if (timestamp > 0 && now - timestamp > 30 * 60 * 1000) {
-        await StorageService.remove(kChatResumeAfterAuthKey);
-        return;
-      }
+      if (timestamp > 0 && now - timestamp > 30 * 60 * 1000) return;
 
       final rawMessages = (resumeData['messages'] as List?) ?? const [];
       final prompt = (resumeData['prompt'] as String?) ?? '';
@@ -624,8 +561,13 @@ class _ChatBotSheetState extends State<ChatBotSheet>
         });
       }
 
+      // Old authorization drafts have no ACP reservation. Restore the
+      // editor and leave the next submission to the user.
       if (prompt.isNotEmpty) {
-        await _sendMessage(text: prompt, appendUserBubble: false);
+        _messageController.value = TextEditingValue(
+          text: prompt,
+          selection: TextSelection.collapsed(offset: prompt.length),
+        );
       }
     } catch (e) {
       debugPrint('加载授权恢复数据失败: $e');
@@ -641,7 +583,9 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     // Closing the presentation is not proof that an ACP turn completed. A
     // cancelled/unfinished turn remains an active conversation; only an ACP
     // terminal event (or an explicit user cancellation) may complete it.
-    unawaited(_saveConversationToDb(markComplete: !hasLiveTurn));
+    if (_currentConversationId != null) {
+      unawaited(_saveConversationToDb(markComplete: !hasLiveTurn));
+    }
   }
 
   @override
@@ -706,11 +650,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     super.dispose();
   }
 
-  bool get _hasLiveAcpTurn =>
-      _currentDispatchTurnId != null ||
-      _isAiResponding ||
-      _isCheckingExecutableTask ||
-      _isExecutingTask;
+  bool get _hasLiveAcpTurn => _currentDispatchTurnId != null || _isAiResponding;
 
   /// Close the ACP resources owned by this short-lived presentation. The
   /// session id is obtained from `session/new` before `session/prompt`, so a
@@ -778,24 +718,10 @@ class _ChatBotSheetState extends State<ChatBotSheet>
       debugPrint('ACP cancellation returned before prompt response');
       return;
     }
-    if (runtime != null) {
-      setState(() {
-        _messages
-          ..clear()
-          ..addAll(runtime.messages);
-        _currentAiMessages
-          ..clear()
-          ..addAll(runtime.currentAiMessages);
-        _isAiResponding = runtime.isAiResponding;
-        _currentDispatchTurnId = runtime.currentDispatchTurnId;
-      });
-    }
     _resetDispatchState();
     if (mounted) {
       setState(() {
         _isAiResponding = false;
-        _isCheckingExecutableTask = false;
-        _isExecutingTask = false;
         _isInputAreaVisible = true;
       });
     }
@@ -843,355 +769,34 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     });
   }
 
-  double _messageLatestOffset(ScrollMetrics metrics) {
-    return switch (metrics.axisDirection) {
-      AxisDirection.down || AxisDirection.right => metrics.maxScrollExtent,
-      AxisDirection.up || AxisDirection.left => metrics.minScrollExtent,
-    };
-  }
-
-  double _messageDistanceToLatest(ScrollMetrics metrics) {
-    return (metrics.pixels - _messageLatestOffset(metrics)).abs();
-  }
-
-  bool _isMessageListNearLatest([ScrollMetrics? metrics]) {
-    final resolvedMetrics = metrics;
-    if (resolvedMetrics != null) {
-      return _messageDistanceToLatest(resolvedMetrics) <=
-          _messageLatestEdgeTolerance;
-    }
-    if (!_messageScrollController.hasClients) {
-      return true;
-    }
-    return _messageDistanceToLatest(_messageScrollController.position) <=
-        _messageLatestEdgeTolerance;
-  }
-
-  void _scheduleMessageStickToLatest() {
-    if (!_autoStickMessageListToLatest || _messageStickToLatestScheduled) {
-      return;
-    }
-    _messageStickToLatestScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _messageStickToLatestScheduled = false;
-      if (!mounted || !_messageScrollController.hasClients) {
-        return;
-      }
-      if (!_autoStickMessageListToLatest) {
-        return;
-      }
-      final position = _messageScrollController.position;
-      final target = _messageLatestOffset(position);
-      if ((target - position.pixels).abs() < 0.5) {
-        return;
-      }
-      _isProgrammaticMessageStickToLatest = true;
-      try {
-        _messageScrollController.jumpTo(target);
-      } finally {
-        _isProgrammaticMessageStickToLatest = false;
-      }
-    });
-  }
-
-  bool _isMessageDirectionAwayFromLatest(
-    ScrollDirection direction,
-    AxisDirection axisDirection,
-  ) {
-    return switch (axisDirection) {
-      AxisDirection.down ||
-      AxisDirection.right => direction == ScrollDirection.forward,
-      AxisDirection.up ||
-      AxisDirection.left => direction == ScrollDirection.reverse,
-    };
-  }
-
-  bool _isMessageDeltaAwayFromLatest(
-    double? scrollDelta,
-    AxisDirection axisDirection,
-  ) {
-    if (scrollDelta == null || scrollDelta == 0.0) {
-      return false;
-    }
-    return switch (axisDirection) {
-      AxisDirection.down || AxisDirection.right => scrollDelta < 0.0,
-      AxisDirection.up || AxisDirection.left => scrollDelta > 0.0,
-    };
-  }
-
-  bool _isMessageDeltaTowardLatest(
-    double? scrollDelta,
-    AxisDirection axisDirection,
-  ) {
-    if (scrollDelta == null || scrollDelta == 0.0) {
-      return false;
-    }
-    return switch (axisDirection) {
-      AxisDirection.down || AxisDirection.right => scrollDelta > 0.0,
-      AxisDirection.up || AxisDirection.left => scrollDelta < 0.0,
-    };
-  }
-
-  void _handleStreamingTextLayoutChanged() {
-    if (_autoStickMessageListToLatest || _isMessageListNearLatest()) {
-      _autoStickMessageListToLatest = true;
-      _scheduleMessageStickToLatest();
-    }
-  }
-
-  void _handleParentScrollHandoff() {
-    _autoStickMessageListToLatest = false;
-    _messageListScrollWasUserDriven = false;
-    _lastMessageUserScrollDirection = ScrollDirection.idle;
-  }
-
-  void _handleMessageScrollNotification(ScrollNotification notification) {
-    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
-      return;
-    }
-    if (_isProgrammaticMessageStickToLatest) {
-      return;
-    }
-    if (notification is UserScrollNotification) {
-      if (notification.direction != ScrollDirection.idle) {
-        _messageListScrollWasUserDriven = true;
-        _lastMessageUserScrollDirection = notification.direction;
-        if (_isMessageDirectionAwayFromLatest(
-          notification.direction,
-          notification.metrics.axisDirection,
-        )) {
-          _autoStickMessageListToLatest = false;
+  Future<void> _syncMessageLinkPreviews(String messageId) {
+    final startingId = _currentConversationId;
+    return syncChatLinkPreviews(
+      messageId: messageId,
+      includeReplies: true,
+      currentMessages: () =>
+          mounted &&
+              (startingId == null || startingId == _currentConversationId)
+          ? _messages
+          : null,
+      replace: (index, message) {
+        if (_messages is ObservableChatMessageList) {
+          _messages[index] = message;
+        } else {
+          setState(() => _messages[index] = message);
         }
-      }
-      return;
-    }
-    final isUserDrivenUpdate =
-        (notification is ScrollUpdateNotification &&
-            notification.dragDetails != null) ||
-        (notification is OverscrollNotification &&
-            notification.dragDetails != null);
-    if (isUserDrivenUpdate) {
-      _messageListScrollWasUserDriven = true;
-      if (notification is ScrollUpdateNotification &&
-          _isMessageDeltaAwayFromLatest(
-            notification.scrollDelta,
-            notification.metrics.axisDirection,
-          )) {
-        _autoStickMessageListToLatest = false;
-      } else {
-        _autoStickMessageListToLatest = _isMessageListNearLatest(
-          notification.metrics,
+      },
+      persist: () async {
+        final id = _currentConversationId;
+        if (id == null) return;
+        await _runtimeCoordinator.persistConversationMessageSnapshot(
+          conversationId: id,
+          mode: _runtimeMode,
+          messages: _messages,
+          conversation: _currentConversation,
         );
-      }
-      return;
-    }
-    if (notification is ScrollUpdateNotification) {
-      final movedAway = _isMessageDeltaAwayFromLatest(
-        notification.scrollDelta,
-        notification.metrics.axisDirection,
-      );
-      final movedToward = _isMessageDeltaTowardLatest(
-        notification.scrollDelta,
-        notification.metrics.axisDirection,
-      );
-      if (movedAway ||
-          (_messageListScrollWasUserDriven &&
-              !_isMessageListNearLatest(notification.metrics))) {
-        _autoStickMessageListToLatest = false;
-      } else if (movedToward &&
-          _isMessageListNearLatest(notification.metrics)) {
-        _autoStickMessageListToLatest = true;
-      }
-      return;
-    }
-    if (notification is ScrollEndNotification) {
-      if (_messageListScrollWasUserDriven) {
-        final nearLatest = _isMessageListNearLatest(notification.metrics);
-        if (!nearLatest) {
-          _autoStickMessageListToLatest = false;
-        } else if (!_isMessageDirectionAwayFromLatest(
-          _lastMessageUserScrollDirection,
-          notification.metrics.axisDirection,
-        )) {
-          _autoStickMessageListToLatest = true;
-        }
-      }
-      _messageListScrollWasUserDriven = false;
-      _lastMessageUserScrollDirection = ScrollDirection.idle;
-    }
-  }
-
-  // 悬浮聊天页也复用同一套 linkPreviews 字段，保证两种聊天入口表现一致。
-  Future<void> _syncMessageLinkPreviews(String taskId) async {
-    final conversationId = _currentConversationId;
-    final mode = _runtimeMode;
-    var index = _messages.indexWhere((msg) => msg.id == taskId);
-    if (index == -1) {
-      return;
-    }
-
-    final message = _messages[index];
-    if (message.type != 1 ||
-        (message.user != 1 && message.user != 2) ||
-        message.isLoading ||
-        message.isError ||
-        message.isSummarizing) {
-      return;
-    }
-
-    final content = Map<String, dynamic>.from(message.content ?? const {});
-    final nextPreviews = await LinkPreviewService.instance.reconcilePreviewMaps(
-      text: message.text ?? '',
-      existing: content['linkPreviews'],
+      },
     );
-    if (nextPreviews == null ||
-        !mounted ||
-        (conversationId != null && _currentConversationId != conversationId) ||
-        _runtimeMode != mode)
-      return;
-    index = _messages.indexWhere((msg) => msg.id == taskId);
-    if (index == -1) return;
-    if (!identical(_messages[index], message)) {
-      // Import/stream updates may replace the display object while native URL parsing runs.
-      // Reconcile against that object's fields so a stale result cannot erase an edit.
-      unawaited(_syncMessageLinkPreviews(taskId));
-      return;
-    }
-    final currentPreviews = content['linkPreviews'];
-    var didUpdate = false;
-    if (!_previewMapListsEqual(currentPreviews, nextPreviews)) {
-      if (nextPreviews.isEmpty) {
-        content.remove('linkPreviews');
-      } else {
-        content['linkPreviews'] = nextPreviews;
-      }
-      setState(() => _messages[index] = message.copyWith(content: content));
-      didUpdate = true;
-    }
-    if (didUpdate &&
-        nextPreviews.any(
-          (item) =>
-              ChatLinkPreview.fromJson(item).status !=
-              ChatLinkPreview.statusLoading,
-        )) {
-      final conversationId = _currentConversationId;
-      if (conversationId != null) {
-        unawaited(
-          _runtimeCoordinator.persistConversationMessageSnapshot(
-            conversationId: conversationId,
-            mode: _runtimeMode,
-            messages: List<ChatMessageModel>.from(_messages),
-            conversation: _currentConversation,
-          ),
-        );
-      }
-    }
-
-    // 先渲染占位卡片，网络请求成功后再替换为 ready/failed 数据。
-    for (final previewMap in nextPreviews) {
-      final preview = ChatLinkPreview.fromJson(previewMap);
-      if (preview.status != ChatLinkPreview.statusLoading ||
-          preview.url.isEmpty) {
-        continue;
-      }
-      unawaited(_resolveMessageLinkPreview(taskId, preview.url));
-    }
-  }
-
-  Future<void> _resolveMessageLinkPreview(String taskId, String url) async {
-    final requestedConversationId = _currentConversationId;
-    final mode = _runtimeMode;
-    final resolved = await LinkPreviewService.instance.loadPreview(url);
-    if (!mounted ||
-        (requestedConversationId != null &&
-            _currentConversationId != requestedConversationId) ||
-        _runtimeMode != mode) {
-      return;
-    }
-
-    // 只更新当前消息里的同一个 loading URL，避免异步结果串到别的消息。
-    var didUpdate = false;
-    setState(() {
-      final index = _messages.indexWhere((msg) => msg.id == taskId);
-      if (index == -1) {
-        return;
-      }
-
-      final message = _messages[index];
-      final content = Map<String, dynamic>.from(message.content ?? const {});
-      final rawPreviews = content['linkPreviews'];
-      if (rawPreviews is! List) {
-        return;
-      }
-
-      final updatedPreviews = rawPreviews
-          .whereType<Map>()
-          .map(
-            (item) => Map<String, dynamic>.from(item.cast<String, dynamic>()),
-          )
-          .map((previewMap) {
-            final preview = ChatLinkPreview.fromJson(previewMap);
-            if (preview.url != url ||
-                preview.status != ChatLinkPreview.statusLoading) {
-              return previewMap;
-            }
-            didUpdate = true;
-            return resolved.toJson();
-          })
-          .toList();
-      if (!didUpdate) {
-        return;
-      }
-
-      content['linkPreviews'] = updatedPreviews;
-      _messages[index] = message.copyWith(content: content);
-    });
-
-    if (!didUpdate) {
-      return;
-    }
-
-    final conversationId = _currentConversationId;
-    if (conversationId != null) {
-      await _runtimeCoordinator.persistConversationMessageSnapshot(
-        conversationId: conversationId,
-        mode: _runtimeMode,
-        messages: List<ChatMessageModel>.from(_messages),
-        conversation: _currentConversation,
-      );
-    }
-  }
-
-  bool _previewMapListsEqual(dynamic left, List<Map<String, dynamic>> right) {
-    if (left is! List) {
-      return right.isEmpty;
-    }
-    final normalizedLeft = left
-        .whereType<Map>()
-        .map((item) => Map<String, dynamic>.from(item.cast<String, dynamic>()))
-        .toList();
-    if (normalizedLeft.length != right.length) {
-      return false;
-    }
-    for (var index = 0; index < normalizedLeft.length; index += 1) {
-      if (!_previewMapEquals(normalizedLeft[index], right[index])) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  bool _previewMapEquals(
-    Map<String, dynamic> left,
-    Map<String, dynamic> right,
-  ) {
-    return left['url'] == right['url'] &&
-        left['domain'] == right['domain'] &&
-        left['siteName'] == right['siteName'] &&
-        left['title'] == right['title'] &&
-        left['description'] == right['description'] &&
-        left['imageUrl'] == right['imageUrl'] &&
-        left['status'] == right['status'];
   }
 
   /// 重置dispatch状态
@@ -1205,20 +810,15 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     }
     _currentDispatchTurnId = null;
     _acpPromptId = null;
-    _currentAiMessages.clear();
   }
 
-  /// 发送消息（支持输入框发送、初始消息和恢复场景重发）
-  Future<void> _sendMessage({
-    String? text,
-    bool appendUserBubble = true,
-  }) async {
+  Future<void> _sendMessage({String? text}) async {
     final messageText = text ?? _messageController.text.trim();
     final hasAttachments = _pendingAttachments.isNotEmpty;
     if ((messageText.isEmpty && !hasAttachments) || _isAiResponding) return;
 
     final handledSlash = await _tryHandleSlashCommand(messageText);
-    if (handledSlash) return;
+    if (handledSlash || !mounted || _closeRequested || _isAiResponding) return;
 
     if (hasAttachments == false &&
         ManualRecordingFlowController.isCommand(messageText)) {
@@ -1229,40 +829,23 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     _inputFocusNode.unfocus();
     final attachments = _pendingAttachments
         .map((item) => item.toMap())
-        .toList();
-    if (attachments.isNotEmpty && mounted) {
-      setState(() => _pendingAttachments.clear());
-    }
-    late final ({String userMessageId, String aiMessageId}) messageIds;
-    if (appendUserBubble) {
-      messageIds = _addUserMessage(messageText, attachments: attachments);
-      await _saveConversationToDb();
-    } else {
-      final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
-      messageIds = (
-        userMessageId: '$timestamp-user',
-        aiMessageId: '$timestamp-ai',
-      );
-      setState(() {
-        _isAiResponding = true;
-      });
-    }
-
-    if (_openClawEnabled) {
-      _sendChatMessage(messageIds.aiMessageId);
-      return;
-    }
-
-    final handled = await _handleExecutableTask(
-      messageIds.aiMessageId,
-      messageIds.userMessageId,
+        .toList(growable: false);
+    final prompt = buildChatPromptContent(
+      messageText,
+      attachments,
+      explicitPathsOnly: true,
     );
+    final submitted = _addUserMessage(messageText, attachments: attachments);
+    final aiMessageId = submitted.aiMessageId;
+    await _saveConversationToDb();
+    if (!mounted || _closeRequested) return;
+    final handled = await _tryAgentFlow(aiMessageId, prompt);
     if (!handled &&
         mounted &&
         !_closeRequested &&
-        _currentDispatchTurnId == messageIds.aiMessageId) {
+        _currentDispatchTurnId == aiMessageId) {
       _showAcpStartError(
-        messageIds.aiMessageId,
+        aiMessageId,
         LegacyTextLocalizer.isEnglish
             ? 'Failed to start unified Agent. Please check model provider and scene model config.'
             : '统一 Agent 启动失败，请检查模型提供商与场景模型配置。',
@@ -1349,6 +932,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
         0,
         ChatMessageModel(id: userMessageId, type: 1, user: 1, content: content),
       );
+      _pendingAttachments.clear();
       _messageController.clear();
       _isAiResponding = true;
     });
@@ -1357,20 +941,10 @@ class _ChatBotSheetState extends State<ChatBotSheet>
     return (userMessageId: userMessageId, aiMessageId: aiMessageId);
   }
 
-  Future<bool> _handleExecutableTask(
+  Future<bool> _tryAgentFlow(
     String aiMessageId,
-    String userMessageId,
+    ChatPromptContent prompt,
   ) async {
-    _isCheckingExecutableTask = true;
-    try {
-      return await _tryAgentFlow(aiMessageId, userMessageId);
-    } finally {
-      _isCheckingExecutableTask = false;
-    }
-  }
-
-  // 新增：Agent 流程
-  Future<bool> _tryAgentFlow(String aiMessageId, String userMessageId) async {
     final conversationId = _currentConversationId;
     try {
       setState(() {
@@ -1378,12 +952,10 @@ class _ChatBotSheetState extends State<ChatBotSheet>
       });
       _cancelRequested = false;
 
-      final userMessage = _latestUserUtterance();
-      final attachments = _latestUserAgentAttachments();
       if (conversationId == null) {
         throw StateError('conversationId is not ready');
       }
-      _runtimeCoordinator.ensureEphemeralRuntime(
+      final runtime = _runtimeCoordinator.ensureEphemeralRuntime(
         conversationId: conversationId,
         mode: _runtimeMode,
         initialMessages: _messages,
@@ -1397,6 +969,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
         isAiResponding: true,
         currentDispatchTurnId: aiMessageId,
       );
+      _messages = runtime.messages;
       // The command overlay is another ACP entry point, not a separate
       // lifecycle. Admit the logical turn through the shared coordinator
       // before any status/session await so early events and failure cleanup
@@ -1435,20 +1008,25 @@ class _ChatBotSheetState extends State<ChatBotSheet>
         return false;
       }
 
-      _runtimeCoordinator.bindAcpSession(
+      if (!_runtimeCoordinator.bindAcpSession(
         taskId: aiMessageId,
         conversationId: conversationId,
         mode: _runtimeMode,
         sessionId: _acpSessionId!,
-      );
+      )) {
+        // The coordinator may have released this reservation while the
+        // session was being created, before the sheet received an update.
+        await _closeAcpLifecycle();
+        return false;
+      }
 
       final response = await AgentRuntimeService.promptSession(
         sessionId: _acpSessionId,
         conversationId: conversationId,
         requestId: aiMessageId,
         agentId: widget.agentId,
-        text: userMessage,
-        attachments: attachments,
+        text: prompt.text,
+        attachments: prompt.attachments,
         model: dispatchScene?.effectiveModel.trim(),
         conversationMode: ConversationMode.agent.storageValue,
       );
@@ -1555,165 +1133,36 @@ class _ChatBotSheetState extends State<ChatBotSheet>
       mode: _runtimeMode,
     );
     if (runtime == null) return;
-    final nextMessages = List<ChatMessageModel>.from(runtime.messages);
+    // Deltas already reach mounted rows through the observable transcript.
+    // Rebuild the sheet only when its controls or conversation change.
+    if (identical(_messages, runtime.messages) &&
+        _isAiResponding == runtime.isAiResponding &&
+        _currentDispatchTurnId == runtime.currentDispatchTurnId) {
+      return;
+    }
     setState(() {
-      _messages
-        ..clear()
-        ..addAll(nextMessages);
-      _currentAiMessages
-        ..clear()
-        ..addAll(runtime.currentAiMessages);
+      _messages = runtime.messages;
       _isAiResponding = runtime.isAiResponding;
       _currentDispatchTurnId = runtime.currentDispatchTurnId;
     });
-    for (final message in nextMessages) {
+    if (runtime.isAiResponding) return;
+    // Resolve complete reply links once. Earlier turns are already persisted.
+    for (final message in _messages) {
+      if (message.user == 1) break;
       if (message.user == 2 && message.text?.trim().isNotEmpty == true) {
-        _syncMessageLinkPreviews(message.id);
+        unawaited(_syncMessageLinkPreviews(message.id));
       }
     }
-    if (!runtime.isAiResponding) {
-      unawaited(_saveConversationToDb());
-    }
-  }
-
-  String _latestUserUtterance() {
-    for (final message in _messages) {
-      if (message.user == 1) {
-        final text = _buildMessageTextForModel(message);
-        if (text.isNotEmpty) {
-          return text;
-        }
-      }
-    }
-    return '';
-  }
-
-  List<Map<String, dynamic>> _latestUserAgentAttachments() {
-    for (final message in _messages) {
-      if (message.user != 1) continue;
-      final raw = message.content?['attachments'];
-      if (raw is! List) return const [];
-      return raw
-          .whereType<Map>()
-          .where((item) => item['historyPayloadOffloaded'] != true)
-          .map((item) => item.map((k, v) => MapEntry(k.toString(), v)))
-          .where(_attachmentShouldSendToModel)
-          .toList();
-    }
-    return const [];
-  }
-
-  bool _attachmentShouldSendToModel(Map<String, dynamic> attachment) {
-    final raw = attachment['sendToModel'];
-    if (raw is bool) return raw;
-    if (raw is String) return raw.toLowerCase() != 'false';
-    return true;
-  }
-
-  String _buildMessageTextForModel(ChatMessageModel message) {
-    final text = message.content?['text'] as String? ?? '';
-    final attachments = _extractAttachmentList(message);
-    if (attachments.isEmpty) return text;
-
-    final pathHint = _buildAttachmentPathHint(attachments);
-    if (pathHint.isNotEmpty) {
-      if (text.trim().isEmpty) return pathHint;
-      return '$text\n$pathHint';
-    }
-
-    final names = attachments
-        .where((attachment) => !_isImageAttachmentMap(attachment))
-        .map(_resolveAttachmentName)
-        .where((name) => name.trim().isNotEmpty)
-        .map((name) => name.trim())
-        .toList();
-    if (names.isEmpty) return text;
-    final attachmentHint = '已附加附件：${names.join('、')}';
-    if (text.trim().isEmpty) return attachmentHint;
-    return '$text\n$attachmentHint';
-  }
-
-  List<Map<String, dynamic>> _extractAttachmentList(ChatMessageModel message) {
-    final raw = message.content?['attachments'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .where((item) => item['historyPayloadOffloaded'] != true)
-        .map((item) => item.map((k, v) => MapEntry(k.toString(), v)))
-        .toList();
-  }
-
-  String _buildAttachmentPathHint(List<Map<String, dynamic>> attachments) {
-    final lines = attachments
-        .map((attachment) {
-          final promptPath = (attachment['promptPath'] as String? ?? '').trim();
-          if (promptPath.isEmpty) return '';
-          final name = _resolveAttachmentName(attachment);
-          return name.isEmpty ? '- $promptPath' : '- $name: $promptPath';
-        })
-        .where((line) => line.isNotEmpty)
-        .toList();
-    if (lines.isEmpty) return '';
-    return '已添加到 workspace，可通过以下路径读取：\n${lines.join('\n')}';
-  }
-
-  String _resolveAttachmentName(Map<String, dynamic> attachment) {
-    final name = (attachment['name'] as String? ?? '').trim();
-    if (name.isNotEmpty) return name;
-    final path = (attachment['path'] as String? ?? '').trim();
-    return path.isEmpty ? '' : _fileNameFromPath(path);
-  }
-
-  bool _isImageAttachmentMap(Map<String, dynamic> attachment) {
-    final explicit = attachment['isImage'];
-    if (explicit is bool && explicit) return true;
-    final mimeType = (attachment['mimeType'] as String? ?? '').toLowerCase();
-    if (mimeType.startsWith('image/')) return true;
-    final path = (attachment['path'] as String? ?? '').toLowerCase();
-    return _isImageFilePath(path, mimeType: mimeType);
+    unawaited(_saveConversationToDb());
   }
 
   Future<void> _pickAttachments() async {
-    var hiddenForPicker = false;
     try {
-      hiddenForPicker = await ScreenDialogService.hideForExternalActivity();
-      if (hiddenForPicker) {
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      }
-      final files = await FilePicker.pickFiles(type: FileType.any);
+      final files = await pickChatAttachments(fromOverlay: true);
       if (files.isEmpty || !mounted) return;
-
-      setState(() {
-        for (final file in files) {
-          final metadata = pickedAttachmentMetadata(file);
-          if (metadata == null) continue;
-          final path = metadata.path;
-          final exists = _pendingAttachments.any((item) => item.path == path);
-          if (exists) continue;
-          final displayName = file.name.trim().isNotEmpty
-              ? file.name.trim()
-              : _fileNameFromPath(path);
-          final extension = (file.extension ?? '').toLowerCase();
-          final mimeType = _mimeTypeFromExtension(path, extension: extension);
-          _pendingAttachments.add(
-            ChatInputAttachment(
-              id: '${path}_${DateTime.now().microsecondsSinceEpoch}',
-              name: displayName,
-              path: path,
-              size: metadata.size,
-              mimeType: mimeType,
-              isImage: _isImageFilePath(path, mimeType: mimeType),
-            ),
-          );
-        }
-      });
+      setState(() => addPickedChatAttachments(_pendingAttachments, files));
     } catch (e) {
-      _showSnackBar('添加附件失败：$e');
-    } finally {
-      if (hiddenForPicker) {
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await ScreenDialogService.restoreAfterExternalActivity();
-      }
+      if (mounted) _showSnackBar('添加附件失败：$e');
     }
   }
 
@@ -1737,93 +1186,20 @@ class _ChatBotSheetState extends State<ChatBotSheet>
             id: (item['id'] as String? ?? '').trim().isNotEmpty
                 ? (item['id'] as String).trim()
                 : '${path}_${DateTime.now().microsecondsSinceEpoch}',
-            name: name.isNotEmpty ? name : _fileNameFromPath(path),
+            name: name.isNotEmpty ? name : chatAttachmentFileName(path),
             path: path,
             size: size is int ? size : int.tryParse(size?.toString() ?? ''),
             mimeType: mimeType,
             isImage: item['isImage'] is bool
                 ? item['isImage'] as bool
-                : _isImageFilePath(path, mimeType: mimeType),
+                : isChatImagePath(path, mimeType: mimeType),
             promptPath: item['promptPath'] as String?,
-            sendToModel: item['sendToModel'] is bool
-                ? item['sendToModel'] as bool
-                : true,
+            sendToModel:
+                item['sendToModel']?.toString().toLowerCase() != 'false',
           );
         })
         .where((item) => item.path.isNotEmpty)
         .toList();
-  }
-
-  String _fileNameFromPath(String path) {
-    final normalized = path.replaceAll('\\', '/');
-    final segments = normalized.split('/');
-    if (segments.isEmpty) return path;
-    return segments.last.isEmpty ? path : segments.last;
-  }
-
-  bool _isImageFilePath(String path, {String? mimeType}) {
-    final normalizedMime = mimeType?.trim().toLowerCase();
-    if (normalizedMime != null && normalizedMime.startsWith('image/')) {
-      return true;
-    }
-    final lowerPath = path.toLowerCase();
-    return lowerPath.endsWith('.png') ||
-        lowerPath.endsWith('.jpg') ||
-        lowerPath.endsWith('.jpeg') ||
-        lowerPath.endsWith('.webp') ||
-        lowerPath.endsWith('.gif') ||
-        lowerPath.endsWith('.bmp') ||
-        lowerPath.endsWith('.heic') ||
-        lowerPath.endsWith('.heif');
-  }
-
-  String? _mimeTypeFromExtension(String path, {String extension = ''}) {
-    final ext = extension.isNotEmpty
-        ? extension
-        : _fileNameFromPath(path).split('.').last.toLowerCase();
-    switch (ext) {
-      case 'png':
-        return 'image/png';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'gif':
-        return 'image/gif';
-      case 'webp':
-        return 'image/webp';
-      case 'bmp':
-        return 'image/bmp';
-      case 'heic':
-        return 'image/heic';
-      case 'heif':
-        return 'image/heif';
-      case 'pdf':
-        return 'application/pdf';
-      case 'txt':
-        return 'text/plain';
-      case 'md':
-        return 'text/markdown';
-      default:
-        return null;
-    }
-  }
-
-  void _sendChatMessage(String aiMessageId) {
-    unawaited(
-      _tryAgentFlow(aiMessageId, '').then((success) {
-        if (!success &&
-            mounted &&
-            !_closeRequested &&
-            _currentDispatchTurnId == aiMessageId) {
-          _showAcpStartError(
-            aiMessageId,
-            LegacyTextLocalizer.isEnglish
-                ? 'Failed to start the ACP session.'
-                : 'ACP 会话启动失败，请稍后重试。',
-          );
-        }
-      }),
-    );
   }
 
   void _showAcpStartError(String taskId, String message) {
@@ -1983,10 +1359,7 @@ class _ChatBotSheetState extends State<ChatBotSheet>
                           // 消息列表 - 使用 NotificationListener 阻止滚动事件影响 sheet
                           Expanded(
                             child: NotificationListener<ScrollNotification>(
-                              onNotification: (notification) {
-                                _handleMessageScrollNotification(notification);
-                                return true; // 阻止滚动事件冒泡到 sheet
-                              },
+                              onNotification: (_) => true,
                               child: _buildMessageList(),
                             ),
                           ),
@@ -2059,79 +1432,24 @@ class _ChatBotSheetState extends State<ChatBotSheet>
       );
     }
 
-    if (_autoStickMessageListToLatest) {
-      _scheduleMessageStickToLatest();
-    }
-    final timelineEntries = buildAgentRunTimelineEntries(
-      _messages,
-      conversationAgentId: _activeAcpAgentId,
-      activeTaskIds: {
-        ..._currentAiMessages.keys,
-        ...(_runtimeCoordinator
-                .runtimeFor(
-                  conversationId: _currentConversationId ?? -1,
-                  mode: _runtimeMode,
-                )
-                ?.activeAgentTurnIds ??
-            const <String>{}),
-      },
-    );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ListView.builder(
-        controller: _messageScrollController,
-        reverse: true,
-        shrinkWrap: true,
-        // 使用 ClampingScrollPhysics 阻止边界弹性效果，防止手势穿透到原生层
-        // 这在悬浮窗模式下尤为重要，可以防止向下拖动时整个页面跟着移动
-        physics: const ClampingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-        itemCount: timelineEntries.length,
-        itemBuilder: (context, index) {
-          final entry = timelineEntries[index];
-          final isLastMessage = index == 0; // 最后一条消息（最新的）
-          final isOldestMessage =
-              index == timelineEntries.length - 1; // 最旧的一条消息
-          // 只有当消息数量大于1时，最后一条消息才添加底部padding
-          final needBottomPadding = isLastMessage && timelineEntries.length > 1;
-          // 如果最旧的一条消息不是用户发送的，给顶部添加24的padding
-          final needTopPadding = isOldestMessage && !entry.isUserMessage;
-          final padding = EdgeInsets.only(
-            top: needTopPadding ? 24.0 : 0.0,
-            bottom: needBottomPadding ? 40.0 : 0.0,
+    final conversationId = _currentConversationId;
+    final runtime = conversationId == null
+        ? null
+        : _runtimeCoordinator.runtimeFor(
+            conversationId: conversationId,
+            mode: _runtimeMode,
           );
-          if (entry.message != null) {
-            final message = entry.message!;
-            return Padding(
-              padding: padding,
-              child: MessageBubble(
-                message: message,
-                key: ValueKey(message.dbId ?? message.contentId ?? message.id),
-                onBeforeTaskExecute: _handleBeforeTaskExecute,
-                onCancelTask: _onCancelTaskFromCard,
-                parentScrollController: _messageScrollController,
-                onParentScrollHandoff: _handleParentScrollHandoff,
-                onStreamingTextLayoutChanged: _handleStreamingTextLayoutChanged,
-              ),
-            );
-          }
-
-          final group = entry.group!;
-          return Padding(
-            padding: padding,
-            child: AgentRunGroupMessage(
-              key: ValueKey('overlay-agent-run-${group.taskId}'),
-              group: group,
-              useAcpPresentation: true,
-              onBeforeTaskExecute: _handleBeforeTaskExecute,
-              onCancelTask: _onCancelTaskFromCard,
-              parentScrollController: _messageScrollController,
-              onParentScrollHandoff: _handleParentScrollHandoff,
-              onStreamingTextLayoutChanged: _handleStreamingTextLayoutChanged,
-            ),
-          );
-        },
-      ),
+    return ChatMessageList(
+      key: ValueKey((_runtimeMode, conversationId)),
+      messages: _messages,
+      scrollController: _messageScrollController,
+      onCancelTask: _onCancelTaskFromCard,
+      activeAgentTurnIds: runtime?.activeAgentTurnIds ?? const {},
+      activeAcpAgentId: _activeAcpAgentId,
+      useAcpPresentation: true,
+      showEmptyGreeting: false,
+      latestBottomContentPadding: _messages.length > 1 ? 40 : 0,
+      transparentBackground: true,
     );
   }
 

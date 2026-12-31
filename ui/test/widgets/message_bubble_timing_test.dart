@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/models/chat_message_model.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/message_bubble.dart';
+import 'package:ui/chat/widgets/message_bubble.dart';
 import 'package:ui/services/voice_playback_channel_service.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
 import 'package:ui/theme/app_theme.dart';

@@ -1,6 +1,3 @@
-import 'widgets/acp_config_button.dart';
-// ignore_for_file: unused_element, unused_element_parameter
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,7 +5,7 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:ui/utils/picked_attachment_metadata.dart';
+import 'package:ui/features/home/pages/common/chat_attachment_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:ui/widgets/omni_menu.dart';
 import 'package:ui/widgets/omni_adaptive_layout.dart';
@@ -20,14 +17,15 @@ import 'package:flutter/services.dart';
 
 import '../../../../models/conversation_model.dart';
 import '../../../../models/conversation_thread_target.dart';
-import '../../../../models/chat_link_preview.dart';
+import 'package:ui/chat/messages/chat_link_previews.dart';
 import '../../../../models/chat_message_model.dart';
 import '../../../../services/agent_stream_meta.dart';
 import '../../../../services/agent_identity.dart';
 import '../../../../services/assists_core_service.dart';
 import '../../widgets/home_drawer.dart';
-import '../authorize/authorize_page_args.dart';
-import '../command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/constants/execution_permissions.dart';
+import 'package:ui/models/authorize_page_args.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 import '../command_overlay/services/manual_recording_flow_controller.dart';
 import '../command_overlay/services/manual_recording_result_card.dart';
 
@@ -35,8 +33,9 @@ import 'package:ui/features/task/run_log/omniflow_tool_client.dart';
 
 import '../common/openclaw_connection_checker.dart';
 import '../omnibot_workspace/widgets/omnibot_workspace_browser.dart';
+import 'widgets/acp_config_button.dart';
 import 'services/chat_conversation_lifecycle_guard.dart';
-import 'services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'state/chat_page_mode_state.dart';
 
 import 'package:ui/constants/openclaw/openclaw_keys.dart';
@@ -55,7 +54,6 @@ import 'package:ui/services/conversation_model_override_service.dart';
 import 'package:ui/services/conversation_history_service.dart';
 import 'package:ui/services/conversation_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
-import 'package:ui/services/link_preview_service.dart';
 import 'package:ui/services/model_brand.dart';
 import 'package:ui/services/model_provider_config_service.dart';
 import 'package:ui/services/model_vendor_catalog.dart';
@@ -69,8 +67,8 @@ import 'package:ui/services/storage_service.dart';
 import 'package:ui/utils/ui.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_startup_behavior.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_runtime_attachment_payload.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
+import 'package:ui/chat/messages/chat_attachments.dart';
 import 'package:ui/features/home/pages/chat/utils/agent_thinking_card_locator.dart';
 import 'package:ui/features/home/pages/chat/utils/agent_slash_commands.dart';
 import 'package:ui/features/home/pages/chat/utils/deep_thinking_persistence.dart';
@@ -81,23 +79,22 @@ import 'package:ui/features/home/pages/agent/codex_remote_directory_picker.dart'
 import 'package:ui/features/home/pages/agent/codex_remote_workspace_browser.dart';
 
 // 导入 Mixins
-import 'mixins/chat_dispatch_support.dart';
 import 'mixins/conversation_manager.dart';
 
 // 导入 Widgets
 import 'chat_page_models.dart';
-import 'widgets/chat_widgets.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
 import 'widgets/chat_speech_input_button.dart';
 import 'widgets/context_threshold_sheet.dart';
 import 'widgets/chat_keyboard_layout.dart';
-import 'widgets/chat_tablet_layout.dart';
-import 'widgets/chat_message_viewport.dart';
+import 'package:ui/chat/layout/chat_tablet_layout.dart';
+import 'package:ui/chat/layout/chat_message_viewport.dart';
 import 'widgets/chat_browser_overlay.dart';
 import 'widgets/chat_history_loading_transition.dart';
 import 'widgets/chat_message_anchor_bar.dart';
-import 'widgets/chat_tool_activity_strip.dart';
+import 'widgets/chat_command_activity_strip.dart';
 import 'widgets/chat_spotlight_tour.dart';
-import 'widgets/new_conversation_mode_selector.dart';
+import 'package:ui/chat/widgets/new_conversation_mode_selector.dart';
 
 import 'package:ui/widgets/app_update_dialog.dart';
 import 'package:ui/widgets/app_background_widgets.dart';
@@ -145,14 +142,12 @@ class ChatPage extends StatefulWidget {
 abstract class _ChatPageStateBase extends State<ChatPage>
     with
         WidgetsBindingObserver,
-        ChatDispatchSupport,
         ConversationManager,
         ChatTabletLayout<ChatPage>
     implements RouteAware {
-  void removeLatestLoadingIfExists() {
-    if (_messages.isNotEmpty && _messages.first.isLoading) {
-      setState(() => _messages.removeAt(0));
-    }
+  // Page extensions publish synchronous UI changes through the owning State.
+  void _updatePageState(VoidCallback change) {
+    if (mounted) setState(change);
   }
 
   // ===================== Controllers =====================
@@ -273,9 +268,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   ChatPageModeState _modeState(ChatPageMode mode) => _modeStates[mode.index];
   bool _isAwaitingAuthorizeResult = false;
   bool _suppressNextOutsideTapKeyboardHide = false;
-  static const String _openClawWaitingHint = '等待龙虾烹饪';
   static const String _openClawWaitingStatusKey = 'openclaw_waiting';
-  static const String _openClawSessionKeyPrefix = 'openclaw';
   bool _workspaceBrowserCanGoUp = false;
   Future<OmnibotWorkspacePaths>? _workspacePathsLoadFuture;
   AppUpdateStatus? _appUpdateStatus;
@@ -309,7 +302,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   _unboundConfigurationSessions = {};
   String? _activeAgentModelId;
   String? _activeAgentReasoningEffort;
-  String? _agentReasoningEffortConfigId;
   String? _activeAgentCollaborationMode;
   bool _isAgentModelListLoading = false;
   bool _isAgentCollaborationModeListLoading = false;
@@ -634,9 +626,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
       return '';
     }
     return <String>[
+      runtime.messages.pageChromeRevision.toString(),
       runtime.isAiResponding ? '1' : '0',
       runtime.isContextCompressing ? '1' : '0',
-      runtime.isCheckingExecutableTask ? '1' : '0',
       runtime.currentDispatchTurnId ?? '',
       runtime.currentThinkingStage.toString(),
       runtime.isInputAreaVisible ? '1' : '0',
@@ -654,8 +646,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   void _rememberRuntimeUiSnapshot(ChatPageMode mode) {
     final runtime = _runtimeForMode(mode);
     _modeState(mode).runtimeChromeSignature = _runtimeChromeSignature(runtime);
-    _modeState(mode).runtimeMessageMutationRevision =
-        runtime?.messages.lastMutationRevision ?? 0;
   }
 
   bool get _hasSingleModePagePosition =>
@@ -681,10 +671,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   double get _normalSurfaceVisibility =>
       (1.0 - _surfacePageProgress).clamp(0.0, 1.0).toDouble();
-  bool _isChatWorkspaceForMediaQuery(MediaQueryData mediaQuery) {
-    return isChatWorkspaceViewport(mediaQuery.size);
-  }
-
   void _handleEmbeddedDrawerThreadTargetSelected(
     ConversationThreadTarget target,
   ) {
@@ -757,46 +743,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
       _conversationModeForPageMode(ChatPageMode.normal) ==
       ConversationMode.chatOnly;
 
-  bool get _isPureChatToggleLocked => false;
-
-  Future<void> _handleAgentModeShortcutTap() async {
-    if (_activeMode == ChatPageMode.normal && !_isPureChatSelected) {
-      return;
-    }
-    _storeDraftForActiveConversationMode();
-    await _persistVisibleThreadTargetIfNeeded();
-    final target = _newThreadTargetForConversationMode(ConversationMode.agent);
-    if (!mounted) {
-      return;
-    }
-    await _applyConversationThreadTarget(target);
-    if (!mounted) {
-      return;
-    }
-  }
-
-  Future<void> _handlePureChatModeShortcutTap() async {
-    if (_activeMode == ChatPageMode.agent) {
-      final target = _newThreadTargetForConversationMode(
-        ConversationMode.chatOnly,
-      );
-      await _applyConversationThreadTarget(target);
-      if (!mounted) {
-        return;
-      }
-      return;
-    }
-    await _togglePureChatConversationMode();
-  }
-
-  Future<void> _togglePureChatConversationMode() async {
-    final nextMode = _isPureChatSelected
-        ? ConversationMode.agent
-        : ConversationMode.chatOnly;
-    final nextTarget = _newThreadTargetForConversationMode(nextMode);
-    await _applyConversationThreadTarget(nextTarget);
-  }
-
   String get _expectedBrowserWorkspaceId => chatConversationWorkspaceId(
     _modeState(_activeConversationMode).currentConversationId,
   );
@@ -857,11 +803,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   bool get _hasPendingAgentUserInputRequest =>
       _pendingAgentUserInputCard != null;
 
-  bool get _isContextCompressing =>
-      _activeRuntime?.isContextCompressing ??
-      (_activeMode == ChatPageMode.agent
-          ? false
-          : _modeState(_activeMode).isContextCompressing);
   set _isContextCompressing(bool value) {
     final runtime = _activeRuntime;
     if (runtime != null) {
@@ -873,32 +814,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     }
   }
 
-  bool get _isCheckingExecutableTask =>
-      _activeRuntime?.isCheckingExecutableTask ??
-      (_activeMode == ChatPageMode.agent
-          ? false
-          : _modeState(_activeMode).isCheckingExecutableTask);
-  set _isCheckingExecutableTask(bool value) {
-    final runtime = _activeRuntime;
-    if (runtime != null) {
-      runtime.isCheckingExecutableTask = value;
-      return;
-    }
-    if (_activeMode != ChatPageMode.agent) {
-      _modeState(_activeMode).isCheckingExecutableTask = value;
-    }
-  }
-
-  Map<String, String> get _currentAiMessages =>
-      _activeRuntime?.currentAiMessages ??
-      (_activeMode == ChatPageMode.agent
-          ? <String, String>{}
-          : _modeState(_activeMode).currentAiMessages);
-  String get _deepThinkingContent =>
-      _activeRuntime?.deepThinkingContent ??
-      (_activeMode == ChatPageMode.agent
-          ? ''
-          : _modeState(_activeMode).deepThinkingContent);
   set _deepThinkingContent(String value) {
     final runtime = _activeRuntime;
     if (runtime != null) {
@@ -910,11 +825,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     }
   }
 
-  bool get _isDeepThinking =>
-      _activeRuntime?.isDeepThinking ??
-      (_activeMode == ChatPageMode.agent
-          ? false
-          : _modeState(_activeMode).isDeepThinking);
   set _isDeepThinking(bool value) {
     final runtime = _activeRuntime;
     if (runtime != null) {
@@ -939,22 +849,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     }
     if (_activeMode != ChatPageMode.agent) {
       _modeState(_activeMode).currentDispatchTurnId = value;
-    }
-  }
-
-  int get _currentThinkingStage =>
-      _activeRuntime?.currentThinkingStage ??
-      (_activeMode == ChatPageMode.agent
-          ? ThinkingStage.thinking.value
-          : _modeState(_activeMode).currentThinkingStage);
-  set _currentThinkingStage(int value) {
-    final runtime = _activeRuntime;
-    if (runtime != null) {
-      runtime.currentThinkingStage = value;
-      return;
-    }
-    if (_activeMode != ChatPageMode.agent) {
-      _modeState(_activeMode).currentThinkingStage = value;
     }
   }
 
@@ -1008,15 +902,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   ChatIslandDisplayLayer get _chatIslandDisplayLayer =>
       _chatIslandDisplayLayerForMode(_activeMode);
-  set _chatIslandDisplayLayer(ChatIslandDisplayLayer value) {
-    final runtime = _activeRuntime;
-    if (runtime != null) {
-      runtime.chatIslandDisplayLayer = value;
-      return;
-    }
-    _modeState(_activeMode).chatIslandDisplayLayer = value;
-  }
-
   void _handleSurfaceScrollStart() {
     if (!mounted) {
       _isSurfacePageScrolling = true;
@@ -1070,27 +955,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   String? get _lastAgentToolType =>
       _activeRuntime?.lastAgentToolType ??
       _modeState(_activeMode).lastAgentToolType;
-  set _lastAgentToolType(String? value) {
-    final runtime = _activeRuntime;
-    if (runtime != null) {
-      runtime.lastAgentToolType = value;
-      return;
-    }
-    _modeState(_activeMode).lastAgentToolType = value;
-  }
-
   ChatBrowserSessionSnapshot? get _browserSessionSnapshot =>
       _activeRuntime?.browserSessionSnapshot ??
       _modeState(_activeMode).browserSessionSnapshot;
-  set _browserSessionSnapshot(ChatBrowserSessionSnapshot? value) {
-    final runtime = _activeRuntime;
-    if (runtime != null) {
-      runtime.browserSessionSnapshot = value;
-      return;
-    }
-    _modeState(_activeMode).browserSessionSnapshot = value;
-  }
-
   bool get _supportsReasoningEffortCommand =>
       _activeMode == ChatPageMode.normal && !_isOpenClawSurface;
 
@@ -1197,21 +1064,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     return null;
   }
 
-  bool get _hasSelectableNormalChatModels {
-    return _hasSelectableProviderModels;
-  }
-
-  bool get _hasSelectableProviderModels {
-    return _modelProviderProfiles.any((profile) {
-      if (!profile.configured) {
-        return false;
-      }
-      final models =
-          _modelOptionsByProfileId[profile.id] ?? const <ProviderModelOption>[];
-      return models.isNotEmpty;
-    });
-  }
-
   _ChatModelOverrideSelection? get _activeDispatchSceneSelection {
     final dispatchScene = _dispatchSceneCatalogItem;
     if (dispatchScene == null) {
@@ -1230,51 +1082,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   // ===================== Mixin 接口实现 =====================
 
-  // Chat dispatch state
+  // ConversationManager
   @override
   List<ChatMessageModel> get messages => _messages;
-  @override
-  bool get isAiResponding => _isAiResponding;
-  @override
-  set isAiResponding(bool value) => _isAiResponding = value;
-  Map<String, String> get currentAiMessages => _currentAiMessages;
-  // Agent stream state
-  @override
-  String get deepThinkingContent => _deepThinkingContent;
-  @override
-  set deepThinkingContent(String value) => _deepThinkingContent = value;
-  @override
-  bool get isDeepThinking => _isDeepThinking;
-  @override
-  set isDeepThinking(bool value) => _isDeepThinking = value;
-  @override
-  String? get currentDispatchTurnId => _currentDispatchTurnId;
-  @override
-  set currentDispatchTurnId(String? value) => _currentDispatchTurnId = value;
-  @override
-  int get currentThinkingStage => _currentThinkingStage;
-  @override
-  set currentThinkingStage(int value) => _currentThinkingStage = value;
-
-  // ChatDispatchSupport
-  @override
-  TextEditingController get messageController => _messageController;
-  @override
-  FocusNode get inputFocusNode => _inputFocusNode;
-  @override
-  bool get isInputAreaVisible => _isInputAreaVisible;
-  @override
-  set isInputAreaVisible(bool value) => _isInputAreaVisible = value;
-  @override
-  bool get isExecutingTask => _isExecutingTask;
-  @override
-  set isExecutingTask(bool value) => _isExecutingTask = value;
-  @override
-  bool get isCheckingExecutableTask => _isCheckingExecutableTask;
-  @override
-  set isCheckingExecutableTask(bool value) => _isCheckingExecutableTask = value;
-
-  // ConversationManager
   @override
   int? get currentConversationId => _currentConversationId;
   @override
@@ -1482,18 +1292,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     _embeddedDrawerKey.currentState?.reloadConversations();
   }
 
-  @override
-  void createThinkingCard(String taskID) => _createThinkingCard(taskID);
-
-  @override
-  void updateThinkingCard(String taskID) => _updateThinkingCard(taskID);
-
-  @override
-  void handleValidationError(String taskID, String debugMessage) {
-    handleAgentError(debugMessage);
-  }
-
-  @override
   void resetDispatchState() {
     // Agent turn cleanup belongs to the shared ACP runtime. A page-level
     // reset has no turn identity and can therefore erase a newer turn after a
@@ -1584,55 +1382,11 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     );
   }
 
-  String _buildOpenClawSessionKey(int conversationId) {
-    final normalizedUserId = _openClawUserId.trim();
-    if (normalizedUserId.isNotEmpty) {
-      return '$_openClawSessionKeyPrefix:$normalizedUserId:conversation:$conversationId';
-    }
-    return '$_openClawSessionKeyPrefix:conversation:$conversationId';
-  }
-
-  String _openClawWaitingCardId(String taskId) => '$taskId-openclaw-waiting';
-
   bool _isOpenClawWaitingCardMessage(ChatMessageModel message) {
     final cardData = message.cardData;
     return message.type == 2 &&
         cardData?['type'] == 'stage_hint' &&
         cardData?['statusKey'] == _openClawWaitingStatusKey;
-  }
-
-  void _showOpenClawWaitingCard(String taskId) {
-    final waitingCardId = _openClawWaitingCardId(taskId);
-    final cardData = {
-      'type': 'stage_hint',
-      'hint': LegacyTextLocalizer.localize(_openClawWaitingHint),
-      'statusKey': _openClawWaitingStatusKey,
-      'taskID': taskId,
-      'startTime': DateTime.now().millisecondsSinceEpoch,
-    };
-
-    setState(() {
-      _messages.removeWhere((msg) => msg.id == waitingCardId);
-      _messages.insert(
-        0,
-        ChatMessageModel(
-          id: waitingCardId,
-          type: 2,
-          user: 3,
-          content: {'cardData': cardData, 'id': waitingCardId},
-        ),
-      );
-    });
-  }
-
-  void _removeOpenClawWaitingCard(String taskId) {
-    final waitingCardId = _openClawWaitingCardId(taskId);
-    final hasWaitingCard = _messages.any((msg) => msg.id == waitingCardId);
-    if (!hasWaitingCard) return;
-
-    setState(() {
-      _messages.removeWhere((msg) => msg.id == waitingCardId);
-    });
   }
 
   void _handleRuntimeCoordinatorChanged() {
@@ -1648,11 +1402,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     final runtime = _activeRuntime!;
     final nextChromeSignature = _runtimeChromeSignature(runtime);
     final previousChromeSignature = _modeState(mode).runtimeChromeSignature;
-    final nextMutationRevision = runtime.messages.lastMutationRevision;
-    final previousMutationRevision = _modeState(mode)
-        .runtimeMessageMutationRevision;
     final hasChromeChange = nextChromeSignature != previousChromeSignature;
-    final hasMessageMutation = nextMutationRevision != previousMutationRevision;
     final historyPage = runtime.historyPage;
     final hasHistoryPageChange =
         historyPage != null &&
@@ -1660,16 +1410,12 @@ abstract class _ChatPageStateBase extends State<ChatPage>
             _modeState(mode).messageOffset != historyPage.nextOffset);
 
     _modeState(mode).runtimeChromeSignature = nextChromeSignature;
-    _modeState(mode).runtimeMessageMutationRevision = nextMutationRevision;
     if (historyPage != null) {
       _modeState(mode).hasMoreMessages = historyPage.hasMore;
       _modeState(mode).messageOffset = historyPage.nextOffset;
     }
 
-    if (hasChromeChange ||
-        hasHistoryPageChange ||
-        (hasMessageMutation &&
-            runtime.messages.lastMutationAffectsPageChrome)) {
+    if (hasChromeChange || hasHistoryPageChange) {
       setState(() {});
     }
   }
@@ -1703,43 +1449,12 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     }
   }
 
-  Map<String, List<ProviderModelOption>> _mergeChatModelOptions({
-    required List<ModelProviderProfileSummary> profiles,
-    required Map<String, List<ProviderModelOption>> source,
-    required List<SceneCatalogItem> sceneCatalog,
-    _ChatModelOverrideSelection? overrideSelection,
-  }) {
-    final result = <String, List<ProviderModelOption>>{
-      for (final entry in source.entries)
-        entry.key: List<ProviderModelOption>.from(entry.value),
-    };
-    return result;
-  }
-
-  // ===================== Part 方法声明 =====================
-
-  bool _threadTargetChanged(
-    ConversationThreadTarget? oldTarget,
-    ConversationThreadTarget? newTarget,
-  );
-
-  Future<ConversationThreadTarget> _resolveConversationThreadTarget(
-    ConversationThreadTarget? incomingTarget, {
-    ConversationMode? preferredMode,
-  });
-
-  Future<void> _bootstrapConversationThread();
-
-  Future<void> _reloadConversationForCurrentTarget();
+  // Only methods invoked across page mixins belong in the shared interface.
 
   Future<void> _applyConversationThreadTarget(
     ConversationThreadTarget target, {
-    bool syncPage = true,
     bool preserveComposer = false,
-    int? requestId,
   });
-
-  Future<void> _ensureConversationModeReady(ChatPageMode mode);
 
   Future<void> _prepareConversationModeState(
     ChatPageMode mode,
@@ -1750,15 +1465,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   Future<void> _syncVisibleChatConversation();
 
-  Future<void> _clearVisibleChatConversation();
-
   void _armComposerLiftIntent();
 
   void _requestComposerFocus({bool showKeyboard});
-
-  void _onFocusChange();
-
-  void _handleAppUpdateStatusChanged();
 
   double _popupMenuBottomOffset();
 
@@ -1766,7 +1475,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   Future<void> _refreshAgentRuntimeStatus();
 
-  Future<void> _loadAgentCatalog({bool force = false});
+  Future<void> _loadAgentCatalog();
 
   Future<void> _refreshAgentCommandPreferences();
 
@@ -1778,18 +1487,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   Future<void> _loadAgentCollaborationModes({bool force = false});
 
-  Future<void> _selectAgentModel(String modelId, {bool clearComposer = true});
-
-  Future<void> _selectAgentReasoningEffort(String effort);
-
   Future<void> _selectAgentPermissionMode(AgentPermissionMode mode);
-
-  Future<void> _activateAgentPlanMode({
-    bool persistOnly = false,
-    bool dismissPanel = true,
-  });
-
-  Future<void> _deactivateAgentPlanMode({bool dismissPanel = true});
 
   Future<void> _handleAgentSlashCommandCardSelected(
     Map<String, dynamic> cardData,
@@ -1799,12 +1497,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     String messageText, {
     List<Map<String, dynamic>> attachments = const [],
   });
-
-  Future<void> _executeAgentInitCommand({
-    List<Map<String, dynamic>> attachments = const [],
-  });
-
-  Future<void> _startAgentReviewCommand();
 
   String? _remoteCodexWorkspaceNameForGreeting();
 
@@ -1821,23 +1513,15 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     String messageText, {
     required String userMessageId,
     List<Map<String, dynamic>> attachments = const [],
-    String? modelOverride,
-    String? collaborationModeOverride,
   });
 
   Future<void> _interruptAgentTurn();
 
   Future<void> _loadOpenClawConfig();
 
-  Future<void> _ensureOpenClawUserId();
-
   int _pageIndexForSurface(ChatSurfaceMode mode);
 
-  ChatSurfaceMode _surfaceForPageIndex(int pageIndex);
-
   ScrollController _scrollControllerForMode(ChatPageMode mode);
-
-  void _jumpToCurrentModePage({bool animate = true});
 
   Future<void> _switchChatMode(
     ChatSurfaceMode targetMode, {
@@ -1846,13 +1530,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   void _handleModePageChanged(int pageIndex);
 
-  void _storeDraftForActiveConversationMode();
-
-  void _applyDraftForConversationMode(ChatPageMode mode);
-
   Future<void> _loadNormalChatModelContext();
-
-  Future<void> _syncInvalidNormalConversationOverrideIfNeeded();
 
   Future<void> _loadConversationModelOverrideForNormalConversation(
     int? conversationId,
@@ -1861,14 +1539,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   Future<void> _persistPendingConversationModelOverrideIfNeeded(
     int conversationId,
   );
-
-  void _removeActiveModelMentionTokenFromInput();
-
-  Future<void> _applyConversationModelOverride({
-    required String providerProfileId,
-    required String modelId,
-    bool displayAsMentionChip = false,
-  });
 
   Future<void> _applyConversationReasoningEffort(String reasoningEffort);
 
@@ -1886,18 +1556,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   Future<void> _openConversationModelSelector(BuildContext anchorContext);
 
-  Future<void> _applyDispatchSceneModelSelection({
-    required String providerProfileId,
-    required String modelId,
-  });
-
   Widget _buildModelMentionPanel();
 
   Future<void> _loadTerminalEnvironmentVariables();
-
-  Future<void> _updateTerminalEnvironmentVariables(
-    List<ChatTerminalEnvironmentVariable> variables,
-  );
 
   Future<void> _openTerminalEnvironmentEditor(BuildContext anchorContext);
 
@@ -1922,18 +1583,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   Future<void> _handleBrowserToolTap();
 
-  void _hideBrowserOverlay();
-
-  void _ensureBrowserOverlayGeometry(BoxConstraints constraints);
-
-  void _moveBrowserOverlay(Offset delta, BoxConstraints constraints);
-
-  void _resizeBrowserOverlayFromLeft(Offset delta, BoxConstraints constraints);
-
-  void _resizeBrowserOverlayFromRight(Offset delta, BoxConstraints constraints);
-
-  Rect _browserOverlayBounds(BoxConstraints constraints);
-
   Widget _buildBrowserOverlay(BoxConstraints constraints);
 
   void _handleSlashCommandInput();
@@ -1946,16 +1595,7 @@ abstract class _ChatPageStateBase extends State<ChatPage>
 
   void _hideSlashCommandPanel();
 
-  bool _isPointerInside(GlobalKey key, Offset position);
-
   Future<void> _handleOutsideTap(Offset position);
-
-  Future<void> _applyOpenClawConfig({
-    required String baseUrl,
-    required String token,
-    String? userId,
-    bool enable = true,
-  });
 
   Future<bool> _tryHandleSlashCommand(
     String messageText, {
@@ -1963,8 +1603,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   });
 
   Future<void> _executeManualContextCompactionCommand();
-
-  Future<void> _checkOpenClawConnection();
 
   void _syncRuntimeSnapshotForMode(
     ChatPageMode mode, {
@@ -1979,34 +1617,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
   });
   void _releaseUnboundConfigurationSession(ChatPageMode mode);
 
-  void _createThinkingCard(
-    String taskID, {
-    String? cardId,
-    String? thinkingContent,
-    bool? isLoading,
-    int? stage,
-    Map<String, dynamic>? streamMeta,
-  });
-
-  void _updateThinkingCard(
-    String taskID, {
-    String? cardId,
-    String? thinkingContent,
-    bool? isLoading,
-    int? stage,
-    Map<String, dynamic>? streamMeta,
-    bool lockCompleted = true,
-  });
-
   Future<void> _pickAttachments({FileType type = FileType.any});
 
   void _removePendingAttachment(String id);
-
-  String _fileNameFromPath(String path);
-
-  bool _isImageFilePath(String path, {String? mimeType});
-
-  String? _mimeTypeFromExtension(String path, {String extension = ''});
 
   void _showSnackBar(String message);
 
@@ -2034,32 +1647,9 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     String? retainedUserMessageId,
   });
 
-  Future<void> _sendChatMessage(String aiMessageId);
-
-  Future<void> _sendPureChatMessage(String aiMessageId);
-
-  Future<bool> _handleExecutableTaskFlow(
-    String aiMessageId,
-    String userMessageId,
-  );
-
-  Future<bool> _tryAgentFlow(
-    String aiMessageId,
-    String userMessageId, {
-    String? promptText,
-    List<Map<String, dynamic>>? attachmentsOverride,
-    String? requestIdOverride,
-  });
-
-  Future<List<Map<String, dynamic>>> _latestUserAttachments();
-
   void _onCancelTask();
 
-  void _cancelDispatchTask();
-
   void _onCancelTaskFromCard(String taskId);
-
-  void _updateThinkingCardToCancelled(String taskId);
 
   void _onPopupVisibilityChanged(bool visible);
 
@@ -2067,15 +1657,6 @@ abstract class _ChatPageStateBase extends State<ChatPage>
     List<String> requiredPermissionIds,
   );
 
-  Widget _buildSlashCommandPanel();
-
-  Widget _buildModeMessagePage(
-    ChatPageMode mode,
-    AppBackgroundConfig appearanceConfig,
-    AppBackgroundVisualProfile visualProfile,
-  );
-
-  Widget _buildWorkspaceSurfacePage();
 }
 
 class _ChatPageState extends _ChatPageStateBase

@@ -6,10 +6,10 @@ import 'dart:ui' show loadFontFromList;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:ui/features/home/pages/chat/web/web_chat_api.dart';
-import 'package:ui/features/home/pages/chat/web/web_chat_page.dart';
-import 'package:ui/features/home/pages/chat/web/web_events_stub.dart'
-    if (dart.library.js_interop) 'package:ui/features/home/pages/chat/web/web_events.dart';
+import 'package:ui/web/web_chat_api.dart';
+import 'package:ui/web/web_chat_page.dart';
+import 'package:ui/web/web_events_stub.dart'
+    if (dart.library.js_interop) 'package:ui/web/web_events.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/storage_service.dart';

@@ -31,6 +31,9 @@ class _NativeHistory {
   DesktopSession? live;
   int revision = -1;
   bool dirty = false;
+  Object? pendingWrite;
+
+  bool get needsStorage => dirty || pendingWrite != null;
 }
 
 extension DesktopNativeThreads on DesktopWorkbenchController {
@@ -40,9 +43,10 @@ extension DesktopNativeThreads on DesktopWorkbenchController {
   DesktopNativeThread? nativeThread(String id, String key) =>
       _nativeHistory[id]?.threads[key];
 
-  Future<void> _loadNativeHistory(String id) async {
+  void _restoreNativeHistory(String id, List<ChatMessageModel> rows) {
+    if (rows.isEmpty || _nativeHistory.containsKey(id)) return;
     final history = _NativeHistory();
-    for (final row in await store.historyStore.read('subagents:$id')) {
+    for (final row in rows) {
       final content = row.content;
       if (content == null) continue;
       if (content['removed'] == true) {
@@ -173,14 +177,21 @@ extension DesktopNativeThreads on DesktopWorkbenchController {
       ),
     );
     history.dirty = false;
+    final write = history.pendingWrite = Object();
     unawaited(
-      _safeStoreWrite(
-        () => store.historyStore.writeSnapshot(
+      _safeStoreWrite(() async {
+        final saved = await store.saveMessages(
           'subagents:$id',
           rows,
           allowEmpty: true,
-        ),
-      ),
+        );
+        if (!identical(history.pendingWrite, write)) return;
+        history.pendingWrite = null;
+        // Keep the frozen child transcripts available if only the parent's
+        // write succeeded. A later snapshot will include these children.
+        if (!saved) history.dirty = true;
+        if (identical(_nativeHistory[id], history)) _trimHistory();
+      }),
     );
   }
 

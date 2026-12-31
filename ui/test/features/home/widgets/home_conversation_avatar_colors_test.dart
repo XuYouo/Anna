@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/widgets/home_conversation_avatar_colors.dart';
+import 'package:ui/widgets/conversations/home_conversation_avatar_colors.dart';
 
 void main() {
   test('long mixed-mode lists never repeat adjacent colors', () {

@@ -1,28 +1,11 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/omnibot_resource_service.dart';
 import 'package:ui/utils/ui.dart';
 
-/// Represents the source of an image to preview.
-sealed class ImagePreviewSource {}
+import 'image/image_preview_source.dart';
 
-class FileImageSource extends ImagePreviewSource {
-  final String path;
-  FileImageSource(this.path);
-}
-
-class NetworkImageSource extends ImagePreviewSource {
-  final String url;
-  NetworkImageSource(this.url);
-}
-
-class MemoryImageSource extends ImagePreviewSource {
-  final Uint8List bytes;
-  MemoryImageSource(this.bytes);
-}
+export 'image/image_preview_source.dart' hide InlineImageCache;
 
 const double _kDefaultPreviewViewportFraction = 0.8;
 
@@ -432,10 +415,18 @@ class _OmnibotInteractiveImageViewState
         mimeType: metadata.mimeType,
       );
       if (!shared) {
-        showToast(LegacyTextLocalizer.isEnglish ? 'Share failed, please try again later' : '分享失败，请稍后重试', type: ToastType.error);
+        showToast(
+          LegacyTextLocalizer.isEnglish
+              ? 'Share failed, please try again later'
+              : '分享失败，请稍后重试',
+          type: ToastType.error,
+        );
       }
     } catch (error) {
-      showToast(LegacyTextLocalizer.isEnglish ? 'Share failed: $error' : '分享失败：$error', type: ToastType.error);
+      showToast(
+        LegacyTextLocalizer.isEnglish ? 'Share failed: $error' : '分享失败：$error',
+        type: ToastType.error,
+      );
     }
   }
 
@@ -499,7 +490,7 @@ class _OmnibotInteractiveImageViewState
   }
 
   void _resolveIntrinsicImageSize() {
-    final provider = _imageProvider(widget.source);
+    final provider = widget.source.provider;
     final stream = provider.resolve(createLocalImageConfiguration(context));
     if (_imageStream?.key == stream.key) {
       return;
@@ -584,33 +575,11 @@ class _OmnibotInteractiveImageViewState
     }
   }
 
-  static Widget _buildImage(ImagePreviewSource source) {
-    return switch (source) {
-      FileImageSource(path: final p) => Image.file(
-        File(p),
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => _buildError(),
-      ),
-      NetworkImageSource(url: final u) => Image.network(
-        u,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => _buildError(),
-      ),
-      MemoryImageSource(bytes: final b) => Image.memory(
-        b,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => _buildError(),
-      ),
-    };
-  }
-
-  static ImageProvider<Object> _imageProvider(ImagePreviewSource source) {
-    return switch (source) {
-      FileImageSource(path: final p) => FileImage(File(p)),
-      NetworkImageSource(url: final u) => NetworkImage(u),
-      MemoryImageSource(bytes: final b) => MemoryImage(b),
-    };
-  }
+  static Widget _buildImage(ImagePreviewSource source) => Image(
+    image: source.provider,
+    fit: BoxFit.contain,
+    errorBuilder: (_, _, _) => _buildError(),
+  );
 
   static bool _isSameSource(ImagePreviewSource a, ImagePreviewSource b) {
     return switch ((a, b)) {
@@ -631,9 +600,16 @@ class _OmnibotInteractiveImageViewState
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
+        const Icon(
+          Icons.broken_image_outlined,
+          size: 48,
+          color: Colors.white54,
+        ),
         const SizedBox(height: 8),
-        Text(LegacyTextLocalizer.isEnglish ? 'Unable to load image' : '无法加载图片', style: const TextStyle(color: Colors.white54, fontSize: 14)),
+        Text(
+          LegacyTextLocalizer.isEnglish ? 'Unable to load image' : '无法加载图片',
+          style: const TextStyle(color: Colors.white54, fontSize: 14),
+        ),
       ],
     );
   }

@@ -3,8 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const root = 'lib/features/home/pages/command_overlay';
-  const widgetRoot = '$root/widgets';
+  const widgetRoot = 'lib/chat/composer';
 
   test('composer files stay within focused responsibility budgets', () {
     const lineBudgets = <String, int>{
@@ -17,7 +16,7 @@ void main() {
       '$widgetRoot/chat_input_agent_menus.dart': 700,
       '$widgetRoot/chat_input_attachments.dart': 250,
       '$widgetRoot/chat_input_context_usage.dart': 260,
-      '$root/state/chat_composer_state_machine.dart': 280,
+      '$widgetRoot/chat_composer_state_machine.dart': 280,
     };
 
     for (final entry in lineBudgets.entries) {

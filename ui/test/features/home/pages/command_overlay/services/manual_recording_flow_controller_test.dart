@@ -36,7 +36,7 @@ void main() {
       'lib/features/home/pages/chat/chat_page_ui.dart',
     ).readAsStringSync();
     final composerSource = File(
-      'lib/features/home/pages/command_overlay/widgets/chat_input_area_composer.dart',
+      'lib/chat/composer/chat_input_area_composer.dart',
     ).readAsStringSync();
 
     expect(commandPanelSource, contains("'cardId': 'slash-command-record'"));

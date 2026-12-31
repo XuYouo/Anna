@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:ui/features/home/pages/authorize/accessibility_permission_prompt.dart';
-import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
-import 'package:ui/features/home/pages/authorize/widgets/permission_section.dart';
+import 'package:ui/widgets/permissions/accessibility_permission_prompt.dart';
+import 'package:ui/constants/execution_permissions.dart';
+import 'package:ui/widgets/permissions/permission_section.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/device_service.dart';
 import 'package:ui/services/permission_registry.dart';

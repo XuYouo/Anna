@@ -211,6 +211,7 @@ extension DesktopProviders on DesktopWorkbenchController {
         );
       }
       if (routeChanged || missingModel) {
+        if (_unloadedHistory.contains(record.id)) await ensureHistoryLoaded(record.id);
         final history = messagesFor(record.id);
         _updateRecord(
           record.id,
@@ -425,7 +426,9 @@ extension DesktopProviders on DesktopWorkbenchController {
     _switching.add(id);
     try {
       if (runtime.lookup(id) != null) await closeSession(id);
-      final pending = DesktopHandoff.compose(messagesFor(id), record.thread);
+      if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
+      final history = messagesFor(id);
+      final pending = DesktopHandoff.compose(history, record.thread);
       _updateRecord(
         id,
         (r) => r.copyWith(
@@ -439,7 +442,7 @@ extension DesktopProviders on DesktopWorkbenchController {
             config: const {},
             pendingContext: pending,
             usage: const DesktopContextUsage(),
-            pendingThroughItemId: messagesFor(id).firstOrNull?.id,
+            pendingThroughItemId: history.firstOrNull?.id,
           ),
         ),
       );
@@ -499,6 +502,8 @@ extension DesktopProviders on DesktopWorkbenchController {
     AgentCliPreset preset, {
     String? model,
   }) async {
+    if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
+    if (_disposed) return false;
     final record = recordById(id);
     if (record == null || record.thread.linked) return false;
     if (record.presetId == preset.id &&

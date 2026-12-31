@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,70 +42,25 @@ void main() {
   });
 
   testWidgets('fresh launch starts in the conversation list', (tester) async {
-    GoRouter? router;
-    addTearDown(() {
-      router?.dispose();
-    });
-
-    await tester.pumpWidget(
-      ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-
-    expect(router, isNotNull);
-    expect(router!.routeInformationProvider.value.uri.path, '/home/home');
+    final router = AppRouterConfig.createRouter();
+    addTearDown(router.dispose);
+    expect(router.routeInformationProvider.value.uri.path, '/home/home');
   });
 
   testWidgets('completed onboarding starts in the conversation list', (
     tester,
   ) async {
     await StorageService.setBool(StorageKeys.welcomeCompleted, true);
-    GoRouter? router;
-    addTearDown(() {
-      router?.dispose();
-    });
-
-    await tester.pumpWidget(
-      ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-
-    expect(router, isNotNull);
-    expect(router!.routeInformationProvider.value.uri.path, '/home/home');
+    final router = AppRouterConfig.createRouter();
+    addTearDown(router.dispose);
+    expect(router.routeInformationProvider.value.uri.path, '/home/home');
   });
 
   testWidgets('sub-engine launch starts in its requested home', (tester) async {
     GoRouterManager.setSubEngine(true);
-    GoRouter? router;
-    addTearDown(() {
-      router?.dispose();
-    });
-
-    await tester.pumpWidget(
-      ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-
-    expect(router, isNotNull);
-    expect(router!.routeInformationProvider.value.uri.path, '/home/home');
+    final router = AppRouterConfig.createRouter();
+    addTearDown(router.dispose);
+    expect(router.routeInformationProvider.value.uri.path, '/home/home');
   });
 
   testWidgets('fresh native launch preserves its requested chat target', (
@@ -115,21 +69,9 @@ void main() {
     const destination =
         '/home/chat?conversationId=42&mode=agent&agentId=codex&requestKey=native';
     GoRouterManager.setInitialRoute(destination);
-    GoRouter? router;
-    addTearDown(() => router?.dispose());
-
-    await tester.pumpWidget(
-      ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-
-    expect(router!.routeInformationProvider.value.uri.toString(), destination);
+    final router = AppRouterConfig.createRouter();
+    addTearDown(router.dispose);
+    expect(router.routeInformationProvider.value.uri.toString(), destination);
   });
 
   for (final completed in [false, true]) {
@@ -137,34 +79,20 @@ void main() {
       tester,
     ) async {
       await StorageService.setBool(StorageKeys.welcomeCompleted, completed);
-      GoRouter? router;
-      addTearDown(() => router?.dispose());
-      await tester.pumpWidget(
-        ProviderScope(
-          child: Consumer(
-            builder: (context, ref, child) {
-              router ??= GoRouterManager.createRouter(ref);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-
-      router!.go('/home/first_use_tutorial/setup');
+      final router = AppRouterConfig.createRouter();
+      addTearDown(router.dispose);
+      router.go('/home/first_use_tutorial/setup');
       await tester.pump();
       expect(
-        router!.routeInformationProvider.value.uri.path,
+        router.routeInformationProvider.value.uri.path,
         '/home/first_use_tutorial/setup',
       );
-      router!.go('/welcome/choice');
+      router.go('/welcome/choice');
       await tester.pump();
-      expect(
-        router!.routeInformationProvider.value.uri.path,
-        '/welcome/choice',
-      );
-      router!.go('/home/settings');
+      expect(router.routeInformationProvider.value.uri.path, '/welcome/choice');
+      router.go('/home/settings');
       await tester.pump();
-      expect(router!.routeInformationProvider.value.uri.path, '/home/settings');
+      expect(router.routeInformationProvider.value.uri.path, '/home/settings');
     });
   }
 

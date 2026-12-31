@@ -154,11 +154,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
           (mode == ChatPageMode.agent
               ? false
               : _modeState(mode).isContextCompressing),
-      isCheckingExecutableTask:
-          runtime?.isCheckingExecutableTask ??
-          (mode == ChatPageMode.agent
-              ? false
-              : _modeState(mode).isCheckingExecutableTask),
       currentAiMessages: Map<String, String>.from(
         runtime?.currentAiMessages ??
             (mode == ChatPageMode.agent
@@ -367,131 +362,20 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
   }
 
   @override
-  void _createThinkingCard(
-    String taskID, {
-    String? cardId,
-    String? thinkingContent,
-    bool? isLoading,
-    int? stage,
-    Map<String, dynamic>? streamMeta,
-  }) {
-    final loadingIndex = _messages.indexWhere((msg) => msg.id == taskID);
-    if (loadingIndex != -1) {
-      setState(() => _messages.removeAt(loadingIndex));
-    }
-
-    final startTime = DateTime.now().millisecondsSinceEpoch;
-    final thinkingCardId = cardId ?? '$taskID-thinking';
-    final cardData = {
-      'type': 'deep_thinking',
-      'isLoading': isLoading ?? _isDeepThinking,
-      'thinkingContent': thinkingContent ?? '',
-      'stage': stage ?? _currentThinkingStage,
-      'taskID': taskID,
-      'cardId': thinkingCardId,
-      'startTime': startTime,
-      'endTime': null,
-    };
-
-    setState(() {
-      _messages.removeWhere((msg) => msg.id == thinkingCardId);
-      _messages.insert(
-        0,
-        ChatMessageModel(
-          id: thinkingCardId,
-          type: 2,
-          user: 3,
-          content: {'cardData': cardData, 'id': thinkingCardId},
-          createAt: DateTime.fromMillisecondsSinceEpoch(startTime),
-          streamMeta: ensureAgentStreamMessageMeta(
-            streamMeta,
-            entryId: thinkingCardId,
-          ),
-        ),
-      );
-    });
-  }
-
-  @override
-  void _updateThinkingCard(
-    String taskID, {
-    String? cardId,
-    String? thinkingContent,
-    bool? isLoading,
-    int? stage,
-    Map<String, dynamic>? streamMeta,
-    bool lockCompleted = true,
-  }) {
-    final thinkingCardId = cardId ?? '$taskID-thinking';
-    final index = _messages.indexWhere((msg) => msg.id == thinkingCardId);
-    if (index == -1) return;
-
-    setState(() {
-      final existing = _messages[index];
-      final content = Map<String, dynamic>.from(existing.content ?? {});
-      final cardData = Map<String, dynamic>.from(content['cardData'] ?? {});
-
-      final currentStage = cardData['stage'] as int? ?? 1;
-      final targetStage = stage ?? _currentThinkingStage;
-      final newStage = (lockCompleted && currentStage == 4) ? 4 : targetStage;
-
-      final startTime = cardData['startTime'] as int?;
-      int? endTime = cardData['endTime'] as int?;
-      if (newStage == 4 && endTime == null) {
-        endTime = DateTime.now().millisecondsSinceEpoch;
-      }
-
-      cardData['thinkingContent'] = thinkingContent ?? _deepThinkingContent;
-      cardData['isLoading'] = isLoading ?? _isDeepThinking;
-      cardData['stage'] = newStage;
-      cardData['taskID'] = taskID;
-      cardData['cardId'] = thinkingCardId;
-      cardData['startTime'] = startTime;
-      cardData['endTime'] = endTime;
-
-      content['cardData'] = cardData;
-      _messages[index] = existing.copyWith(
-        content: content,
-        streamMeta: ensureAgentStreamMessageMeta(
-          streamMeta ?? existing.streamMeta,
-          entryId: thinkingCardId,
-        ),
-      );
-    });
-  }
-
-  @override
   Future<void> _pickAttachments({FileType type = FileType.any}) async {
+    final target = _conversationTargetRequestId;
     try {
-      final files = await FilePicker.pickFiles(type: type);
-      if (files.isEmpty || !mounted) return;
-      setState(() {
-        for (final file in files) {
-          final metadata = pickedAttachmentMetadata(file);
-          if (metadata == null) continue;
-          final path = metadata.path;
-          final exists = _pendingAttachments.any((item) => item.path == path);
-          if (exists) continue;
-          final displayName = (file.name.trim().isNotEmpty)
-              ? file.name.trim()
-              : _fileNameFromPath(path);
-          final extension = (file.extension ?? '').toLowerCase();
-          final mimeType = _mimeTypeFromExtension(path, extension: extension);
-          final isImage = _isImageFilePath(path, mimeType: mimeType);
-          _pendingAttachments.add(
-            ChatInputAttachment(
-              id: '${path}_${DateTime.now().microsecondsSinceEpoch}',
-              name: displayName,
-              path: path,
-              size: metadata.size,
-              mimeType: mimeType,
-              isImage: isImage,
-            ),
-          );
-        }
-      });
+      final files = await pickChatAttachments(type: type);
+      if (files.isEmpty ||
+          !mounted ||
+          !_isConversationTargetRequestCurrent(target)) {
+        return;
+      }
+      setState(() => addPickedChatAttachments(_pendingAttachments, files));
     } catch (e) {
-      _showSnackBar('添加附件失败：$e');
+      if (mounted && _isConversationTargetRequestCurrent(target)) {
+        _showSnackBar('添加附件失败：$e');
+      }
     }
   }
 
@@ -501,63 +385,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
     setState(() {
       _pendingAttachments.removeWhere((item) => item.id == id);
     });
-  }
-
-  @override
-  String _fileNameFromPath(String path) {
-    final normalized = path.replaceAll('\\', '/');
-    final segments = normalized.split('/');
-    if (segments.isEmpty) return path;
-    return segments.last.isEmpty ? path : segments.last;
-  }
-
-  @override
-  bool _isImageFilePath(String path, {String? mimeType}) {
-    final normalizedMime = mimeType?.trim().toLowerCase();
-    if (normalizedMime != null && normalizedMime.startsWith('image/')) {
-      return true;
-    }
-    final lowerPath = path.toLowerCase();
-    return lowerPath.endsWith('.png') ||
-        lowerPath.endsWith('.jpg') ||
-        lowerPath.endsWith('.jpeg') ||
-        lowerPath.endsWith('.webp') ||
-        lowerPath.endsWith('.gif') ||
-        lowerPath.endsWith('.bmp') ||
-        lowerPath.endsWith('.heic') ||
-        lowerPath.endsWith('.heif');
-  }
-
-  @override
-  String? _mimeTypeFromExtension(String path, {String extension = ''}) {
-    final ext = extension.isNotEmpty
-        ? extension
-        : _fileNameFromPath(path).split('.').last.toLowerCase();
-    switch (ext) {
-      case 'png':
-        return 'image/png';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'gif':
-        return 'image/gif';
-      case 'webp':
-        return 'image/webp';
-      case 'bmp':
-        return 'image/bmp';
-      case 'heic':
-        return 'image/heic';
-      case 'heif':
-        return 'image/heif';
-      case 'pdf':
-        return 'application/pdf';
-      case 'txt':
-        return 'text/plain';
-      case 'md':
-        return 'text/markdown';
-      default:
-        return null;
-    }
   }
 
   @override
@@ -657,21 +484,15 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
         for (final group in groups)
           group.profile.id: List<ProviderModelOption>.from(group.models),
       };
-      final mergedOptions = _mergeChatModelOptions(
-        profiles: profiles,
-        source: source,
-        sceneCatalog: catalog,
-        overrideSelection: _activeConversationModelOverrideSelection,
-      );
       final hasConfiguredModel = _hasConfiguredNormalChatProviderModel(
         profiles: profiles,
-        modelOptionsByProfileId: mergedOptions,
+        modelOptionsByProfileId: source,
         sceneCatalog: catalog,
       );
 
       setState(() {
         _modelProviderProfiles = profiles;
-        _modelOptionsByProfileId = mergedOptions;
+        _modelOptionsByProfileId = source;
         _sceneCatalog = catalog;
       });
       if (hasConfiguredModel) {
@@ -916,7 +737,11 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
     }
 
     if (_isOpenClawSurface) {
-      await _sendChatMessage(messageIds.aiMessageId);
+      await _sendLocalChatPrompt(
+        messageIds.aiMessageId,
+        messageText,
+        attachments,
+      );
       return;
     }
 
@@ -969,193 +794,53 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
     try {
       await _ensureActiveConversationReadyForStreaming();
     } catch (error) {
-      if (mounted) {
+      if (isCurrent()) {
         handleAgentError('Conversation setup failed. Please retry. $error');
       }
       return;
     }
-
-    if (activeConversationModeValue == ConversationMode.chatOnly) {
-      await _sendPureChatMessage(messageIds.aiMessageId);
-      return;
-    }
-
-    final handled = await _handleExecutableTaskFlow(
+    if (!isCurrent()) return;
+    await _sendLocalChatPrompt(
       messageIds.aiMessageId,
-      messageIds.userMessageId,
+      messageText,
+      attachments,
     );
-    if (!handled &&
-        mounted &&
-        _currentDispatchTurnId == messageIds.aiMessageId) {
-      handleAgentError('统一 Agent 启动失败，请检查模型提供商与场景模型配置。');
-    }
   }
 
-  Future<void> _syncUserMessageLinkPreviews(String messageId) async {
-    final conversationId = _currentConversationId;
+  Future<void> _syncUserMessageLinkPreviews(String messageId) {
+    final startingId = _currentConversationId;
     final mode = activeConversationModeValue;
     final targetRequestId = _conversationTargetRequestId;
-    var index = _messages.indexWhere((msg) => msg.id == messageId);
-    if (index == -1) {
-      return;
-    }
-
-    final message = _messages[index];
-    if (message.type != 1 || message.user != 1) {
-      return;
-    }
-
-    final content = Map<String, dynamic>.from(message.content ?? const {});
-    final nextPreviews = await LinkPreviewService.instance.reconcilePreviewMaps(
-      text: message.text ?? '',
-      existing: content['linkPreviews'],
+    return syncChatLinkPreviews(
+      messageId: messageId,
+      currentMessages: () =>
+          mounted &&
+              (startingId == null || startingId == _currentConversationId) &&
+              _isConversationTargetRequestCurrent(targetRequestId) &&
+              activeConversationModeValue == mode
+          ? _messages
+          : null,
+      replace: (index, message) => setState(() => _messages[index] = message),
+      persist: () async {
+        final id = _currentConversationId;
+        if (id == null || isEphemeralConversation(id, mode)) return;
+        await _runtimeCoordinator.persistConversationMessageSnapshot(
+          conversationId: id,
+          mode: _modeKey(_activeMode),
+          messages: _messages,
+          conversation: _currentConversation,
+        );
+      },
     );
-    if (nextPreviews == null ||
-        !mounted ||
-        (conversationId != null && _currentConversationId != conversationId) ||
-        !_isConversationTargetRequestCurrent(targetRequestId) ||
-        activeConversationModeValue != mode)
-      return;
-    index = _messages.indexWhere((msg) => msg.id == messageId);
-    if (index == -1) return;
-    if (!identical(_messages[index], message)) {
-      // Import/stream updates may replace the display object while native URL parsing runs.
-      // Reconcile against that object's fields so a stale result cannot erase an edit.
-      unawaited(_syncUserMessageLinkPreviews(messageId));
-      return;
-    }
-    if (_previewMapListsEqual(content['linkPreviews'], nextPreviews)) {
-      return;
-    }
-
-    setState(() {
-      if (nextPreviews.isEmpty) {
-        content.remove('linkPreviews');
-      } else {
-        content['linkPreviews'] = nextPreviews;
-      }
-      _messages[index] = message.copyWith(content: content);
-    });
-
-    // 用户消息也先展示 loading 卡片，抓取完成后再回填真实预览。
-    for (final previewMap in nextPreviews) {
-      final preview = ChatLinkPreview.fromJson(previewMap);
-      if (preview.status != ChatLinkPreview.statusLoading ||
-          preview.url.isEmpty) {
-        continue;
-      }
-      unawaited(_resolveUserMessageLinkPreview(messageId, preview.url));
-    }
   }
 
-  Future<void> _resolveUserMessageLinkPreview(
-    String messageId,
-    String url,
+  /// Capture the visible conversation once. The session reservation, prompt
+  /// and terminal response must stay bound to it across asynchronous work.
+  Future<void> _sendLocalChatPrompt(
+    String aiMessageId,
+    String text,
+    List<Map<String, dynamic>> attachments,
   ) async {
-    final requestedConversationId = _currentConversationId;
-    final mode = activeConversationModeValue;
-    final targetRequestId = _conversationTargetRequestId;
-    final resolved = await LinkPreviewService.instance.loadPreview(url);
-    if (!mounted ||
-        (requestedConversationId != null &&
-            _currentConversationId != requestedConversationId) ||
-        !_isConversationTargetRequestCurrent(targetRequestId) ||
-        activeConversationModeValue != mode) {
-      return;
-    }
-
-    var didUpdate = false;
-    setState(() {
-      final index = _messages.indexWhere((msg) => msg.id == messageId);
-      if (index == -1) {
-        return;
-      }
-
-      final message = _messages[index];
-      final content = Map<String, dynamic>.from(message.content ?? const {});
-      final rawPreviews = content['linkPreviews'];
-      if (rawPreviews is! List) {
-        return;
-      }
-
-      final updatedPreviews = rawPreviews
-          .whereType<Map>()
-          .map(
-            (item) => Map<String, dynamic>.from(item.cast<String, dynamic>()),
-          )
-          .map((previewMap) {
-            final preview = ChatLinkPreview.fromJson(previewMap);
-            if (preview.url != url ||
-                preview.status != ChatLinkPreview.statusLoading) {
-              return previewMap;
-            }
-            didUpdate = true;
-            return resolved.toJson();
-          })
-          .toList();
-      if (!didUpdate) {
-        return;
-      }
-
-      content['linkPreviews'] = updatedPreviews;
-      _messages[index] = message.copyWith(content: content);
-    });
-
-    if (!didUpdate) {
-      return;
-    }
-
-    final conversationId = _currentConversationId;
-    if (conversationId != null &&
-        !isEphemeralConversation(conversationId, activeConversationModeValue)) {
-      await _runtimeCoordinator.persistConversationMessageSnapshot(
-        conversationId: conversationId,
-        mode: _modeKey(_activeMode),
-        messages: List<ChatMessageModel>.from(_messages),
-        conversation: _currentConversation,
-      );
-    }
-  }
-
-  bool _previewMapListsEqual(dynamic left, List<Map<String, dynamic>> right) {
-    if (left is! List) {
-      return right.isEmpty;
-    }
-    final normalizedLeft = left
-        .whereType<Map>()
-        .map((item) => Map<String, dynamic>.from(item.cast<String, dynamic>()))
-        .toList();
-    if (normalizedLeft.length != right.length) {
-      return false;
-    }
-    for (var index = 0; index < normalizedLeft.length; index += 1) {
-      if (!_previewMapEquals(normalizedLeft[index], right[index])) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  bool _previewMapEquals(
-    Map<String, dynamic> left,
-    Map<String, dynamic> right,
-  ) {
-    return left['url'] == right['url'] &&
-        left['domain'] == right['domain'] &&
-        left['siteName'] == right['siteName'] &&
-        left['title'] == right['title'] &&
-        left['description'] == right['description'] &&
-        left['imageUrl'] == right['imageUrl'] &&
-        left['status'] == right['status'];
-  }
-
-  @override
-  Future<void> _sendChatMessage(String aiMessageId) async {
-    await _sendPureChatMessage(aiMessageId);
-  }
-
-  @override
-  Future<void> _sendPureChatMessage(String aiMessageId) async {
     final dispatchTargetGeneration = _conversationTargetRequestId;
     final dispatchMode = _activeMode;
     final dispatchModeKey = _modeKey(dispatchMode);
@@ -1169,9 +854,18 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
         : null;
     final dispatchPermissionMode = _agentPermissionMode;
     final dispatchReasoningEffort = _activeConversationReasoningEffort;
-    final dispatchSelection =
-        _activeConversationModelOverrideSelection ??
-        _activeDispatchSceneSelection;
+    final useWorkspace =
+        !_isOpenClawSurface &&
+        dispatchConversationMode != ConversationMode.chatOnly;
+    final prompt = buildChatPromptContent(
+      text,
+      attachments,
+      includeWorkspaceReferences: useWorkspace,
+    );
+    final dispatchSelection = useWorkspace
+        ? _activeDispatchSceneSelection
+        : _activeConversationModelOverrideSelection ??
+              _activeDispatchSceneSelection;
     final dispatchTerminalEnvironment = _buildAgentTerminalEnvironmentPayload();
     bool isDispatchTargetCurrent() =>
         mounted && dispatchTargetGeneration == _conversationTargetRequestId;
@@ -1196,22 +890,24 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
       }
       return;
     }
-    final userMessage = latestUserUtterance();
-    final userAttachments = await _latestUserAttachments();
     if (!isDispatchTargetCurrent()) return;
 
     final resolvedConversationId = conversationId;
+    final submittedMessages = _messages;
     _runtimeCoordinator.beginAcpTurn(
       taskId: aiMessageId,
       conversationId: resolvedConversationId,
       mode: dispatchModeKey,
     );
     try {
-      // Admission persistence belongs before the transport starts. The
-      // snapshot is only the durable user-input boundary; after this point
-      // the ACP runtime coordinator owns all newer turn snapshots. Saving
-      // this same pre-turn list after promptSession returns can overwrite
-      // assistant/tool items that arrived through session/update.
+      // During bootstrap the draft can still be the visible list. Only
+      // merge that list if admission really handed it to a different owner.
+      if (useWorkspace &&
+          isDispatchTargetCurrent() &&
+          !identical(submittedMessages, _activeRuntime?.messages)) {
+        _syncRuntimeSnapshotForMode(dispatchMode, messages: submittedMessages);
+      }
+      // Only persist admission here. The coordinator owns all newer items.
       await _runtimeCoordinator.persistRuntimeConversation(
         conversationId: resolvedConversationId,
         mode: dispatchModeKey,
@@ -1247,18 +943,18 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
       _unboundConfigurationSessions.remove(dispatchMode);
       _normalAcpSessionId = acpSessionId;
       _normalAcpSessionConversationId = resolvedConversationId;
-      if (!wasPreparedForFirstPrompt && isDispatchTargetCurrent()) {
+      if ((useWorkspace || !wasPreparedForFirstPrompt) &&
+          isDispatchTargetCurrent()) {
         unawaited(_refreshAgentRuntimeStatus());
       }
       final response = await AgentRuntimeService.promptSession(
         conversationId: resolvedConversationId,
         sessionId: acpSessionId,
-        requestId: _buildPromptRequestId(aiMessageId),
-        // Pure chat explicitly owns the in-process Xiaowan runtime with
-        // tools disabled, independently of other conversations.
+        // A transport retry keeps this id. A manual retry is a fresh send.
+        requestId: aiMessageId,
         agentId: _kXiaowanAcpAgentId,
-        text: userMessage,
-        attachments: userAttachments,
+        text: prompt.text,
+        attachments: prompt.attachments,
         approvalPolicy: dispatchPermissionMode.approvalPolicy,
         approvalsReviewer: dispatchPermissionMode.approvalsReviewer,
         sandboxPolicy: dispatchPermissionMode.sandboxPolicy,
@@ -1292,11 +988,13 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
         _normalAcpTurnId = responseTurnId;
       }
     } catch (error) {
-      _runtimeCoordinator.clearPureChatThinking(
-        taskId: aiMessageId,
-        conversationId: resolvedConversationId,
-        mode: dispatchModeKey,
-      );
+      if (!useWorkspace) {
+        _runtimeCoordinator.clearTaskThinkingPresentation(
+          taskId: aiMessageId,
+          conversationId: resolvedConversationId,
+          mode: dispatchModeKey,
+        );
+      }
       final runtime = _runtimeCoordinator.runtimeFor(
         conversationId: resolvedConversationId,
         mode: dispatchModeKey,
@@ -1313,237 +1011,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
         error: formatAgentRuntimeErrorForUser(error),
       );
     }
-  }
-
-  @override
-  Future<bool> _handleExecutableTaskFlow(
-    String aiMessageId,
-    String userMessageId,
-  ) async {
-    // The Agent runtime is admitted and owned by the coordinator. A page
-    // preflight flag has no task identity and can be cleared by an older
-    // async flow after a newer ACP turn has started. Keep this presentation
-    // hint only for the legacy/non-Agent path.
-    final isLegacyDispatch = _activeMode != ChatPageMode.agent;
-    if (isLegacyDispatch) _isCheckingExecutableTask = true;
-    try {
-      return await _tryAgentFlow(aiMessageId, userMessageId);
-    } finally {
-      if (isLegacyDispatch) _isCheckingExecutableTask = false;
-    }
-  }
-
-  @override
-  Future<bool> _tryAgentFlow(
-    String aiMessageId,
-    String userMessageId, {
-    String? promptText,
-    List<Map<String, dynamic>>? attachmentsOverride,
-    String? requestIdOverride,
-  }) async {
-    // A task flow can overlap conversation bootstrap and an ACP switch. Keep
-    // its complete routing context stable for the lifetime of the request;
-    // page fields are only a projection for the currently visible target.
-    final dispatchTargetGeneration = _conversationTargetRequestId;
-    final dispatchMode = _activeMode;
-    final dispatchModeKey = _modeKey(dispatchMode);
-    final dispatchConversationMode = activeConversationModeValue;
-    final dispatchTarget = _resolvedThreadTarget;
-    final dispatchConversationId =
-        _currentConversationId ?? dispatchTarget?.conversationId;
-    final dispatchSessionId =
-        _normalAcpSessionConversationId == dispatchConversationId
-        ? _normalAcpSessionId
-        : null;
-    final dispatchPermissionMode = _agentPermissionMode;
-    final dispatchReasoningEffort = _activeConversationReasoningEffort;
-    final dispatchSelection = _activeDispatchSceneSelection;
-    final dispatchTerminalEnvironment = _buildAgentTerminalEnvironmentPayload();
-    final dispatchUserMessage = promptText ?? latestUserUtterance();
-    final dispatchAttachments =
-        attachmentsOverride ?? _latestUserAgentAttachments();
-    final dispatchMessages = List<ChatMessageModel>.from(_messages);
-    bool isDispatchTargetCurrent() =>
-        mounted && dispatchTargetGeneration == _conversationTargetRequestId;
-
-    var conversationId = dispatchConversationId;
-    try {
-      if (conversationId == null) {
-        if (!isDispatchTargetCurrent()) return false;
-        await _ensureActiveConversationReadyForStreaming();
-        if (!isDispatchTargetCurrent()) return false;
-        conversationId = _currentConversationId;
-      }
-      if (conversationId == null) {
-        throw StateError('conversationId is not ready');
-      }
-      final resolvedConversationId = conversationId;
-      // The coordinator is the single admission boundary. Begin before the
-      // page snapshot so snapshot replacement observes the live binding and
-      // cannot demote this logical turn back to an idle projection.
-      _runtimeCoordinator.beginAcpTurn(
-        taskId: aiMessageId,
-        conversationId: resolvedConversationId,
-        mode: dispatchModeKey,
-      );
-      if (isDispatchTargetCurrent()) {
-        // Conversation bootstrap may have installed an empty/stale runtime
-        // projection after the host inserted the user message. Preserve the
-        // complete dispatch snapshot after admission and before transport
-        // starts.
-        _syncRuntimeSnapshotForMode(dispatchMode, messages: dispatchMessages);
-      }
-      // Persist only the admission snapshot before ACP transport begins.
-      // session/update and terminal persistence are the sole owners of newer
-      // assistant/tool snapshots; a post-prompt write of dispatchMessages
-      // would be an older generation capable of rolling the conversation back.
-      await _runtimeCoordinator.persistRuntimeConversation(
-        conversationId: resolvedConversationId,
-        mode: dispatchModeKey,
-        persistMessages: true,
-      );
-      final acpSessionId = await _prepareAcpSessionForTurn(
-        runtimeCoordinator: _runtimeCoordinator,
-        taskId: aiMessageId,
-        conversationId: resolvedConversationId,
-        mode: dispatchModeKey,
-        agentId: _kXiaowanAcpAgentId,
-        existingSessionId: dispatchSessionId,
-        preparedForFirstPrompt:
-            _unboundConfigurationSessions[dispatchMode]?.sessionId ==
-                dispatchSessionId &&
-            _unboundConfigurationSessions[dispatchMode]?.agentId ==
-                _kXiaowanAcpAgentId &&
-            dispatchSessionId != null,
-        isTargetCurrent: isDispatchTargetCurrent,
-        model: dispatchSelection?.modelId,
-        effort: dispatchReasoningEffort,
-        conversationMode: dispatchConversationMode.storageValue,
-      );
-      if (acpSessionId == null) {
-        _runtimeCoordinator.unregisterTask(
-          aiMessageId,
-          conversationId: resolvedConversationId,
-          mode: dispatchModeKey,
-        );
-        return false;
-      }
-      _unboundConfigurationSessions.remove(dispatchMode);
-      _normalAcpSessionId = acpSessionId;
-      _normalAcpSessionConversationId = resolvedConversationId;
-      if (isDispatchTargetCurrent()) unawaited(_refreshAgentRuntimeStatus());
-      final response = await AgentRuntimeService.promptSession(
-        conversationId: resolvedConversationId,
-        sessionId: acpSessionId,
-        // A normal transport retry keeps the request id so ACP can safely
-        // deduplicate an in-flight request. Manual retry/continue actions
-        // must provide a fresh id; otherwise LocalAcpRuntime's idempotency
-        // table returns the already-failed turn and no new execution starts.
-        requestId: requestIdOverride ?? _buildPromptRequestId(aiMessageId),
-        // The visible conversation target is authoritative. Runtime status
-        // can briefly describe the previous process during an ACP switch;
-        // using it here can send the first turn to the old Harness.
-        agentId: _kXiaowanAcpAgentId,
-        text: dispatchUserMessage,
-        attachments: dispatchAttachments,
-        approvalPolicy: dispatchPermissionMode.approvalPolicy,
-        approvalsReviewer: dispatchPermissionMode.approvalsReviewer,
-        sandboxPolicy: dispatchPermissionMode.sandboxPolicy,
-        model: dispatchSelection?.modelId,
-        effort: dispatchReasoningEffort,
-        conversationMode: dispatchConversationMode.storageValue,
-        terminalEnvironment: dispatchTerminalEnvironment,
-      );
-      final responseSessionId =
-          _asAgentString(response['sessionId']) ??
-          _asAgentString(response['threadId']);
-      final responseTurnId =
-          _asAgentString(response['promptId']) ??
-          _asAgentString(response['turnId']);
-      _runtimeCoordinator.applyAcpPromptResponse(
-        taskId: aiMessageId,
-        conversationId: resolvedConversationId,
-        mode: dispatchModeKey,
-        sessionId: responseSessionId ?? acpSessionId,
-        turnId: responseTurnId,
-        stopReason:
-            _asAgentString(response['stopReason']) ??
-            _asAgentString(response['status']),
-        error: _asAgentString(response['error']),
-      );
-      if (isDispatchTargetCurrent()) {
-        _normalAcpSessionId = responseSessionId ?? acpSessionId;
-        if (_normalAcpSessionId != null) {
-          _normalAcpSessionConversationId = resolvedConversationId;
-        }
-        _normalAcpTurnId = responseTurnId;
-      }
-      return true;
-    } catch (e) {
-      if (conversationId != null) {
-        final runtime = _runtimeCoordinator.runtimeFor(
-          conversationId: conversationId!,
-          mode: dispatchModeKey,
-        );
-        _runtimeCoordinator.applyAcpPromptResponse(
-          taskId: aiMessageId,
-          conversationId: conversationId!,
-          mode: dispatchModeKey,
-          sessionId: runtime?.activeAcpSessionId,
-          turnId: runtime?.activeAcpTurnId,
-          stopReason: 'error',
-          error: formatAgentRuntimeErrorForUser(e),
-        );
-      } else if (isDispatchTargetCurrent()) {
-        showToast(formatAgentRuntimeErrorForUser(e), type: ToastType.error);
-      }
-      debugPrint('Agent flow error: $e');
-      return false;
-    }
-  }
-
-  String _buildPromptRequestId(String taskId) {
-    // The assistant placeholder id is the identity of this user submission.
-    // Keep it stable for the original request so transport retries can return
-    // the same ACP turn rather than executing the prompt and its tools twice.
-    return taskId;
-  }
-
-  @override
-  Future<List<Map<String, dynamic>>> _latestUserAttachments() async {
-    for (final message in _messages) {
-      if (message.user != 1) continue;
-      final raw = message.content?['attachments'];
-      if (raw is! List) return const [];
-      final normalized = raw
-          .whereType<Map>()
-          .where((item) => item['historyPayloadOffloaded'] != true)
-          .map((item) => item.map((k, v) => MapEntry(k.toString(), v)))
-          .where(_attachmentShouldSendToModel)
-          .toList();
-      // Keep the ACP attachment as a resource reference. Reading the whole
-      // image into Dart and expanding it to Base64 here duplicates the
-      // attachment representation and can exhaust memory before the Native
-      // ACP adapter applies its size limits. The adapter owns the one
-      // materialization step for both file and content:// resources.
-      return normalized;
-    }
-    return const [];
-  }
-
-  bool _attachmentShouldSendToModel(Map<String, dynamic> attachment) {
-    final raw = attachment['sendToModel'];
-    if (raw is bool) return raw;
-    if (raw is String) return raw.toLowerCase() != 'false';
-    return true;
-  }
-
-  List<Map<String, dynamic>> _latestUserAgentAttachments() {
-    for (final message in _messages) {
-      if (message.user != 1) continue;
-      return buildAgentRuntimeAttachmentsFromMessageContent(message.content);
-    }
-    return const <Map<String, dynamic>>[];
   }
 
   @override
@@ -1574,7 +1041,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
       }
       if (_currentDispatchTurnId != null ||
           _activeRuntime?.lastAgentTurnId != null ||
-          _isCheckingExecutableTask ||
           _isExecutingTask) {
         _cancelDispatchTask();
       } else {
@@ -1590,7 +1056,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
       setState(() {
         _isAiResponding = false;
         _isContextCompressing = false;
-        _isCheckingExecutableTask = false;
         _isExecutingTask = false;
         _isInputAreaVisible = true;
         _messages.removeWhere(
@@ -1604,7 +1069,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   void _cancelDispatchTask() {
     final taskId = _currentDispatchTurnId ?? _activeRuntime?.lastAgentTurnId;
     final runtimeIdentity = _activeRuntime?.activeRunIdentity;
@@ -1742,7 +1206,6 @@ mixin _ChatPageConversationFlowMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   void _updateThinkingCardToCancelled(String taskId) {
     final thinkingCard = resolveAgentThinkingCardForTask(
       _messages,

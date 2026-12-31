@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
+import 'package:ui/models/chat_browser_session_snapshot.dart';
 
 class AgentBrowserPreviewFrame {
   const AgentBrowserPreviewFrame({

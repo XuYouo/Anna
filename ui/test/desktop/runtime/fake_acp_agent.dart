@@ -1083,6 +1083,16 @@ class _FakeAgent {
         history.add(_HistoryEntry('user', 'u-${history.length + 1}', text));
         _respond(id, <String, dynamic>{'stopReason': 'end_turn'});
         return;
+      case 'burst':
+        for (var i = 0; i < 100; i++) {
+          _sendUpdate({
+            'sessionUpdate': 'agent_message_chunk',
+            'messageId': 'one-item',
+            'content': {'type': 'text', 'text': 'chunk-$i '},
+          });
+        }
+        _respond(id, {'stopReason': 'end_turn'});
+        return;
       case 'fsAgent':
         // The host must NOT implement fs: it never advertised the capability.
         // Expect a typed error back.

@@ -5,7 +5,7 @@ import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:ui/features/home/widgets/home_quick_prompt_icon.dart';
+import 'package:ui/widgets/conversations/home_quick_prompt_icon.dart';
 import 'package:ui/l10n/l10n.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';

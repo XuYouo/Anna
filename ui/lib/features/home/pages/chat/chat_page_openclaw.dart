@@ -54,7 +54,6 @@ mixin _ChatPageOpenClawMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _ensureOpenClawUserId() async {
     if (_openClawUserId.isNotEmpty) return;
     final existing =
@@ -154,7 +153,6 @@ mixin _ChatPageOpenClawMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   bool _isPointerInside(GlobalKey key, Offset position) {
     final context = key.currentContext;
     if (context == null) return false;
@@ -213,7 +211,6 @@ mixin _ChatPageOpenClawMixin on _ChatPageStateBase {
     _hideSlashCommandPanel();
   }
 
-  @override
   Future<void> _applyOpenClawConfig({
     required String baseUrl,
     required String token,
@@ -342,8 +339,7 @@ mixin _ChatPageOpenClawMixin on _ChatPageStateBase {
     final runtime = _runtimeForMode(_activeMode);
     if ((runtime?.hasInFlightTask ?? false) ||
         _isAiResponding ||
-        _isExecutingTask ||
-        _isCheckingExecutableTask) {
+        _isExecutingTask) {
       _messageController.clear();
       _hideSlashCommandPanel();
       showToast('请等待当前任务结束后再压缩', type: ToastType.warning);
@@ -442,7 +438,6 @@ mixin _ChatPageOpenClawMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _checkOpenClawConnection() async {
     await OpenClawConnectionChecker.checkAndToast(_openClawBaseUrl);
   }

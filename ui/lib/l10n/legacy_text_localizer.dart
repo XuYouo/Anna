@@ -488,7 +488,6 @@ class LegacyTextLocalizer {
     '异常': 'broken',
     '已挂载': 'mounted',
     '未确认': 'Not confirmed',
-    '运行中': 'Running',
     '空闲': 'Idle',
     '修复环境': 'Repair environment',
     '正在修复终端环境…': 'Repairing terminal environment…',

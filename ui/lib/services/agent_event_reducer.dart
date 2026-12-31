@@ -1,9 +1,10 @@
 import 'dart:convert';
 
 import 'package:acp_dart/acp_dart.dart' as acp;
-import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/constants/execution_permissions.dart';
+import 'package:ui/chat/runtime/chat_runtime_models.dart';
+import 'package:ui/models/chat_browser_session_snapshot.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_stream_meta.dart';
 import 'package:ui/services/agent_diff_parser.dart';
@@ -1004,9 +1005,7 @@ class AgentEventReducer {
             );
           }
         }
-        final existingIndex = runtime.messages.indexWhere(
-          (message) => message.id == messageId,
-        );
+        final existingIndex = runtime.messages.indexOfId(messageId);
         final message = ChatMessageModel(
           id: messageId,
           type: 1,
@@ -1662,9 +1661,7 @@ class AgentEventReducer {
     }
     final replay = _asStringMap(presentation['modelReplay']);
     if (replay != null) {
-      final index = runtime.messages.indexWhere(
-        (message) => message.id == entryId,
-      );
+      final index = runtime.messages.indexOfId(entryId);
       if (index < 0) {
         _bufferAcpAssistantPresentation(
           runtime,
@@ -1781,9 +1778,7 @@ class AgentEventReducer {
     if (prefill == null && decode == null && turnUsage == null) {
       return;
     }
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == entryId,
-    );
+    final index = runtime.messages.indexOfId(entryId);
     if (index == -1) {
       final key = _pendingAcpPerformanceKey(
         parentTaskId: parentTaskId,
@@ -1817,9 +1812,7 @@ class AgentEventReducer {
     );
     final pending = runtime.pendingAcpPerformanceMetrics.remove(key);
     if (pending == null) return;
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == entryId,
-    );
+    final index = runtime.messages.indexOfId(entryId);
     if (index == -1) {
       runtime.pendingAcpPerformanceMetrics[key] = pending;
       return;
@@ -1916,9 +1909,7 @@ class AgentEventReducer {
     required String entryId,
     required Map<String, dynamic> retry,
   }) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == entryId,
-    );
+    final index = runtime.messages.indexOfId(entryId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     final content = Map<String, dynamic>.from(existing.content ?? const {});
@@ -1965,9 +1956,7 @@ class AgentEventReducer {
     required String entryId,
     required Map<String, dynamic> recovery,
   }) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == entryId,
-    );
+    final index = runtime.messages.indexOfId(entryId);
     if (index == -1) {
       return;
     }
@@ -1992,9 +1981,7 @@ class AgentEventReducer {
     required String entryId,
     required Map<String, dynamic> clarification,
   }) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == entryId,
-    );
+    final index = runtime.messages.indexOfId(entryId);
     if (index == -1) {
       return;
     }
@@ -2036,9 +2023,7 @@ class AgentEventReducer {
     bool replace = false,
   }) {
     final messageId = entryId;
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == messageId,
-    );
+    final index = runtime.messages.indexOfId(messageId);
     final cachedText = runtime.currentAiMessages[messageId];
     final previous =
         cachedText ?? (index == -1 ? '' : runtime.messages[index].text ?? '');
@@ -2212,9 +2197,7 @@ class AgentEventReducer {
       parentTaskId: parentTaskId,
       requestedCardId: cardId,
     );
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existingContent = index == -1
         ? ''
         : (runtime.messages[index].cardData?['thinkingContent'] ?? '')
@@ -2277,9 +2260,7 @@ class AgentEventReducer {
       );
       runtime.activeThinkingCardId = cardId;
     }
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existing = index == -1 ? null : runtime.messages[index];
     final existingCardData = existing?.cardData ?? const <String, dynamic>{};
     final startTime =
@@ -2335,9 +2316,7 @@ class AgentEventReducer {
     required Map<String, dynamic> raw,
     required Map<String, dynamic> streamMeta,
   }) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existingCardData = index == -1
         ? const <String, dynamic>{}
         : runtime.messages[index].cardData ?? const <String, dynamic>{};
@@ -2440,9 +2419,7 @@ class AgentEventReducer {
     required Map<String, dynamic> permission,
     required Map<String, dynamic> streamMeta,
   }) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existing = index == -1 ? null : runtime.messages[index];
     final requiredPermissionIds = resolveExecutionPermissionIds(
       permission['requiredPermissionIds'] as Iterable<dynamic>?,
@@ -2506,9 +2483,7 @@ class AgentEventReducer {
     if (touchTurn) {
       _touchActiveTurn(runtime, taskId);
     }
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existing = index == -1 ? null : runtime.messages[index];
     final existingCardData = existing?.cardData ?? const <String, dynamic>{};
     final identity = AgentToolIdentity.fromMaps(
@@ -2918,9 +2893,7 @@ class AgentEventReducer {
         runtime.messages.removeWhere((message) => message.id == cardId);
         continue;
       }
-      final existingIndex = runtime.messages.indexWhere(
-        (message) => message.id == cardId,
-      );
+      final existingIndex = runtime.messages.indexOfId(cardId);
       final existing = existingIndex == -1
           ? null
           : runtime.messages[existingIndex];
@@ -2980,9 +2953,7 @@ class AgentEventReducer {
     bool structuredElicitation = false,
   }) {
     _touchActiveTurn(runtime, taskId);
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     final existing = index == -1 ? null : runtime.messages[index];
     final startTime = _startTimeForEntry(
       runtime,
@@ -3738,7 +3709,6 @@ class AgentEventReducer {
     }
     runtime.isAiResponding = false;
     runtime.isExecutingTask = false;
-    runtime.isCheckingExecutableTask = false;
     runtime.currentDispatchTurnId = null;
     final completedOfficialTurn =
         acpTurnId ?? runtime.acpTurnIdForRun(ownerTaskId);
@@ -3893,9 +3863,7 @@ class AgentEventReducer {
     ChatConversationRuntimeState runtime,
     String cardId,
   ) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     final cardData = Map<String, dynamic>.from(existing.cardData ?? const {});
@@ -3934,9 +3902,7 @@ class AgentEventReducer {
     if (runtimeText != null) {
       return runtimeText;
     }
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == messageId,
-    );
+    final index = runtime.messages.indexOfId(messageId);
     return index == -1 ? '' : runtime.messages[index].text ?? '';
   }
 
@@ -3945,9 +3911,7 @@ class AgentEventReducer {
     String parentTaskId,
     String messageId,
   ) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == messageId,
-    );
+    final index = runtime.messages.indexOfId(messageId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     runtime.messages[index] = existing.copyWith(
@@ -3996,9 +3960,7 @@ class AgentEventReducer {
     String parentTaskId,
     String cardId,
   ) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     final existingCardData = existing.cardData;
@@ -4040,9 +4002,7 @@ class AgentEventReducer {
       parentTaskId: parentTaskId,
       requestedCardId: cardId,
     );
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     final existingCardData = existing.cardData;
@@ -4066,9 +4026,7 @@ class AgentEventReducer {
     String parentTaskId,
     String cardId,
   ) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) return;
     final existing = runtime.messages[index];
     final existingCardData = existing.cardData;
@@ -4130,9 +4088,7 @@ class AgentEventReducer {
     if (cardId == null) {
       return;
     }
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) {
       runtime.activeThinkingCardId = null;
       return;
@@ -4203,9 +4159,7 @@ class AgentEventReducer {
   String? _activeThinkingSegmentIndex(ChatConversationRuntimeState runtime) {
     final activeCardId = runtime.activeThinkingCardId;
     if (activeCardId == null) return null;
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == activeCardId,
-    );
+    final index = runtime.messages.indexOfId(activeCardId);
     if (index == -1) return null;
     return _string(runtime.messages[index].cardData?['reasoningSegmentIndex']);
   }
@@ -4217,9 +4171,7 @@ class AgentEventReducer {
   }) {
     final activeCardId = runtime.activeThinkingCardId;
     if (activeCardId != null) {
-      final activeIndex = runtime.messages.indexWhere(
-        (message) => message.id == activeCardId,
-      );
+      final activeIndex = runtime.messages.indexOfId(activeCardId);
       if (activeIndex != -1 &&
           _thinkingCardBelongsToTask(
             runtime.messages[activeIndex],
@@ -4229,9 +4181,7 @@ class AgentEventReducer {
       }
     }
 
-    final requestedIdExists = runtime.messages.any(
-      (message) => message.id == requestedCardId,
-    );
+    final requestedIdExists = runtime.messages.indexOfId(requestedCardId) >= 0;
     if (!requestedIdExists) {
       return requestedCardId;
     }
@@ -4240,9 +4190,7 @@ class AgentEventReducer {
     // then repeats after every tool boundary, so allocate a deterministic
     // segment suffix instead of reopening the completed card.
     var segmentIndex = 2;
-    while (runtime.messages.any(
-      (message) => message.id == '$requestedCardId-segment-$segmentIndex',
-    )) {
+    while (runtime.messages.indexOfId('$requestedCardId-segment-$segmentIndex') >= 0) {
       segmentIndex += 1;
     }
     return '$requestedCardId-segment-$segmentIndex';
@@ -4265,9 +4213,7 @@ class AgentEventReducer {
     ChatConversationRuntimeState runtime,
     String cardId,
   ) {
-    final index = runtime.messages.indexWhere(
-      (message) => message.id == cardId,
-    );
+    final index = runtime.messages.indexOfId(cardId);
     if (index == -1) {
       return null;
     }

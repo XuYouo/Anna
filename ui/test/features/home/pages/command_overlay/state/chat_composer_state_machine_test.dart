@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/state/chat_composer_state_machine.dart';
+import 'package:ui/chat/composer/chat_composer_state_machine.dart';
 
 void main() {
   group('ChatComposerStateMachine', () {

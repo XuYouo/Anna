@@ -1,6 +1,43 @@
 part of 'chat_page.dart';
 
 extension _ChatPageUserMessageActions on _ChatPageStateBase {
+  /// 添加用户消息
+  ({String userMessageId, String aiMessageId, int userCreatedAtMillis})
+  addUserMessage(
+    String text, {
+    List<Map<String, dynamic>> attachments = const [],
+  }) {
+    final createdAt = DateTime.now();
+    final timestamp = createdAt.millisecondsSinceEpoch.toString();
+    final userMessageId = '$timestamp-user';
+    final aiMessageId = '$timestamp-ai';
+
+    _updatePageState(() {
+      final content = <String, dynamic>{'text': text, 'id': userMessageId};
+      if (attachments.isNotEmpty) {
+        content['attachments'] = attachments;
+      }
+      messages.insert(
+        0,
+        ChatMessageModel(
+          id: userMessageId,
+          type: 1,
+          user: 1,
+          content: content,
+          createAt: createdAt,
+        ),
+      );
+      _messageController.clear();
+      _isAiResponding = true;
+    });
+
+    return (
+      userMessageId: userMessageId,
+      aiMessageId: aiMessageId,
+      userCreatedAtMillis: createdAt.millisecondsSinceEpoch,
+    );
+  }
+
   Future<void> _handleContextUsageRingLongPress() async {
     final conversation = _currentConversation;
     if (conversation == null || conversation.id <= 0) {
@@ -53,7 +90,7 @@ extension _ChatPageUserMessageActions on _ChatPageStateBase {
           final updatedConversation = latestConversation.copyWith(
             promptTokenThreshold: nextThreshold,
           );
-          setState(() {
+          _updatePageState(() {
             if ((_modeState(conversationMode).currentConversation?.id ?? 0) ==
                 conversation.id) {
               _modeState(conversationMode).currentConversation =
@@ -483,7 +520,7 @@ extension _ChatPageUserMessageActions on _ChatPageStateBase {
     final originalText = message.text ?? '';
     _suppressNextOutsideTapKeyboardHide = true;
     _armComposerLiftIntent();
-    setState(() {
+    _updatePageState(() {
       _editingUserMessageId = message.id;
       _modeState(_activeMode).draftMessage = originalText;
       _pendingAttachments.clear();
@@ -501,7 +538,7 @@ extension _ChatPageUserMessageActions on _ChatPageStateBase {
   void _stopUserMessageEditing() {
     if (_editingUserMessageId == null) return;
     final mode = _activeMode;
-    setState(() {
+    _updatePageState(() {
       _editingUserMessageId = null;
     });
     _modeState(mode).draftMessage = '';
@@ -611,7 +648,7 @@ extension _ChatPageUserMessageActions on _ChatPageStateBase {
       return false;
     }
     final shouldClearEditState = _editingUserMessageId == message.id;
-    setState(() {
+    _updatePageState(() {
       if (shouldClearEditState) _editingUserMessageId = null;
       _messages.removeWhere((item) => removedMessageIds.contains(item.id));
     });

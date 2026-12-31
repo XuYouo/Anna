@@ -1,12 +1,20 @@
 # 聊天与 ACP reducer 真机性能复现
 
+本机对照长时间线渲染、桌面会话恢复与磁盘读写时，从仓库根目录运行下方命令。它使用 Flutter Debug 测试和合成数据，两组源码共用当前依赖。详见[测量方法与样本](../../../docs/performance/chat-trace-2026-12-31.md)。
+
+```sh
+python3 scripts/performance/chat-runtime/compare_traces.py --baseline 71e480c5e --runs 3 > /tmp/anna-chat-trace.json
+```
+
+## Android 真机采样
+
 固定独立包 `cn.com.omnimind.bot.runtimeperf`，不覆盖正式包，不读取正式数据库，不发送模型请求。
 Profile 为 Flutter ARM64 AOT + native debug，不能将数值当作完整 release 包性能。
 所有控制都通过 opt-in VM Service 扩展，入口不会注册到正式应用。
 
 `prepare.py` 从指定 Git commit 导出 baseline `ui/lib`，从当前工作区复制 after，两者加入完全相同探针。
 只导出 Flutter 源码；native、依赖、assets 共用当前 checkout，不能把它用于比较 native 修改。
-manifest 保存每个 lib 文件及探针 SHA-256。已生成 APK/结果不覆盖，需要重冻结时使用新输出目录。
+manifest 保存每个 lib 文件及探针 SHA-256。[快照工具](../chat_snapshots.py) 在旧版本缺少共享聊天库时，只在快照内生成所需的转发文件，并在 `probeExports` 记录路径映射。再次冻结时使用新输出目录，以保留之前的 APK 和测量结果。
 
 ```sh
 BENCH=scripts/performance/chat-runtime

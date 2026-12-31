@@ -66,7 +66,7 @@ extension _ChatPagePromptInput on _ChatPageStateBase {
       // Keep edits made during steering admission, and never clear another
       // conversation's composer after the page has switched targets.
       if (!mounted || targetGeneration != _conversationTargetRequestId) return;
-      setState(() {
+      _updatePageState(() {
         draftMode.consumeMessageAttachments(queued.attachments);
         if (_messageController.value == inputValue) {
           _messageController.clear();

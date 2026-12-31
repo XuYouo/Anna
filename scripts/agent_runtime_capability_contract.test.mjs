@@ -99,6 +99,15 @@ async function source(relativePath) {
   return readFile(sourcePath(relativePath), "utf8");
 }
 
+// A renamed symbol must fail the check, even for negative assertions.
+function section(content, from, until) {
+  const start = content.indexOf(from);
+  assert.notEqual(start, -1, `Missing section ${from}`);
+  const end = content.indexOf(until, start + from.length);
+  assert.notEqual(end, -1, `Missing boundary ${until}`);
+  return content.slice(start, end);
+}
+
 async function dartSources(relativeDirectory) {
   const paths = await readdir(sourcePath(relativeDirectory), { recursive: true });
   return Promise.all(
@@ -193,9 +202,12 @@ test("automatic compaction cannot create a private ACP lifecycle update", async 
 });
 
 test("Flutter has no legacy capped history builder or synthetic user summary path", async () => {
-  const dispatchSupport = await source(
-    "ui/lib/features/home/pages/chat/mixins/chat_dispatch_support.dart",
-  );
+  const dispatchSupport = (await Promise.all([
+    source("ui/lib/chat/messages/chat_attachments.dart"),
+    source("ui/lib/features/home/pages/chat/chat_page_conversation_flow.dart"),
+    source("ui/lib/features/home/pages/command_overlay/chat_bot_sheet.dart"),
+  ])).join("\n");
+  assert.doesNotMatch(dispatchSupport, /chat_context_for_summary|latestUserUtterance/);
 
   assert.doesNotMatch(dispatchSupport, /buildConversationHistory|ChatService\.getRecentMessages/);
   assert.doesNotMatch(dispatchSupport, /kCompactedContextSummaryPrefix|_kMaxInlineImageBytes/);
@@ -260,8 +272,9 @@ test("WebChat realtime updates are ordered without a dropping host buffer", asyn
     "app/src/main/java/cn/com/omnimind/bot/webchat/RealtimeHub.kt",
   );
 
-  assert.match(hub, /Channel<RealtimeEvent>\(Channel\.UNLIMITED\)/);
-  assert.match(hub, /for \(event in pendingEvents\) \{\s*events\.emit\(event\)/);
+  assert.match(hub, /pendingEvents = Channel<PendingEvent>\(Channel\.UNLIMITED\)/);
+  assert.match(hub, /check\(pendingEvents\.trySend\(PendingEvent\(wrapped, isVisible\)\)\.isSuccess\)/);
+  assert.match(hub, /for \(pending in pendingEvents\) \{\s*if \(visible\(pending\.isVisible\)\) events\.emit\(pending\.event\)/);
   assert.doesNotMatch(hub, /extraBufferCapacity\s*=\s*256|BufferOverflow\.DROP_OLDEST|events\.tryEmit/);
 });
 
@@ -291,22 +304,24 @@ test("context compaction is an explicit slash command, not an automatic syntheti
 });
 
 test("manual context thresholds remain user-configurable instead of capped by chat UI", async () => {
-  const [chatPageUi, overlays] = await Promise.all([
+  const [chatPageUi, thresholdSheet] = await Promise.all([
     source("ui/lib/features/home/pages/chat/chat_page_ui.dart"),
-    source("ui/lib/features/home/pages/chat/widgets/chat_page_overlays.dart"),
+    source("ui/lib/features/home/pages/chat/widgets/context_threshold_sheet.dart"),
   ]);
 
   assert.doesNotMatch(chatPageUi, /_k(?:Min|Max)ContextTokenThreshold/);
-  assert.doesNotMatch(overlays, /_k(?:Min|Max)ContextTokenThreshold/);
-  assert.match(overlays, /if \(parsed <= 0\)/);
-  assert.match(overlays, /widget\.initialThreshold,\s*_draftThreshold\.round\(\)/);
+  assert.doesNotMatch(thresholdSheet, /_k(?:Min|Max)ContextTokenThreshold/);
+  assert.match(thresholdSheet, /if \(parsed <= 0\)/);
+  assert.match(thresholdSheet, /widget\.initialThreshold,\s*_draftThreshold\.round\(\)/);
 });
 
 test("no chat path can reintroduce automatic context compaction or a second turn loop", async () => {
-  const [chatSources, orchestrator] = await Promise.all([
+  const [pageSources, sharedSources, orchestrator] = await Promise.all([
     dartSources("ui/lib/features/home/pages/chat"),
+    dartSources("ui/lib/chat"),
     source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentOrchestrator.kt"),
   ]);
+  const chatSources = [...pageSources, ...sharedSources];
   const compactionCallers = chatSources
     .filter(({ content }) => content.includes("beginContextCompaction("))
     .map(({ relativePath }) => relativePath)
@@ -314,7 +329,7 @@ test("no chat path can reintroduce automatic context compaction or a second turn
 
   assert.deepEqual(compactionCallers, [
     "chat_page_openclaw.dart",
-    "services/chat_conversation_runtime_coordinator.dart",
+    "runtime/chat_conversation_runtime_coordinator.dart",
   ]);
   for (const { content } of chatSources) {
     assert.doesNotMatch(content, /trigger\s*[:=]\s*['\"]auto['\"]/);
@@ -351,13 +366,16 @@ test("the local ACP bridge has no private automatic-retry callback or presentati
   assert.doesNotMatch(connection, /"retry" to mapOf\(/);
 });
 
-test("the local Agent loop does not add an unreachable tool batch scheduler", async () => {
-  const orchestrator = await source(
-    "app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentOrchestrator.kt",
-  );
-
-  assert.match(orchestrator, /for \(call in validatedCalls\) \{/);
+test("one tool scheduler bounds independent reads, isolates writes and records results in call order", async () => {
+  const [orchestrator, policy] = await Promise.all([
+    source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentOrchestrator.kt"),
+    source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentToolExecutionPolicy.kt"),
+  ]);
   assert.match(orchestrator, /round=\$round model_tool_calls=\$\{validatedCalls\.size}/);
+  assert.match(orchestrator, /AgentToolExecutionPolicy\.batches\(validatedCalls\) \{\s*descriptorMap\.getValue\(it\.id\)\.supportsParallel/);
+  assert.match(policy, /if \(supportsParallel\(call\)\) \{\s*reads \+= call\s*\} else \{\s*flush\(\)\s*batches \+= listOf\(call\)/);
+  assert.match(orchestrator, /Semaphore\(AgentToolExecutionPolicy\.MAX_PARALLEL_READS\)[\s\S]*?permits\.withPermit \{[\s\S]*?executeSingleTool\(/);
+  assert.match(orchestrator, /for \(\(index, call\) in batch\.withIndex\(\)\) \{[\s\S]*?val result = results\[index\]\s*appendToolResultMessage\(/);
   assert.doesNotMatch(orchestrator, /ToolBatch|batch\.parallel|awaitAll\(\)/);
 });
 
@@ -376,12 +394,9 @@ test("every persisted history page restores terminal tool and thinking presentat
   const repository = await source(
     "app/src/main/java/cn/com/omnimind/bot/agent/conversation/AgentConversationHistoryRepository.kt",
   );
-  const pagedHistory = repository.slice(
-    repository.indexOf("suspend fun listConversationMessagesPaged("),
-    repository.indexOf("suspend fun clearConversationMessages("),
-  );
-
-  assert.match(pagedHistory, /val normalized = normalizeEntriesForDisplay\(entries\)/);
+  const pagedHistory = section(repository, "suspend fun listConversationMessagesPaged(", "suspend fun clearConversationMessages(");
+  assert.match(pagedHistory, /val page = loadDisplayPage\(conversationId, effectiveConversationMode, limit, offset\)/);
+  assert.match(pagedHistory, /val normalized = normalizeEntriesForDisplay\(page\.entries\)\s*val messagePayloads = normalized\.mapNotNull/);
   assert.doesNotMatch(pagedHistory, /if \(offset == 0\)/);
 });
 
@@ -403,22 +418,15 @@ test("managed Harness installation is explicit and never runs from chat launch",
     source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt"),
     source("ui/lib/features/home/pages/chat/chat_page_agent.dart"),
   ]);
-  const launchEnvironment = runtimeManager.slice(
-    runtimeManager.indexOf("private suspend fun prepareLocalAcpLaunch"),
-    runtimeManager.indexOf("private suspend fun prepareSharedProviderBinding"),
-  );
-  const agentDispatch = runtimeManager.slice(
-    runtimeManager.indexOf('if (method.startsWith("agent/"))'),
-    runtimeManager.indexOf('if (\n            method == "model/list"'),
-  );
-  const chatEntry = chatPage.slice(
-    chatPage.indexOf("Future<void> _handleAgentTap()"),
-    chatPage.indexOf("Future<void> _leaveAgentMode()"),
-  );
-
+  const launchEnvironment = section(runtimeManager, "private suspend fun prepareLocalAcpLaunch", "private suspend fun prepareSharedProviderBinding");
+  const agentDispatch = section(runtimeManager, "private suspend fun handleAgentDirectory(", "private data class AcpRequestIdentity");
   assert.doesNotMatch(launchEnvironment, /ensureManagedAcpAdapter\(/);
-  assert.match(agentDispatch, /if \(method == "agent\/prepare"\) \{\s*ensureManagedAcpAdapter\(targetProfile, force = canonicalArgs\["force"\] == true\)/);
-  assert.doesNotMatch(chatEntry, /prepareAgent\(/);
+  assert.match(runtimeManager, /"agent\/prepare" -> return handleAgentDirectory\(method, canonicalArgs\)/);
+  assert.match(agentDispatch, /if \(method == "agent\/prepare"\) \{[\s\S]*?ensureManagedAcpAdapter\(profile, force = args\["force"\] == true, distribution = distribution\)/);
+  // A single explicit caller and its declaration.
+  assert.equal(runtimeManager.match(/\bensureManagedAcpAdapter\(/g)?.length, 2);
+  assert.match(chatPage, /_startAgentTurnCommand\(/);
+  assert.doesNotMatch(chatPage, /prepareAgent\(/);
 });
 
 test("official ACP bridge upgrades remain declarative and require an explicit preparation pass", async () => {
@@ -472,12 +480,8 @@ test("every local Harness attributes a session-scoped update through its active 
     source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt"),
     source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AcpHarnessAdapters.kt"),
   ]);
-  const eventProjection = runtimeManager.slice(
-    runtimeManager.indexOf("// ACP session/update is session-scoped on the wire."),
-    runtimeManager.indexOf("// Standard ACP session/update notifications are session-scoped"),
-  );
-
-  assert.match(eventProjection, /val implicitTurnId = if \(sourceAgentId != null\) \{\s*localEventRuntime\.activeTurnIdForSession\(threadId\)/);
+  const eventProjection = section(runtimeManager, "val remoteActiveTurnId = if (sourceAgentId == null)", "implicitTurnId = implicitTurnId,");
+  assert.match(eventProjection, /val implicitTurnId = if \(sourceAgentId != null\) \{\s*localEventRuntime\?\.activeTurnIdForSession\(threadId\)\s*\} else \{\s*null\s*\}/);
   assert.doesNotMatch(eventProjection, /supportsImplicitTurnAttribution|activeAgentId\(\)/);
   assert.doesNotMatch(adapters, /supportsImplicitTurnAttribution/);
 });
@@ -488,9 +492,9 @@ test("model discovery leaves catalog size to the active harness", async () => {
     source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt"),
   ]);
 
-  assert.match(runtimeService, /static Future<Map<String, dynamic>> listModels\(\) \{\s*return _invokeMap\('model\/list'\);\s*\}/);
+  assert.match(runtimeService, /static Future<Map<String, dynamic>> listModels\(\{required String agentId\}\) \{\s*return _invokeMap\('model\/list', \{'agentId': _requiredAgentId\(agentId\)\}\);\s*\}/);
   assert.doesNotMatch(runtimeService, /_invokeMap\('model\/list', \{'limit': \d+\}\)/);
-  assert.match(runtimeManager, /"model\/list" -> requestWrappedList\(\s*"model\/list",\s*canonicalArgs,\s*"models"/);
+  assert.match(runtimeManager, /"model\/list" -> requestWrappedList\(\s*"model\/list",\s*ownedArgs,\s*"models"/);
   assert.doesNotMatch(runtimeManager, /args\.ifEmpty \{ mapOf\("limit" to \d+\) \}/);
 });
 
@@ -500,12 +504,12 @@ test("session discovery follows official cursors without a client-side page ceil
     source("ui/lib/features/home/pages/agent/agent_sessions_page.dart"),
   ]);
 
-  assert.match(runtimeService, /static Future<Map<String, dynamic>> listSessions\(\{\s*int\? limit,/);
+  assert.match(runtimeService, /static Future<Map<String, dynamic>> listSessions\(\{\s*required String agentId,\s*int\? limit,/);
   assert.match(runtimeService, /if \(limit != null\) 'limit': limit,/);
   assert.match(sessionsPage, /final seenCursors = <String>\{\};\s*while \(true\)/);
   assert.match(sessionsPage, /nextCursor == null \|\| !seenCursors\.add\(nextCursor\)/);
   assert.doesNotMatch(sessionsPage, /for \(var page = 0; page < \d+; page\+\+\)/);
-  assert.doesNotMatch(sessionsPage, /listSessions\(\s*limit:/);
+  assert.doesNotMatch(sessionsPage, /listSessions\([^)]*\blimit\s*:/);
 });
 
 test("MCP context and schedule lists do not impose a second result ceiling", async () => {
@@ -580,7 +584,7 @@ test("memory search has no OmniBot default result ceiling", async () => {
 
 test("tool detail keeps the complete persisted result while its compact preview stays visual-only", async () => {
   const transcript = await source(
-    "ui/lib/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart",
+    "ui/lib/chat/cards/agent_tool_transcript.dart",
   );
   const resultRenderer = transcript.slice(
     transcript.indexOf("String _buildStructuredOutputText"),
@@ -614,20 +618,21 @@ test("the local ACP connection terminates prompts with PromptResponse, not priva
 
 
 test("explicit managed preparation can retry old failures and must own the install gate", async () => {
-  const source = await readFile(new URL("../app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt", import.meta.url), "utf8");
-  const prepare = source.slice(source.indexOf("private suspend fun ensureManagedAcpAdapter(profile:"), source.indexOf("private suspend fun ensureManagedAcpAdapterLocked"));
-  const install = source.slice(source.indexOf("private suspend fun ensureManagedAcpAdapterLocked"), source.indexOf("private suspend fun isTerminalCommandAvailable"));
+  const manager = await source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt");
+  const prepare = section(manager, "private suspend fun ensureManagedAcpAdapter(", "private suspend fun ensureManagedAcpAdapterLocked(");
+  const install = section(manager, "private suspend fun ensureManagedAcpAdapterLocked(", "private suspend fun uninstallManagedAgent(");
   assert.match(prepare, /managedAcpPreparationGate.run\(profile.id\)/);
   assert.doesNotMatch(prepare, /if \(managedAcpPreparationGate.isBusy\)/);
   assert.doesNotMatch(install, /previousPreparationFailure/);
 });
 
- test("explicit reinstall bypasses health reuse; handshake cannot upgrade installed revision", async () => {
-  const manager = await readFile(new URL("../app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt", import.meta.url), "utf8");
-  const local = await readFile(new URL("../app/src/main/java/cn/com/omnimind/bot/agent/runtime/LocalAcpRuntime.kt", import.meta.url), "utf8");
+test("explicit reinstall bypasses health reuse; handshake cannot upgrade installed revision", async () => {
+  const manager = await source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/AgentRuntimeManager.kt");
+  const local = await source("app/src/main/java/cn/com/omnimind/bot/agent/runtime/LocalAcpRuntime.kt");
   assert.match(manager, /if \(!force && shouldReuseManagedAcpPreparation\(/);
   assert.match(manager, /if \(!force && !shouldPrepareManagedAcpAdapter\(/);
-  const initialization = local.slice(local.indexOf("agentInfo = initialized"), local.indexOf("processExitWatcher?.cancel()", local.indexOf("agentInfo = initialized")));
+  const initialization = section(local, "agentInfo = initialized", "processExitWatcher?.cancel()");
   assert.match(initialization, /preparationRevision = profileStore.health\(profile.id\).preparationRevision/);
-  assert.doesNotMatch(initialization, /officialRuntime/);
+  assert.equal(initialization.match(/preparationRevision\s*=/g)?.length, 1);
+  assert.doesNotMatch(initialization, /officialRuntime[^\n]*preparationRevision/);
 });

@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
 import 'package:ui/desktop/tools/desktop_mcp.dart';
 import 'package:ui/desktop/desktop_models.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
+import 'package:ui/chat/messages/observable_chat_message_list.dart';
 import 'package:ui/models/chat_message_model.dart';
 
 class OpenSessionCall {

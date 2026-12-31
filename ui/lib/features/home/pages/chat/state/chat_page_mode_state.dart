@@ -1,6 +1,6 @@
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/models/conversation_model.dart';
 
@@ -22,7 +22,6 @@ class ChatPageModeState {
   ChatIslandDisplayLayer chatIslandDisplayLayer = ChatIslandDisplayLayer.mode;
   String? lastAgentToolType;
   String runtimeChromeSignature = '';
-  int runtimeMessageMutationRevision = 0;
   ChatBrowserSessionSnapshot? browserSessionSnapshot;
   bool isInputAreaVisible = true;
   bool isExecutingTask = false;
@@ -32,7 +31,6 @@ class ChatPageModeState {
   double inputAreaHeight = 0;
   bool isAiResponding = false;
   bool isContextCompressing = false;
-  bool isCheckingExecutableTask = false;
   String deepThinkingContent = '';
   bool isDeepThinking = false;
   String? currentDispatchTurnId;
@@ -61,7 +59,6 @@ class ChatPageModeState {
     inputAreaHeight = 0;
     isAiResponding = false;
     isContextCompressing = false;
-    isCheckingExecutableTask = false;
     currentAiMessages.clear();
     deepThinkingContent = '';
     isDeepThinking = false;
@@ -77,7 +74,6 @@ class ChatPageModeState {
     chatIslandDisplayLayer = ChatIslandDisplayLayer.mode;
     lastAgentToolType = null;
     runtimeChromeSignature = '';
-    runtimeMessageMutationRevision = 0;
     browserSessionSnapshot = null;
     pendingAttachments.clear();
     editingUserMessageId = null;

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
 import 'package:ui/models/chat_message_model.dart';
 
 class _CountedMessage extends ChatMessageModel {

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/widgets/omni_circle_button.dart';

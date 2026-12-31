@@ -205,6 +205,15 @@ class _AgentItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final messages = data.native == null ? data.session?.messages : null;
+    if (messages == null || !data.running) return _buildItem(context);
+    return ListenableBuilder(
+      listenable: messages,
+      builder: (context, _) => _buildItem(context),
+    );
+  }
+
+  Widget _buildItem(BuildContext context) {
     final p = context.omniPalette;
     final color = data.failed
         ? Theme.of(context).colorScheme.error

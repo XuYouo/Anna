@@ -29,8 +29,8 @@ if (!existsSync(join(ui, '.dart_tool/package_config.json'))) {
 
 switch (process.argv[2]) {
   case 'typecheck': {
-    const paths = ['lib/web_main.dart', 'lib/features/home/pages/chat/web'];
-    for (const test of ['test/features/home/pages/chat/web', 'test/web_main_test.dart']) {
+    const paths = ['lib/web_main.dart', 'lib/web'];
+    for (const test of ['test/web', 'test/web_main_test.dart']) {
       if (existsSync(join(ui, test))) paths.push(test);
     }
     flutter('analyze', '--no-pub', '--no-fatal-infos', ...paths);

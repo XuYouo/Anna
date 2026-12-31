@@ -751,7 +751,7 @@ List<ChatMessageModel> _remoteCodexMessagesFromThreadResponse(
         final itemActivity = _remoteCodexActivityFromValue(
           item['status'] ?? item['state'],
         );
-        final isRunning = isActiveTurn && itemActivity?.active != false;
+        final isRunning = isActiveTurn && itemActivity != false;
         final normalizedStatus = toolInfo.status == 'running' && !isRunning
             ? switch (stopReason) {
                 'cancelled' => 'cancelled',

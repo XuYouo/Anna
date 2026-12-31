@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const chatRoot = 'lib/features/home/pages/chat';
+  const sharedRuntime = 'lib/chat/runtime';
 
   test(
     'chat keeps tool traces in messages without a duplicate composer overlay',
@@ -68,8 +69,9 @@ void main() {
     final dispatch = flow
         .split('Future<void> _dispatchUserMessage(')
         .last
-        .split('void _syncUserMessageLinkPreviews')
+        .split('Future<void> _syncUserMessageLinkPreviews')
         .first;
+    expect(dispatch, contains('messageIds = addUserMessage'));
     expect(
       dispatch.indexOf('consumeMessageAttachments'),
       greaterThan(dispatch.indexOf('messageIds = addUserMessage')),
@@ -278,7 +280,7 @@ void main() {
       hasLength(2),
     );
     final coordinator = File(
-      '$chatRoot/services/chat_conversation_runtime_coordinator.dart',
+      '$sharedRuntime/chat_conversation_runtime_coordinator.dart',
     ).readAsStringSync();
     expect(coordinator, isNot(contains('_isTerminalAcpBindingEvent')));
     final page = File('$chatRoot/chat_page.dart').readAsStringSync();
@@ -313,11 +315,13 @@ void main() {
     () {
       final source = File('$chatRoot/chat_page_conversation_flow.dart')
           .readAsStringSync();
-      final send = source
-          .split('Future<void> _sendPureChatMessage(')
-          .last
-          .split('Future<bool> _handleExecutableTaskFlow(')
-          .first;
+      final start = source.indexOf('Future<void> _sendLocalChatPrompt(');
+      final end = source.indexOf('void _onCancelTask()', start);
+      expect(start, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(start));
+      final send = source.substring(start, end);
+      expect('AgentRuntimeService.promptSession('.allMatches(source), hasLength(1));
+      expect(send, contains('requestId: aiMessageId'));
       final handler = send.substring(send.lastIndexOf('} catch (error) {'));
       expect(handler, contains('_runtimeCoordinator.applyAcpPromptResponse('));
       expect(handler, isNot(contains('_messages.insert(')));
@@ -342,9 +346,9 @@ void main() {
     'runtime and widget facades declare their focused implementation parts',
     () {
       final runtimeSource = File(
-        '$chatRoot/services/chat_conversation_runtime_coordinator.dart',
+        '$sharedRuntime/chat_conversation_runtime_coordinator.dart',
       ).readAsStringSync();
-      final widgetSource = File('$chatRoot/widgets/chat_widgets.dart')
+      final widgetSource = File('lib/chat/widgets/chat_widgets.dart')
           .readAsStringSync();
 
       for (final part in const <String>[
@@ -359,10 +363,10 @@ void main() {
         runtimeSource,
         isNot(contains("part 'chat_runtime_tool_support.dart';")),
       );
+      expect(widgetSource, contains("export 'package:ui/chat/timeline/chat_message_list.dart';"));
       for (final part in const <String>[
         'chat_app_bar.dart',
         'chat_input_wrapper.dart',
-        'chat_message_list.dart',
       ]) {
         expect(widgetSource, contains("part '$part';"));
       }
@@ -373,7 +377,7 @@ void main() {
     'the shared coordinator solely consumes and projects native ACP events',
     () {
       const coordinatorPath =
-          '$chatRoot/services/chat_conversation_runtime_coordinator.dart';
+          '$sharedRuntime/chat_conversation_runtime_coordinator.dart';
       final subscription = RegExp(
         r'\bAgentRuntimeService\s*\.\s*events\s*\.\s*listen\s*\(',
       );
@@ -391,7 +395,7 @@ void main() {
       final coordinator = File(coordinatorPath).readAsStringSync();
       expect(coordinator, contains('if (_initialized) return;'));
       final projection = File(
-        '$chatRoot/services/chat_runtime_agent_event_support.dart',
+        '$sharedRuntime/chat_runtime_agent_event_support.dart',
       ).readAsStringSync();
       final reductionIndex = projection.indexOf('_applyAgentEvent(');
       final publicationIndex = projection.indexOf(
@@ -437,7 +441,7 @@ void main() {
     final reducerSource = File('lib/services/agent_event_reducer.dart')
         .readAsStringSync();
     final coordinatorSource = File(
-      '$chatRoot/services/chat_conversation_runtime_coordinator.dart',
+      '$sharedRuntime/chat_conversation_runtime_coordinator.dart',
     ).readAsStringSync();
     final runtimeServiceSource = File('lib/services/agent_runtime_service.dart')
         .readAsStringSync();
@@ -518,7 +522,7 @@ void main() {
       'lib/features/home/pages/command_overlay/chat_bot_sheet.dart',
     ).readAsStringSync();
     final flowStart = source.indexOf(
-      'Future<bool> _tryAgentFlow(String aiMessageId, String userMessageId)',
+      'Future<bool> _tryAgentFlow(',
     );
     final flowEnd = source.indexOf('\n  bool _canContinueAcpTurn(', flowStart);
     expect(flowStart, greaterThanOrEqualTo(0));
@@ -556,7 +560,7 @@ void main() {
       'lib/features/home/pages/command_overlay/chat_bot_sheet.dart',
     ).readAsStringSync();
     final flowStart = source.indexOf(
-      'Future<bool> _tryAgentFlow(String aiMessageId, String userMessageId)',
+      'Future<bool> _tryAgentFlow(',
     );
     final flowEnd = source.indexOf('\n  bool _canContinueAcpTurn(', flowStart);
     expect(flowStart, greaterThanOrEqualTo(0));
@@ -621,7 +625,7 @@ void main() {
       // Authorization is an environment change, not a user send. It must
       // retain the failed turn and wait for the user to explicitly retry it.
       expect(authorizeBody, isNot(contains('_tryAgentFlow(')));
-      expect(authorizeBody, isNot(contains('_handleExecutableTaskFlow(')));
+      expect(authorizeBody, isNot(contains('_sendLocalChatPrompt(')));
       expect(flowSource, isNot(contains('_retryLatestInstructionAfterAuth')));
       expect(flowSource, isNot(contains('_removeFailedAttemptMessages')));
       expect(

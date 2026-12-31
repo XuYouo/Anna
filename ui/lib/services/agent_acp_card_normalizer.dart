@@ -183,16 +183,6 @@ class AgentAcpCardNormalizer {
         .join('\n');
   }
 
-  static List<Map<String, dynamic>> _planEntries(Object? value) {
-    if (value is List) {
-      return value
-          .whereType<Map>()
-          .map((entry) => Map<String, dynamic>.from(entry))
-          .toList(growable: false);
-    }
-    return const <Map<String, dynamic>>[];
-  }
-
   static List<Map<String, dynamic>> _parsePlanMarkdown(String text) {
     final entries = <Map<String, dynamic>>[];
     final row = RegExp(r'^[-*+]\s+\[([^\]]*)\]\s+(.+)$');

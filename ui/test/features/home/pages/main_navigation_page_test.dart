@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/constants/storage_keys.dart';
+import 'package:ui/core/router/go_router_config.dart';
 import 'package:ui/core/router/go_router_manager.dart';
 import 'package:ui/features/home/pages/agent/agent_config_page.dart';
 import 'package:ui/features/home/pages/agent/agent_mode_setting_page.dart';
@@ -140,19 +141,15 @@ void main() {
     GoRouterManager.setInitialRoute(
       '/home/home${tab == null ? '' : '?tab=$tab'}',
     );
+    router ??= AppRouterConfig.createRouter();
     await tester.pumpWidget(
       ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return MaterialApp.router(
-              routerConfig: router,
-              theme: AppTheme.lightTheme,
-              locale: const Locale('zh'),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-            );
-          },
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: AppTheme.lightTheme,
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
         ),
       ),
     );

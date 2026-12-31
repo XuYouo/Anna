@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/command_overlay/chat_bot_sheet.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/services/storage_service.dart';
@@ -35,7 +35,7 @@ void main() {
         case 'createConversation':
           return 1001;
         case 'getConversations':
-        case 'getSceneCatalog':
+        case 'getSceneModelCatalog':
         case 'getSceneModelBindings':
           return <Map<String, dynamic>>[];
         case 'getSceneVoiceConfig':
@@ -71,7 +71,7 @@ void main() {
             created = true;
             return 1001;
           case 'getConversations':
-          case 'getSceneCatalog':
+          case 'getSceneModelCatalog':
           case 'getModelProviderProfiles':
             return <dynamic>[];
           case 'reconcileChatLinkPreviews':
@@ -83,6 +83,7 @@ void main() {
             return {
               'url': 'https://example.com/docs',
               'title': 'Native preview title',
+              'imageUrl': 'https://example.com/thumbnail.png',
               'status': 'ready',
             };
           default:
@@ -122,6 +123,19 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         expect(find.text('Native preview title'), findsOneWidget);
+        final image = tester.widget<Image>(
+          find.descendant(
+            of: find.byKey(const ValueKey('link-preview-quote-0')),
+            matching: find.byType(Image),
+          ),
+        );
+        final thumbnail = image.image as ResizeImage;
+        expect(thumbnail.width, 40);
+        expect(thumbnail.height, 40);
+        expect(
+          (thumbnail.imageProvider as NetworkImage).url,
+          'https://example.com/thumbnail.png',
+        );
         expect(tester.takeException(), isNull);
       } finally {
         if (!release.isCompleted) release.complete();

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
+import 'package:ui/chat/widgets/chat_empty_greeting.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_history_loading_transition.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_message_viewport.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/deep_thinking_card.dart';
+import 'package:ui/chat/layout/chat_message_viewport.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/cards/deep_thinking_card.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/widgets/streaming_text.dart';
@@ -32,7 +32,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -85,7 +84,6 @@ void main() {
           ChatMessageList(
             messages: const [],
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       );
@@ -267,7 +265,6 @@ Widget _app(
       scrollController: controller,
       hideToolCards: hideToolCards,
       bottomOverlayInset: bottomInset,
-      onBeforeTaskExecute: () async {},
     ),
   ),
 );

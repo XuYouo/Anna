@@ -1,12 +1,9 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
-import 'package:ui/utils/picked_attachment_metadata.dart';
+import 'package:ui/features/home/pages/common/chat_attachment_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:ui/widgets/omni_glass.dart';
-import 'package:ui/widgets/settings_ui.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
-import 'package:ui/services/assists_core_service.dart';
 import 'package:ui/services/image_prewarm_cache_service.dart';
 import 'package:ui/services/screen_dialog_service.dart';
 import 'package:ui/services/storage_service.dart';
@@ -17,7 +14,7 @@ import 'package:ui/theme/theme_context.dart';
 import 'package:ui/utils/ui.dart';
 
 import 'chat_bot_sheet.dart';
-import 'widgets/chat_input_area.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 
 class CommandOverlay extends StatefulWidget {
   /// 启动场景参数，目前支持 'summary' 场景
@@ -131,73 +128,9 @@ class _CommandOverlayState extends State<CommandOverlay> {
     await StorageService.setBool(kOpenClawEnabledKey, enabled);
   }
 
-  Future<void> _showOpenClawConfigDialog() async {
-    final result = await showOmniGlassCardSheet<_OpenClawConfigDraft>(
-      context: context,
-      useRootNavigator: false,
-      builder: (_) => _OpenClawConfigDialog(
-        initialBaseUrl: _openClawBaseUrl,
-        initialToken: _openClawToken,
-        initialUserId: _openClawUserId,
-      ),
-    );
-    if (!mounted || result == null) return;
-    final baseUrl = result.baseUrl.trim();
-    final token = result.token.trim();
-    final userId = result.userId.trim();
-    await StorageService.setString(kOpenClawBaseUrlKey, baseUrl);
-    await StorageService.setString(kOpenClawTokenKey, token);
-    if (userId.isNotEmpty) {
-      await StorageService.setString(kOpenClawUserIdKey, userId);
-    }
-    if (!mounted) return;
-    setState(() {
-      _openClawBaseUrl = baseUrl;
-      _openClawToken = token;
-      _openClawUserId = userId.isNotEmpty ? userId : _openClawUserId;
-    });
-    await _ensureOpenClawUserId();
-
-    // 配置保存后检查连接
-    _checkOpenClawConnection();
-  }
-
   /// 检查 OpenClaw 服务连接状态
   Future<void> _checkOpenClawConnection() async {
     await OpenClawConnectionChecker.checkAndToast(_openClawBaseUrl);
-  }
-
-  Widget _buildOpenClawToggle() {
-    final palette = context.omniPalette;
-    final labelColor = context.isDarkTheme
-        ? palette.textSecondary
-        : const Color(0xFF666666);
-    return Row(
-      children: [
-        Text('OpenClaw', style: TextStyle(fontSize: 12, color: labelColor)),
-        const SizedBox(width: 8),
-        Theme(
-          data: Theme.of(
-            context,
-          ).copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
-          child: OmniSettingsSwitch(
-            value: _openClawEnabled,
-            onToggle: (value) => _setOpenClawEnabled(value),
-          ),
-        ),
-        const Spacer(),
-        TextButton.icon(
-          onPressed: _showOpenClawConfigDialog,
-          icon: Icon(Icons.settings, size: 16, color: labelColor),
-          label: Text('配置', style: TextStyle(fontSize: 12, color: labelColor)),
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            foregroundColor: labelColor,
-          ),
-        ),
-      ],
-    );
   }
 
   void _handleSlashCommandInput() {
@@ -459,46 +392,12 @@ class _CommandOverlayState extends State<CommandOverlay> {
   }
 
   Future<void> _pickAttachments() async {
-    var hiddenForPicker = false;
     try {
-      hiddenForPicker = await ScreenDialogService.hideForExternalActivity();
-      if (hiddenForPicker) {
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      }
-      final files = await FilePicker.pickFiles(type: FileType.any);
+      final files = await pickChatAttachments(fromOverlay: true);
       if (files.isEmpty || !mounted) return;
-
-      setState(() {
-        for (final file in files) {
-          final metadata = pickedAttachmentMetadata(file);
-          if (metadata == null) continue;
-          final path = metadata.path;
-          final exists = _pendingAttachments.any((item) => item.path == path);
-          if (exists) continue;
-          final displayName = file.name.trim().isNotEmpty
-              ? file.name.trim()
-              : _fileNameFromPath(path);
-          final extension = (file.extension ?? '').toLowerCase();
-          final mimeType = _mimeTypeFromExtension(path, extension: extension);
-          _pendingAttachments.add(
-            ChatInputAttachment(
-              id: '${path}_${DateTime.now().microsecondsSinceEpoch}',
-              name: displayName,
-              path: path,
-              size: metadata.size,
-              mimeType: mimeType,
-              isImage: _isImageFilePath(path, mimeType: mimeType),
-            ),
-          );
-        }
-      });
+      setState(() => addPickedChatAttachments(_pendingAttachments, files));
     } catch (e) {
-      showToast('添加附件失败：$e', type: ToastType.error);
-    } finally {
-      if (hiddenForPicker) {
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await ScreenDialogService.restoreAfterExternalActivity();
-      }
+      if (mounted) showToast('添加附件失败：$e', type: ToastType.error);
     }
   }
 
@@ -507,60 +406,6 @@ class _CommandOverlayState extends State<CommandOverlay> {
     setState(() {
       _pendingAttachments.removeWhere((item) => item.id == id);
     });
-  }
-
-  String _fileNameFromPath(String path) {
-    final normalized = path.replaceAll('\\', '/');
-    final segments = normalized.split('/');
-    if (segments.isEmpty) return path;
-    return segments.last.isEmpty ? path : segments.last;
-  }
-
-  bool _isImageFilePath(String path, {String? mimeType}) {
-    final normalizedMime = mimeType?.trim().toLowerCase();
-    if (normalizedMime != null && normalizedMime.startsWith('image/')) {
-      return true;
-    }
-    final lowerPath = path.toLowerCase();
-    return lowerPath.endsWith('.png') ||
-        lowerPath.endsWith('.jpg') ||
-        lowerPath.endsWith('.jpeg') ||
-        lowerPath.endsWith('.webp') ||
-        lowerPath.endsWith('.gif') ||
-        lowerPath.endsWith('.bmp') ||
-        lowerPath.endsWith('.heic') ||
-        lowerPath.endsWith('.heif');
-  }
-
-  String? _mimeTypeFromExtension(String path, {String extension = ''}) {
-    final ext = extension.isNotEmpty
-        ? extension
-        : _fileNameFromPath(path).split('.').last.toLowerCase();
-    switch (ext) {
-      case 'png':
-        return 'image/png';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'gif':
-        return 'image/gif';
-      case 'webp':
-        return 'image/webp';
-      case 'bmp':
-        return 'image/bmp';
-      case 'heic':
-        return 'image/heic';
-      case 'heif':
-        return 'image/heif';
-      case 'pdf':
-        return 'application/pdf';
-      case 'txt':
-        return 'text/plain';
-      case 'md':
-        return 'text/markdown';
-      default:
-        return null;
-    }
   }
 
   Widget _buildSlashCommandPanel() {
@@ -819,117 +664,6 @@ class _CommandOverlayState extends State<CommandOverlay> {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _OpenClawConfigDraft {
-  const _OpenClawConfigDraft({
-    required this.baseUrl,
-    required this.token,
-    required this.userId,
-  });
-
-  final String baseUrl;
-  final String token;
-  final String userId;
-}
-
-class _OpenClawConfigDialog extends StatefulWidget {
-  const _OpenClawConfigDialog({
-    required this.initialBaseUrl,
-    required this.initialToken,
-    required this.initialUserId,
-  });
-
-  final String initialBaseUrl;
-  final String initialToken;
-  final String initialUserId;
-
-  @override
-  State<_OpenClawConfigDialog> createState() => _OpenClawConfigDialogState();
-}
-
-class _OpenClawConfigDialogState extends State<_OpenClawConfigDialog> {
-  late final TextEditingController _baseUrlController;
-  late final TextEditingController _tokenController;
-  late final TextEditingController _userIdController;
-  final FocusNode _baseUrlFocusNode = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    _baseUrlController = TextEditingController(text: widget.initialBaseUrl);
-    _tokenController = TextEditingController(text: widget.initialToken);
-    _userIdController = TextEditingController(text: widget.initialUserId);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _baseUrlFocusNode.requestFocus();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _baseUrlFocusNode.dispose();
-    _baseUrlController.dispose();
-    _tokenController.dispose();
-    _userIdController.dispose();
-    super.dispose();
-  }
-
-  void _close([_OpenClawConfigDraft? value]) {
-    FocusScope.of(context).unfocus();
-    Navigator.of(context).pop(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _baseUrlFocusNode.unfocus();
-      },
-      child: OmniGlassAlertDialog(
-        scrollable: true,
-        title: const Text('OpenClaw 配置'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _baseUrlController,
-              focusNode: _baseUrlFocusNode,
-              decoration: const InputDecoration(
-                labelText: 'Base URL',
-                hintText: 'http://192.168.1.10:18789',
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _tokenController,
-              decoration: const InputDecoration(labelText: 'Token（可选）'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _userIdController,
-              decoration: const InputDecoration(labelText: 'User ID（可选）'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => _close(), child: const Text('取消')),
-          ElevatedButton(
-            onPressed: () => _close(
-              _OpenClawConfigDraft(
-                baseUrl: _baseUrlController.text,
-                token: _tokenController.text,
-                userId: _userIdController.text,
-              ),
-            ),
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
   }

@@ -4,12 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/desktop/shell/desktop_message_actions.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/chat/widgets/desktop_tool_call_group.dart';
-import 'package:ui/features/home/pages/chat/widgets/hover_reveal_chevron.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/bot_status.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
+import 'package:ui/chat/timeline/desktop_tool_call_group.dart';
+import 'package:ui/chat/widgets/hover_reveal_chevron.dart';
+import 'package:ui/chat/cards/agent_tool_transcript.dart';
+import 'package:ui/chat/cards/bot_status.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_message_model.dart';
@@ -104,7 +104,6 @@ void main() {
                   ],
                   scrollController: scroll,
                   activeAgentTurnIds: const {'turn'},
-                  onBeforeTaskExecute: () async {},
                   useAcpPresentation: true,
                 ),
         ),
@@ -643,7 +642,6 @@ void main() {
               ],
               scrollController: scroll,
               activeAgentTurnIds: const {'turn-steps'},
-              onBeforeTaskExecute: () async {},
               useAcpPresentation: true,
             ),
           ),
@@ -755,7 +753,6 @@ void main() {
               messages: messages,
               scrollController: scroll,
               activeAgentTurnIds: activeTurns,
-              onBeforeTaskExecute: () async {},
               useAcpPresentation: true,
             ),
           ),

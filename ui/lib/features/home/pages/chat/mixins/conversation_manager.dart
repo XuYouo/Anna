@@ -902,75 +902,73 @@ mixin ConversationManager<T extends StatefulWidget> on State<T> {
         throw StateError('Conversation creation returned no id.');
       }
 
-      if (targetId != null) {
-        // 只有当前上下文仍然是该对话时，才更新全局当前对话ID
-        if (_isConversationOperationCurrent(token) &&
-            currentConversationId == targetId) {
-          await ConversationService.setCurrentConversationId(
-            targetId,
-            mode: snapshotMode,
-          );
-          await ConversationHistoryService.saveCurrentConversationId(
-            targetId,
-            mode: snapshotMode,
-          );
-        }
-
-        final baseConversation =
-            snapshotConversation ??
-            ConversationModel(
-              id: targetId,
-              mode: snapshotMode,
-              agentId: snapshotAgentId,
-              title: title,
-              summary: summary,
-              status: 0,
-              lastMessage: lastMessage,
-              messageCount: messageCount,
-              createdAt: now,
-              updatedAt: now,
-            );
-
-        final updatedConversation = baseConversation.copyWith(
-          summary: summary ?? baseConversation.summary,
-          lastMessage: lastMessage,
-          messageCount: messageCount,
-          updatedAt: now,
-        );
-
-        await ConversationService.updateConversation(
-          updatedConversation,
-          preserveLatestMetadata: true,
-        );
-
-        await _persistDeepThinkingCardsForConversation(
+      // 只有当前上下文仍然是该对话时，才更新全局当前对话ID
+      if (_isConversationOperationCurrent(token) &&
+          currentConversationId == targetId) {
+        await ConversationService.setCurrentConversationId(
           targetId,
-          snapshotMessages,
-          snapshotMode,
+          mode: snapshotMode,
         );
+        await ConversationHistoryService.saveCurrentConversationId(
+          targetId,
+          mode: snapshotMode,
+        );
+      }
 
-        if (_isConversationOperationCurrent(token) &&
-            currentConversationId == targetId) {
-          setState(() {
-            currentConversation = updatedConversation;
-          });
-        }
-
-        if (_isConversationOperationCurrent(token)) {
-          onConversationPersisted(
-            snapshotMode,
-            targetId,
-            updatedConversation,
-            List<ChatMessageModel>.from(snapshotMessages),
-          );
-        }
-
-        if (markComplete) {
-          await ConversationService.completeConversation(
-            targetId,
+      final baseConversation =
+          snapshotConversation ??
+          ConversationModel(
+            id: targetId,
             mode: snapshotMode,
+            agentId: snapshotAgentId,
+            title: title,
+            summary: summary,
+            status: 0,
+            lastMessage: lastMessage,
+            messageCount: messageCount,
+            createdAt: now,
+            updatedAt: now,
           );
-        }
+
+      final updatedConversation = baseConversation.copyWith(
+        summary: summary ?? baseConversation.summary,
+        lastMessage: lastMessage,
+        messageCount: messageCount,
+        updatedAt: now,
+      );
+
+      await ConversationService.updateConversation(
+        updatedConversation,
+        preserveLatestMetadata: true,
+      );
+
+      await _persistDeepThinkingCardsForConversation(
+        targetId,
+        snapshotMessages,
+        snapshotMode,
+      );
+
+      if (_isConversationOperationCurrent(token) &&
+          currentConversationId == targetId) {
+        setState(() {
+          currentConversation = updatedConversation;
+        });
+      }
+
+      if (_isConversationOperationCurrent(token)) {
+        onConversationPersisted(
+          snapshotMode,
+          targetId,
+          updatedConversation,
+          List<ChatMessageModel>.from(snapshotMessages),
+        );
+      }
+
+      if (markComplete) {
+        await ConversationService.completeConversation(
+          targetId,
+          mode: snapshotMode,
+        );
       }
     } catch (e) {
       debugPrint('保存对话失败: $e');

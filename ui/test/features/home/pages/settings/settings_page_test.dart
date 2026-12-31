@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ui/constants/storage_keys.dart';
+import 'package:ui/core/router/go_router_config.dart';
 import 'package:ui/core/router/go_router_manager.dart';
 import 'package:ui/features/home/pages/settings/experience_misc_setting_page.dart';
 import 'package:ui/widgets/omni_root_toolbar.dart';
@@ -507,24 +508,19 @@ void main() {
   ) async {
     await StorageService.setBool(StorageKeys.welcomeCompleted, true);
     GoRouterManager.setInitialRoute('/home/settings');
-    GoRouter? router;
+    final router = AppRouterConfig.createRouter();
     addTearDown(() {
-      router?.dispose();
+      router.dispose();
       GoRouterManager.setInitialRoute(null);
     });
     await tester.pumpWidget(
       ProviderScope(
-        child: Consumer(
-          builder: (context, ref, child) {
-            router ??= GoRouterManager.createRouter(ref);
-            return MaterialApp.router(
-              routerConfig: router,
-              theme: AppTheme.lightTheme,
-              locale: const Locale('zh'),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-            );
-          },
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: AppTheme.lightTheme,
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
         ),
       ),
     );
@@ -558,7 +554,7 @@ void main() {
     )!;
     expect(tester.getTopLeft(detail).dy, closeTo(opening.top, 0.01));
     await tester.pumpAndSettle();
-    expect(router!.canPop(), isTrue);
+    expect(router.canPop(), isTrue);
     Future<void> back(String method, [Map<String, Object?>? event]) =>
         tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           'flutter/backgesture',
@@ -599,7 +595,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(detail, findsNothing);
     expect(find.text('杂项'), findsOneWidget);
-    expect(router!.canPop(), isFalse);
+    expect(router.canPop(), isFalse);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

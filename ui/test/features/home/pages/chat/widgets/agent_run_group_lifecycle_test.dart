@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_details_sheet.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_group_message.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_header.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
+import 'package:ui/chat/timeline/agent_run_details_sheet.dart';
+import 'package:ui/chat/timeline/agent_run_group_message.dart';
+import 'package:ui/chat/timeline/agent_run_header.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/theme/app_theme.dart';
@@ -137,7 +137,6 @@ Widget _run(AgentRunTimelineGroup group) {
   return AgentRunGroupMessage(
     group: group,
     useAcpPresentation: true,
-    onBeforeTaskExecute: () async {},
   );
 }
 

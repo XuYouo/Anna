@@ -103,6 +103,7 @@ extension DesktopAgentTools on DesktopWorkbenchController {
           removeListener(check);
         }
       }
+      if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
       if (!valid()) throw StateError('父任务已结束');
       final report = _childReport(id);
       if (report['workState'] == 'result_available') {
@@ -128,6 +129,13 @@ extension DesktopAgentTools on DesktopWorkbenchController {
         final fromParent = args['source'] == 'parent';
         final source = fromParent ? _liveSideParent(parent.thread) : parent;
         if (source == null) throw StateError('当前会话无法读取主线');
+        if (_unloadedHistory.contains(source.id)) {
+          await ensureHistoryLoaded(source.id);
+          if (!valid() || recordById(source.id) != source ||
+              (fromParent && _liveSideParent(parent.thread)?.id != source.id)) {
+            throw StateError('上下文已变化');
+          }
+        }
         final itemId = args['itemId'] as String?;
         final slice = DesktopHandoff.page(
           messagesFor(source.id),
@@ -234,6 +242,10 @@ extension DesktopAgentTools on DesktopWorkbenchController {
       case 'task_read':
         final branch = native(requiredText('taskId'));
         final target = branch == null ? child() : null;
+        if (target != null && _unloadedHistory.contains(target.id)) {
+          await ensureHistoryLoaded(target.id);
+          if (!valid() || child() != target) throw StateError('子任务已变化');
+        }
         return DesktopHandoff.page(
           branch?.child.transcript.messages ?? messagesFor(target!.id),
           target?.thread ?? const DesktopThreadContext(),
@@ -354,6 +366,8 @@ extension DesktopAgentTools on DesktopWorkbenchController {
       case 'task_cancel':
         final target = child();
         await cancel(target.id);
+        if (_unloadedHistory.contains(target.id)) await ensureHistoryLoaded(target.id);
+        if (!valid()) throw StateError('父任务已结束');
         final report = _childReport(target.id);
         return {
           ...report,

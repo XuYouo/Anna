@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
+import 'package:ui/constants/execution_permissions.dart';
 import 'package:ui/features/home/pages/authorize/widgets/permission_prompt_sheet.dart';
-import 'package:ui/features/home/pages/authorize/widgets/permission_section.dart';
+import 'package:ui/widgets/permissions/permission_section.dart';
 import 'package:ui/services/special_permission.dart';
 
 class ManualRecordingPermissionCheck {

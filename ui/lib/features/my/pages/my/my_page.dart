@@ -5,7 +5,6 @@ import 'package:ui/features/home/pages/edit_profile/edit_profile_page.dart';
 import 'package:ui/features/my/pages/my/widgets/profile_section.dart';
 import 'package:ui/features/my/pages/my/widgets/setting_section.dart';
 import 'package:ui/features/my/pages/my/widgets/setting_tile.dart';
-import 'package:ui/theme/app_colors.dart';
 import 'package:ui/core/router/go_router_manager.dart';
 import 'package:ui/utils/cache_util.dart';
 import 'package:ui/utils/ui.dart';

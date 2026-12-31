@@ -136,92 +136,9 @@ ConversationModel _remoteCodexConversationFromResponse({
   );
 }
 
-class _AgentThreadActivityState {
-  const _AgentThreadActivityState({required this.known, required this.active});
-
-  final bool known;
-  final bool active;
-
-  static const unknown = _AgentThreadActivityState(known: false, active: false);
-  static const activeState = _AgentThreadActivityState(
-    known: true,
-    active: true,
-  );
-  static const inactiveState = _AgentThreadActivityState(
-    known: true,
-    active: false,
-  );
-}
-
-_AgentThreadActivityState _remoteCodexThreadActivityFromResponse(
-  Map<String, dynamic> response,
-) {
-  final thread = _asAgentMap(response['thread']) ?? response;
-  _AgentThreadActivityState? inactiveCandidate;
-  for (final value in <dynamic>[
-    response['active'],
-    response['isActive'],
-    response['is_active'],
-    response['status'],
-    response['state'],
-    response['turnStatus'],
-    response['turn_status'],
-    thread['active'],
-    thread['isActive'],
-    thread['is_active'],
-    thread['status'],
-    thread['state'],
-    thread['turnStatus'],
-    thread['turn_status'],
-  ]) {
-    final parsed = _remoteCodexActivityFromValue(value);
-    if (parsed == null) {
-      continue;
-    }
-    if (parsed.active) {
-      return parsed;
-    }
-    inactiveCandidate ??= parsed;
-  }
-  final latestTurnActivity = _remoteCodexLatestTurnActivityFromResponse(
-    response,
-  );
-  if (latestTurnActivity != null) {
-    return latestTurnActivity;
-  }
-  if (inactiveCandidate != null) {
-    return inactiveCandidate;
-  }
-  return _AgentThreadActivityState.unknown;
-}
-
-_AgentThreadActivityState? _remoteCodexLatestTurnActivityFromResponse(
-  Map<String, dynamic> response,
-) {
-  final turns = _remoteCodexTurnsFromThreadResponse(response);
-  if (turns == null) {
-    return null;
-  }
-  for (var index = turns.length - 1; index >= 0; index -= 1) {
-    final turn = _asAgentMap(turns[index]);
-    if (turn == null) {
-      continue;
-    }
-    final parsed = _remoteCodexActivityFromValue(
-      turn['status'] ?? turn['state'],
-    );
-    if (parsed != null) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-_AgentThreadActivityState? _remoteCodexActivityFromValue(dynamic value) {
+bool? _remoteCodexActivityFromValue(dynamic value) {
   if (value is bool) {
-    return value
-        ? _AgentThreadActivityState.activeState
-        : _AgentThreadActivityState.inactiveState;
+    return value;
   }
   final status = _remoteCodexStatusText(value);
   if (status == null) {
@@ -229,10 +146,10 @@ _AgentThreadActivityState? _remoteCodexActivityFromValue(dynamic value) {
   }
   final normalized = _normalizeAgentRuntimeStatus(status);
   if (_remoteCodexStatusIsActive(normalized)) {
-    return _AgentThreadActivityState.activeState;
+    return true;
   }
   if (_remoteCodexStatusIsInactive(normalized)) {
-    return _AgentThreadActivityState.inactiveState;
+    return false;
   }
   return null;
 }
@@ -326,7 +243,7 @@ String? _remoteCodexActiveTurnIdFromThreadResponse(
     final parsed = _remoteCodexActivityFromValue(
       turn['status'] ?? turn['state'],
     );
-    if (parsed?.active == true) {
+    if (parsed == true) {
       return _remoteCodexTurnIdAt(turns, index);
     }
   }

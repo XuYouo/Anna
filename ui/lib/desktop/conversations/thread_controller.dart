@@ -62,6 +62,7 @@ extension DesktopThreads on DesktopWorkbenchController {
     if (!path.startsWith('/') || !await Directory(path).exists()) {
       throw StateError('目标目录不可用');
     }
+    if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
     if (_disposed ||
         recordById(id) != previous ||
         isThreadOccupied(id) ||
@@ -128,40 +129,6 @@ extension DesktopThreads on DesktopWorkbenchController {
     }
   }
 
-  /// Search user-visible messages only. Reasoning, API data and raw tool
-  /// payloads never participate in snippets.
-  String? findTranscript(String id, String lowerQuery) {
-    if (lowerQuery.isEmpty) return null;
-    for (final message in messagesFor(id)) {
-      final text = DesktopHandoff.visibleText(message);
-      if (text != null) {
-        final index = text.toLowerCase().indexOf(lowerQuery);
-        if (index >= 0) {
-          var start = (index - 24).clamp(0, text.length);
-          if (start > 0 &&
-              start < text.length &&
-              text.codeUnitAt(start) >= 0xdc00 &&
-              text.codeUnitAt(start) <= 0xdfff) {
-            start--;
-          }
-          final excerpt = DesktopHandoff.clipped(
-            text.substring(start),
-            124,
-          ).replaceAll(RegExp(r'\s+'), ' ');
-          return '${message.user == 1 ? '你' : '回复'} · ${start == 0 ? '' : '…'}$excerpt';
-        }
-      }
-      for (final attachment in DesktopHandoff.attachmentsOf(message)) {
-        final name = attachment['name'] ?? attachment['path'] ?? '';
-        if (name.toLowerCase().contains(lowerQuery)) {
-          final excerpt = DesktopHandoff.clipped(name, 124);
-          return '${message.user == 1 ? '你' : '回复'} · 附件 $excerpt';
-        }
-      }
-    }
-    return null;
-  }
-
   List<DesktopConversationRecord> childrenOf(String parentId) => [
     for (final record in _conversations)
       if (record.thread.parentId == parentId && !record.archived) record,
@@ -197,6 +164,7 @@ extension DesktopThreads on DesktopWorkbenchController {
       selectConversation(parent.id, ensureOpen: false);
     }
     _sidePanes[parent.id] = id;
+    _preloadDisplayedHistory(id);
     _attentionIds.remove(id);
     setWorkspacePanelOpen(true);
   }
@@ -255,6 +223,8 @@ extension DesktopThreads on DesktopWorkbenchController {
     DesktopPermissionPolicy? childPolicy,
     DesktopLinkedAgent? linkedAgent,
   }) async {
+    if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
+    if (_disposed) return null;
     final parent = recordById(id);
     if (parent == null || parent.thread.linked) return null;
     if (linkedAgent != null &&
@@ -516,6 +486,8 @@ extension DesktopThreads on DesktopWorkbenchController {
   }
 
   Future<void> resetContext(String id, {required bool carryHistory}) async {
+    if (_unloadedHistory.contains(id)) await ensureHistoryLoaded(id);
+    if (_disposed) return;
     if (isThreadOccupied(id) ||
         hasActiveSubagents(id) ||
         queuedFor(id).isNotEmpty) {

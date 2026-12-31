@@ -52,6 +52,12 @@ class _PaletteSectionHeader extends _PaletteRow {
 
 sealed class _PaletteSelectable extends _PaletteRow {
   const _PaletteSelectable();
+
+  Object get target => switch (this) {
+    _PaletteChatItem(:final record) => record,
+    _PaletteActionItem(:final action) => action,
+    _PaletteProjectItem(:final project) => project,
+  };
 }
 
 class _PaletteActionItem extends _PaletteSelectable {
@@ -81,6 +87,7 @@ Future<String?> showDesktopQuickSearchDialog(
   required Set<String> busyIds,
   Set<String> attentionIds = const <String>{},
   String? Function(String id, String query)? transcript,
+  Future<String?> Function(String id, String query)? storedTranscript,
   List<DesktopQuickSearchAction> quickActions =
       const <DesktopQuickSearchAction>[],
   ValueChanged<String>? onSelectProject,
@@ -94,6 +101,7 @@ Future<String?> showDesktopQuickSearchDialog(
         busyIds: busyIds,
         attentionIds: attentionIds,
         transcript: transcript,
+        storedTranscript: storedTranscript,
         quickActions: quickActions,
         showProjects: onSelectProject != null,
       ),
@@ -166,6 +174,7 @@ class DesktopQuickSearchDialog extends StatefulWidget {
   final Set<String> busyIds;
   final Set<String> attentionIds;
   final String? Function(String id, String query)? transcript;
+  final Future<String?> Function(String id, String query)? storedTranscript;
   final List<DesktopQuickSearchAction> quickActions;
   final bool showProjects;
 
@@ -176,6 +185,7 @@ class DesktopQuickSearchDialog extends StatefulWidget {
     required this.busyIds,
     this.attentionIds = const <String>{},
     this.transcript,
+    this.storedTranscript,
     this.quickActions = const <DesktopQuickSearchAction>[],
     this.showProjects = false,
   });
@@ -199,6 +209,9 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
     });
 
   String _lastQuery = '';
+  Timer? _searchTimer;
+  int _queryRevision = 0;
+  final _snippets = <String, String?>{};
   _QuickSearchTab _tab = _QuickSearchTab.all;
   int _highlightIndex = 0;
   List<_PaletteRow> _rows = const <_PaletteRow>[];
@@ -222,6 +235,7 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -238,9 +252,15 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
     return _projectNames[cwd] ?? desktopProjectDisplayName(cwd);
   }
 
-  void _rebuildRows(String query) {
+  void _rebuildRows(String query, {bool addingMatches = false}) {
+    if (!addingMatches) {
+      _queryRevision++;
+      _searchTimer?.cancel();
+      _snippets.clear();
+    }
     _lastQuery = query;
     final q = query.trim().toLowerCase();
+    final pending = <String>[];
 
     final matchingActions = <_PaletteActionItem>[];
     if (_tab == _QuickSearchTab.all || _tab == _QuickSearchTab.actions) {
@@ -278,7 +298,12 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
           continue;
         }
         final preview = chat.lastPreview.trim();
-        final match = q.isEmpty ? null : widget.transcript?.call(chat.id, q);
+        final match = q.isEmpty
+            ? null
+            : _snippets.putIfAbsent(chat.id, () => widget.transcript?.call(chat.id, q));
+        if (!addingMatches && q.isNotEmpty && match == null && widget.storedTranscript != null) {
+          pending.add(chat.id);
+        }
         if (match != null ||
             (preview.isNotEmpty && preview.toLowerCase().contains(q))) {
           matchingChats.add(_PaletteChatItem(chat, snippet: match ?? preview));
@@ -318,12 +343,53 @@ class _DesktopQuickSearchDialogState extends State<DesktopQuickSearchDialog> {
     while (_itemKeys.length < items.length) {
       _itemKeys.add(GlobalKey());
     }
-    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    final previous = addingMatches && _selectables.isNotEmpty
+        ? _selectables[_highlightIndex].target
+        : null;
+    final next = previous == null ? -1 : items.indexWhere((item) => item.target == previous);
+    if (!addingMatches && _scrollController.hasClients) _scrollController.jumpTo(0);
     setState(() {
       _rows = rows;
       _selectables = items;
-      _highlightIndex = 0;
+      _highlightIndex = next < 0 ? 0 : next;
     });
+
+    if (pending.isNotEmpty) {
+      final revision = _queryRevision;
+      _searchTimer = Timer(const Duration(milliseconds: 150), () {
+        unawaited(_searchDisk(pending, q, revision));
+      });
+    }
+  }
+
+  // One file at a time bounds decoded history. Superseded searches stop at
+  // the next await and cannot replace results or move keyboard selection.
+  Future<void> _searchDisk(List<String> ids, String q, int revision) async {
+    final lookup = widget.storedTranscript!;
+    var matches = 0;
+    var needsRefresh = false;
+    for (final id in ids) {
+      if (!mounted || revision != _queryRevision) return;
+      String? match;
+      try {
+        match = await lookup(id, q);
+      } on Object {
+        continue;
+      }
+      if (!mounted || revision != _queryRevision) return;
+      if (match == null) continue;
+      _snippets[id] = match;
+      matches++;
+      needsRefresh = true;
+      if (matches == 1 || matches % 8 == 0) {
+        _rebuildRows(_lastQuery, addingMatches: true);
+        needsRefresh = false;
+      }
+      if (matches == 40) break;
+    }
+    if (needsRefresh && mounted && revision == _queryRevision) {
+      _rebuildRows(_lastQuery, addingMatches: true);
+    }
   }
 
   void _selectTab(_QuickSearchTab next) {

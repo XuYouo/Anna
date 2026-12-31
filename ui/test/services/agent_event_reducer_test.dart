@@ -8,8 +8,8 @@ import 'package:ui/features/home/pages/chat/chat_page.dart'
     as chat
     show remoteCodexMessagesFromThreadResponseForTesting;
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/models/conversation_model.dart';
 import 'package:ui/services/agent_event_reducer.dart';

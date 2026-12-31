@@ -130,7 +130,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   bool _threadTargetChanged(
     ConversationThreadTarget? oldTarget,
     ConversationThreadTarget? newTarget,
@@ -138,7 +137,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     return oldTarget != newTarget;
   }
 
-  @override
   Future<ConversationThreadTarget> _resolveConversationThreadTarget(
     ConversationThreadTarget? incomingTarget, {
     ConversationMode? preferredMode,
@@ -215,7 +213,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     return target;
   }
 
-  @override
   Future<void> _bootstrapConversationThread() async {
     final requestId = _beginConversationTargetRequest(
       isHistoryLoading: widget.threadTarget?.isNewConversation != true,
@@ -242,7 +239,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _reloadConversationForCurrentTarget() async {
     final requestId = _beginConversationTargetRequest(
       isHistoryLoading: widget.threadTarget?.isNewConversation != true,
@@ -514,7 +510,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _ensureConversationModeReady(ChatPageMode mode) async {
     if (_hasPreparedConversationState(mode)) {
       return;
@@ -920,7 +915,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     unawaited(_syncVisibleChatConversation());
   }
 
-  @override
   void _onFocusChange() {
     if (!mounted) return;
     if (_inputFocusNode.hasFocus) {
@@ -934,7 +928,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     setState(() {});
   }
 
-  @override
   void _handleAppUpdateStatusChanged() {
     if (!mounted) return;
     setState(() {
@@ -966,7 +959,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     ChatSurfaceMode.openclaw => 0,
   };
 
-  @override
   ChatSurfaceMode _surfaceForPageIndex(int pageIndex) => switch (pageIndex) {
     1 => ChatSurfaceMode.workspace,
     _ => ChatSurfaceMode.normal,
@@ -981,7 +973,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
         : _normalMessageScrollController;
   }
 
-  @override
   void _jumpToCurrentModePage({bool animate = true}) {
     final targetPage = _pageIndexForSurface(_activeSurfaceMode);
     if (!_modePageController.hasClients) {
@@ -1078,12 +1069,10 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     unawaited(_switchChatMode(targetMode, syncPage: false));
   }
 
-  @override
   void _storeDraftForActiveConversationMode() {
     _modeState(_activeConversationMode).draftMessage = _messageController.text;
   }
 
-  @override
   void _applyDraftForConversationMode(ChatPageMode mode) {
     final draft = _modeState(mode).draftMessage;
     _messageController.value = TextEditingValue(
@@ -1244,7 +1233,6 @@ mixin _ChatPageLifecycleMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Future<void> _clearVisibleChatConversation() {
     _runtimeCoordinator.setProviderSpeechVisibility(this, null);
     return AssistsMessageService.setVisibleChatConversation(visible: false);

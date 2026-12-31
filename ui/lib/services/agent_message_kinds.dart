@@ -75,6 +75,47 @@ bool isAgentPlanMessage(ChatMessageModel message) {
       isAgentStepsPlanCard(card);
 }
 
+/// A plan may stay above the final answer. On desktop, media and context
+/// boundaries also need their own controls inside a live trace.
+enum AgentToolLayout { standalone, mobileBatch, batch, pinnedPlan }
+
+// Plan recognition can decode JSON arguments. The key is the immutable card
+// snapshot, so a delta gets a fresh decision and closed histories can be freed.
+final _toolLayouts = Expando<AgentToolLayout>('agent tool layout');
+
+AgentToolLayout agentToolLayout(ChatMessageModel message) {
+  final card = message.cardData;
+  if (card == null) return AgentToolLayout.standalone;
+  return _toolLayouts[card] ??= _classifyTool(message, card);
+}
+
+AgentToolLayout _classifyTool(
+  ChatMessageModel message,
+  Map<String, dynamic> card,
+) {
+  if (isAgentPlanMessage(message)) {
+    return _isTurnPlan(card)
+        ? AgentToolLayout.pinnedPlan
+        : AgentToolLayout.standalone;
+  }
+  if (!isAgentToolSummaryMessage(message)) return AgentToolLayout.standalone;
+  if (isAgentCompactionTool(card) ||
+      card['audioDataUrl'] != null ||
+      card['audioUrl'] != null ||
+      card['imageDataUrl'] != null ||
+      card['imageUrl'] != null ||
+      card['dataUrl'] != null) {
+    return AgentToolLayout.mobileBatch;
+  }
+  return AgentToolLayout.batch;
+}
+
+bool canBatchAgentTool(ChatMessageModel message, {required bool desktop}) {
+  final layout = agentToolLayout(message);
+  return layout == AgentToolLayout.batch ||
+      (!desktop && layout == AgentToolLayout.mobileBatch);
+}
+
 /// Whether a plan message is a single turn-level ACP plan snapshot that stays
 /// pinned outside the completed-run fold.
 ///
@@ -83,10 +124,10 @@ bool isAgentPlanMessage(ChatMessageModel message) {
 /// `update_plan`, `TodoWrite`, or `agent.tool --steps` repeat across a turn
 /// with their own `toolCallId`, so they fold with the rest of the run trace
 /// once the turn finishes instead of stacking above the final answer.
-bool isPersistentAgentPlanMessage(ChatMessageModel message) {
-  if (!isAgentPlanMessage(message)) return false;
-  final card = message.cardData;
-  if (card == null) return false;
+bool isPersistentAgentPlanMessage(ChatMessageModel message) =>
+    agentToolLayout(message) == AgentToolLayout.pinnedPlan;
+
+bool _isTurnPlan(Map<String, dynamic> card) {
   for (final idKey in const [
     'toolCallId',
     'rawProviderToolCallId',

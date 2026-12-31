@@ -5,14 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/services/agent_event_reducer.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/deep_thinking_card.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/cards/deep_thinking_card.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_details_sheet.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_group_message.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
+import 'package:ui/chat/widgets/chat_empty_greeting.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/timeline/agent_run_details_sheet.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
@@ -51,7 +49,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       final controller = ScrollController();
       await tester.pumpWidget(_buildLocalizedApp(child: ChatMessageList(
-        messages: messages, scrollController: controller, onBeforeTaskExecute: () async {},
+        messages: messages, scrollController: controller,
       )));
       await tester.pumpAndSettle();
       expect(find.textContaining('CC_FIRST_ANSWER', findRichText: true), findsOneWidget);
@@ -77,7 +75,7 @@ void main() {
     for (final snapshot in [messages, messages.map((m) => ChatMessageModel.fromJson(m.toJson())).toList()]) {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(_buildLocalizedApp(child: ChatMessageList(
-        messages: snapshot, scrollController: ScrollController(), onBeforeTaskExecute: () async {},
+        messages: snapshot, scrollController: ScrollController(),
       )));
       await tester.pumpAndSettle();
       expect(find.textContaining('PARTIAL_ANSWER_TEST', findRichText: true), findsOneWidget);
@@ -95,7 +93,6 @@ void main() {
           messages: const [],
           scrollController: ScrollController(),
           bottomOverlayInset: 128,
-          onBeforeTaskExecute: () async {},
         ),
       ),
     );
@@ -178,7 +175,6 @@ void main() {
               child: ChatMessageList(
                 messages: messages,
                 scrollController: controller,
-                onBeforeTaskExecute: () async {},
               ),
             );
           },
@@ -246,7 +242,6 @@ void main() {
                 child: ChatMessageList(
                   messages: messages,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -311,7 +306,6 @@ void main() {
             onLatestUserMessageEditTap: (message) {
               tappedMessage = message;
             },
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -370,7 +364,6 @@ void main() {
             onUserMessageLongPressStart: (message, _) {
               pressedMessage = message;
             },
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -407,14 +400,12 @@ void main() {
                 child: ChatMessageList(
                   messages: messages,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               ),
               Expanded(
                 child: ChatMessageList(
                   messages: messages,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               ),
             ],
@@ -445,14 +436,12 @@ void main() {
                   child: ChatMessageList(
                     messages: messages,
                     scrollController: controller,
-                    onBeforeTaskExecute: () async {},
                   ),
                 ),
                 Expanded(
                   child: ChatMessageList(
                     messages: messages,
                     scrollController: controller,
-                    onBeforeTaskExecute: () async {},
                   ),
                 ),
               ],
@@ -483,7 +472,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -553,7 +541,6 @@ void main() {
               messages: messages,
               scrollController: controller,
               activeAgentTurnIds: const {'agent-task'},
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -630,7 +617,6 @@ void main() {
             messages: messages,
             scrollController: controller,
             activeAgentTurnIds: const <String>{'body-task'},
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -726,7 +712,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -798,7 +783,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -859,7 +843,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -934,7 +917,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -959,7 +941,6 @@ void main() {
           child: ChatMessageList(
             messages: _buildCompletedInterleavedXiaowanRunMessages(),
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1022,7 +1003,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1069,7 +1049,6 @@ void main() {
           child: ChatMessageList(
             messages: _buildCompletedAgentRunMessages(isFinal: false),
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1103,7 +1082,6 @@ void main() {
             messages: messages,
             scrollController: controller,
             activeAgentTurnIds: const <String>{'task-fold'},
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1143,7 +1121,6 @@ void main() {
               child: ChatMessageList(
                 messages: messages,
                 scrollController: controller,
-                onBeforeTaskExecute: () async {},
               ),
             );
           },
@@ -1189,7 +1166,6 @@ void main() {
                   activeAgentTurnIds: activeTaskIds,
                   useAcpPresentation: true,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -1243,7 +1219,6 @@ void main() {
             messages: messages,
             useAcpPresentation: true,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1309,7 +1284,6 @@ void main() {
                 useAcpPresentation: true,
                 activeAcpAgentId: activeAgentId,
                 scrollController: controller,
-                onBeforeTaskExecute: () async {},
               ),
             );
           },
@@ -1356,7 +1330,6 @@ void main() {
               useAcpPresentation: true,
               activeAcpAgentId: 'codex-acp',
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1431,7 +1404,6 @@ void main() {
               useAcpPresentation: true,
               activeAcpAgentId: 'xiaowan-acp',
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1484,7 +1456,6 @@ void main() {
                   activeAgentTurnIds: activeTaskIds,
                   useAcpPresentation: true,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -1556,7 +1527,6 @@ void main() {
               messages: messages,
               useAcpPresentation: true,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1600,7 +1570,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1672,7 +1641,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1733,7 +1701,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1781,7 +1748,6 @@ void main() {
           child: ChatMessageList(
             messages: messages,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -1822,7 +1788,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1872,7 +1837,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: controller,
-              onBeforeTaskExecute: () async {},
             ),
           ),
         ),
@@ -1933,7 +1897,6 @@ void main() {
               return ChatMessageList(
                 messages: messages,
                 scrollController: controller,
-                onBeforeTaskExecute: () async {},
               );
             },
           ),
@@ -1995,7 +1958,6 @@ void main() {
           body: ChatMessageList(
             messages: _buildCompletedAgentRunMessages(),
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       );
@@ -2088,7 +2050,6 @@ void main() {
                   messages: messages,
                   activeAgentTurnIds: activeTaskIds,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -2180,7 +2141,6 @@ void main() {
                   useAcpPresentation: true,
                   activeAcpAgentId: 'deepseek-harness',
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -2343,7 +2303,6 @@ void main() {
                     messages: messages,
                     scrollController: controller,
                     navigator: navigator,
-                    onBeforeTaskExecute: () async {},
                   ),
                 );
               },
@@ -2458,7 +2417,6 @@ void main() {
                     ];
                   });
                 },
-                onBeforeTaskExecute: () async {},
               ),
             );
           },
@@ -2522,7 +2480,6 @@ void main() {
                   activeAgentTurnIds: const <String>{taskId},
                   useAcpPresentation: true,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -2711,7 +2668,6 @@ void main() {
                   activeAgentTurnIds: const <String>{taskId},
                   useAcpPresentation: true,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -2812,7 +2768,6 @@ void main() {
                   activeAgentTurnIds: const <String>{taskId},
                   useAcpPresentation: true,
                   scrollController: controller,
-                  onBeforeTaskExecute: () async {},
                 ),
               );
             },
@@ -2941,7 +2896,6 @@ void main() {
             activeAgentTurnIds: const <String>{taskId},
             useAcpPresentation: true,
             scrollController: controller,
-            onBeforeTaskExecute: () async {},
           ),
         ),
       ),
@@ -2971,7 +2925,6 @@ Widget _buildChatMessageListHarness({
       child: ChatMessageList(
         messages: messages,
         scrollController: controller,
-        onBeforeTaskExecute: () async {},
       ),
     ),
   );

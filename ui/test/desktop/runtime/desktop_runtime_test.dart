@@ -12,7 +12,7 @@ import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/desktop_models.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/voice_playback_coordinator.dart';
 
@@ -848,6 +848,23 @@ void main() {
     expect(call.cardData?['sessionId'], session.sessionId);
     expect(call.cardData?['status'], 'success');
     expect(_assistantText(session), contains('continued'));
+    expect(session.lastStopReason, 'end_turn');
+  });
+
+  test('streamed chunks update the row before completion without waking the entire host', () async {
+    final session = await openSession('rt-burst', 'burst');
+    var hostNotifications = 0;
+    var liveChanges = 0;
+    runtime.addListener(() => hostNotifications++);
+    session.messages.addListener(() {
+      if (session.busy && session.messages.changedOnlyTranscript) liveChanges++;
+    });
+
+    await runtime.send('rt-burst', 'burst');
+    expect(_assistantText(session), contains('chunk-99'));
+    expect(liveChanges, greaterThanOrEqualTo(99));
+    expect(hostNotifications, inInclusiveRange(2, 12));
+    expect(session.busy, isFalse);
     expect(session.lastStopReason, 'end_turn');
   });
 

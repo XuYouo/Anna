@@ -28,12 +28,7 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
       setState(() {
         _sceneCatalog = catalog;
         _modelProviderProfiles = profiles;
-        _modelOptionsByProfileId = _mergeChatModelOptions(
-          profiles: profiles,
-          source: modelOptionsByProfileId,
-          sceneCatalog: catalog,
-          overrideSelection: _activeConversationModelOverrideSelection,
-        );
+        _modelOptionsByProfileId = modelOptionsByProfileId;
       });
       await _syncInvalidNormalConversationOverrideIfNeeded();
     } catch (e) {
@@ -41,7 +36,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _syncInvalidNormalConversationOverrideIfNeeded() async {
     if (_modelProviderProfiles.isEmpty) {
       return;
@@ -95,12 +89,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
           _pendingConversationModelOverride == null) {
         _showConversationModelMentionChip = false;
       }
-      _modelOptionsByProfileId = _mergeChatModelOptions(
-        profiles: _modelProviderProfiles,
-        source: _modelOptionsByProfileId,
-        sceneCatalog: _sceneCatalog,
-        overrideSelection: _activeConversationModelOverrideSelection,
-      );
     });
   }
 
@@ -126,24 +114,12 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
     final override = results[0] as ConversationModelOverride?;
     final reasoningEffort = results[1] as String?;
     if (!mounted) return;
-    final nextSelection = override == null
-        ? _pendingConversationModelOverride
-        : _ChatModelOverrideSelection(
-            providerProfileId: override.providerProfileId,
-            modelId: override.modelId,
-          );
     setState(() {
       _conversationModelOverride = override;
       _conversationReasoningEffort = reasoningEffort;
       _pendingConversationModelOverride = null;
       _pendingConversationReasoningEffort = null;
       _showConversationModelMentionChip = override != null;
-      _modelOptionsByProfileId = _mergeChatModelOptions(
-        profiles: _modelProviderProfiles,
-        source: _modelOptionsByProfileId,
-        sceneCatalog: _sceneCatalog,
-        overrideSelection: nextSelection,
-      );
     });
     await _syncInvalidNormalConversationOverrideIfNeeded();
   }
@@ -175,12 +151,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
       );
     }
     if (!mounted) return;
-    final nextSelection = value == null
-        ? _activeConversationModelOverrideSelection
-        : _ChatModelOverrideSelection(
-            providerProfileId: value.providerProfileId,
-            modelId: value.modelId,
-          );
     setState(() {
       if (value != null) {
         _conversationModelOverride = value;
@@ -189,16 +159,9 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
           normalizedEffort ?? _conversationReasoningEffort;
       _pendingConversationModelOverride = null;
       _pendingConversationReasoningEffort = null;
-      _modelOptionsByProfileId = _mergeChatModelOptions(
-        profiles: _modelProviderProfiles,
-        source: _modelOptionsByProfileId,
-        sceneCatalog: _sceneCatalog,
-        overrideSelection: nextSelection,
-      );
     });
   }
 
-  @override
   void _removeActiveModelMentionTokenFromInput() {
     final token = _activeModelMentionToken;
     if (token == null) {
@@ -224,7 +187,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Future<void> _applyConversationModelOverride({
     required String providerProfileId,
     required String modelId,
@@ -246,12 +208,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
         _showConversationModelMentionChip = displayAsMentionChip;
         _showModelMentionPanel = false;
         _activeModelMentionToken = null;
-        _modelOptionsByProfileId = _mergeChatModelOptions(
-          profiles: _modelProviderProfiles,
-          source: _modelOptionsByProfileId,
-          sceneCatalog: _sceneCatalog,
-          overrideSelection: selection,
-        );
       });
     } else {
       final value = ConversationModelOverride(
@@ -267,12 +223,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
         _showConversationModelMentionChip = displayAsMentionChip;
         _showModelMentionPanel = false;
         _activeModelMentionToken = null;
-        _modelOptionsByProfileId = _mergeChatModelOptions(
-          profiles: _modelProviderProfiles,
-          source: _modelOptionsByProfileId,
-          sceneCatalog: _sceneCatalog,
-          overrideSelection: selection,
-        );
       });
     }
 
@@ -334,12 +284,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
       _conversationModelOverride = null;
       _pendingConversationModelOverride = null;
       _showConversationModelMentionChip = false;
-      _modelOptionsByProfileId = _mergeChatModelOptions(
-        profiles: _modelProviderProfiles,
-        source: _modelOptionsByProfileId,
-        sceneCatalog: _sceneCatalog,
-        overrideSelection: null,
-      );
     });
     showToast(
       LegacyTextLocalizer.localize('已恢复场景默认模型'),
@@ -384,8 +328,8 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
     return {
       'providerProfileId': override.providerProfileId,
       'modelId': override.modelId,
-      if ((selectedModel?.contextLimit ?? 0) > 0)
-        'contextLimit': selectedModel!.contextLimit,
+      if ((selectedModel.contextLimit ?? 0) > 0)
+        'contextLimit': selectedModel.contextLimit,
       if (profile != null && profile.baseUrl.trim().isNotEmpty)
         'apiBase': profile.baseUrl.trim(),
       if (profile != null && profile.protocolType.trim().isNotEmpty)
@@ -554,7 +498,6 @@ mixin _ChatPageModelContextMixin on _ChatPageStateBase {
     }
   }
 
-  @override
   Future<void> _applyDispatchSceneModelSelection({
     required String providerProfileId,
     required String modelId,

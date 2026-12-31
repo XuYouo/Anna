@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
+import 'package:ui/chat/cards/agent_tool_transcript.dart';
 
 void main() {
   test('old terminal card displays stored ACP exit detail without migration', () {

@@ -15,7 +15,7 @@ import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart'
     show desktopAgentSearchDirectories;
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 
 import 'opencode_isolated_environment.dart';
 import 'opencode_mock_provider.dart';

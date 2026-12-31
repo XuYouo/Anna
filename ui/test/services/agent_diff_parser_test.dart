@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_diff_viewer.dart';
+import 'package:ui/chat/cards/agent_diff_viewer.dart';
 import 'package:ui/services/assists_core_service.dart';
 import 'package:ui/services/agent_diff_parser.dart';
 

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/features/home/pages/chat/chat_page_models.dart';
 import 'package:ui/features/home/pages/chat/state/chat_page_mode_state.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/models/conversation_model.dart';
 
@@ -74,14 +74,12 @@ void main() {
       ..chatIslandDisplayLayer = ChatIslandDisplayLayer.tools
       ..lastAgentToolType = 'browser'
       ..runtimeChromeSignature = 'active'
-      ..runtimeMessageMutationRevision = 4
       ..isInputAreaVisible = false
       ..isExecutingTask = true
       ..editingUserMessageId = 'm1'
       ..inputAreaHeight = 80
       ..isAiResponding = true
       ..isContextCompressing = true
-      ..isCheckingExecutableTask = true
       ..deepThinkingContent = 'thinking'
       ..isDeepThinking = true
       ..currentDispatchTurnId = 'task'
@@ -112,14 +110,12 @@ void main() {
     expect(state.chatIslandDisplayLayer, ChatIslandDisplayLayer.mode);
     expect(state.lastAgentToolType, isNull);
     expect(state.runtimeChromeSignature, isEmpty);
-    expect(state.runtimeMessageMutationRevision, 0);
     expect(state.isInputAreaVisible, isTrue);
     expect(state.isExecutingTask, isFalse);
     expect(state.editingUserMessageId, isNull);
     expect(state.inputAreaHeight, 0);
     expect(state.isAiResponding, isFalse);
     expect(state.isContextCompressing, isFalse);
-    expect(state.isCheckingExecutableTask, isFalse);
     expect(state.deepThinkingContent, isEmpty);
     expect(state.isDeepThinking, isFalse);
     expect(state.currentDispatchTurnId, isNull);

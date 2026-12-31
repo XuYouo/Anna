@@ -1,0 +1,681 @@
+{
+  "date": "2026-12-31",
+  "baselineCommit": "71e480c5e0a6978f97c759648ac1dfcbd9769652",
+  "environment": {
+    "device": "Apple M4",
+    "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "flutter": "3.50.1",
+    "dart": "3.14.0",
+    "mode": "flutter test, debug, synthetic data"
+  },
+  "trace": {
+    "baseline": [
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 48,
+          "initUs": 101336,
+          "rssDeltaBytes": 79413248
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 85728
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14199,
+          "initialSixPumpsUs": 652933,
+          "medianUpdateUs": 63757,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14074,
+          "initialSixPumpsUs": 356034,
+          "medianUpdateUs": 48898,
+          "collapsedBubbles": 2
+        }
+      },
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 48,
+          "initUs": 113567,
+          "rssDeltaBytes": 79036416
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 85810
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14199,
+          "initialSixPumpsUs": 684181,
+          "medianUpdateUs": 69169,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14074,
+          "initialSixPumpsUs": 278454,
+          "medianUpdateUs": 49160,
+          "collapsedBubbles": 2
+        }
+      },
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 48,
+          "initUs": 104448,
+          "rssDeltaBytes": 80953344
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 87820
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14199,
+          "initialSixPumpsUs": 652611,
+          "medianUpdateUs": 60909,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 240,
+          "elements": 14074,
+          "initialSixPumpsUs": 272421,
+          "medianUpdateUs": 48560,
+          "collapsedBubbles": 2
+        }
+      }
+    ],
+    "refactored": [
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 1,
+          "initUs": 22516,
+          "rssDeltaBytes": 6979584
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 1111
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1321,
+          "initialSixPumpsUs": 336308,
+          "medianUpdateUs": 4448,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1306,
+          "initialSixPumpsUs": 54720,
+          "medianUpdateUs": 4224,
+          "collapsedBubbles": 2
+        }
+      },
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 1,
+          "initUs": 23761,
+          "rssDeltaBytes": 6701056
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 1162
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1321,
+          "initialSixPumpsUs": 331954,
+          "medianUpdateUs": 6601,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1306,
+          "initialSixPumpsUs": 61454,
+          "medianUpdateUs": 4643,
+          "collapsedBubbles": 2
+        }
+      },
+      {
+        "restore": {
+          "threads": 48,
+          "rowsPerThread": 500,
+          "historyReads": 1,
+          "initUs": 24954,
+          "rssDeltaBytes": 6848512
+        },
+        "insert": {
+          "rows": 8001,
+          "medianUs": 2752
+        },
+        "macOS": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1321,
+          "initialSixPumpsUs": 354608,
+          "medianUpdateUs": 3744,
+          "collapsedBubbles": 2
+        },
+        "android": {
+          "pairs": 120,
+          "mountedBubbles": 20,
+          "elements": 1306,
+          "initialSixPumpsUs": 55891,
+          "medianUpdateUs": 3895,
+          "collapsedBubbles": 2
+        }
+      }
+    ]
+  },
+  "disk": {
+    "baseline": [
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 95678,
+          "maxTickGapUs": 85568,
+          "rssBeforeBytes": 369721344,
+          "rssAfterBytes": 453476352,
+          "maxRssBeforeBytes": 369737728,
+          "processMaxRssBytes": 453476352
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 133537,
+          "maxTickGapUs": 129988,
+          "rssBeforeBytes": 453492736,
+          "rssAfterBytes": 475037696,
+          "maxRssBeforeBytes": 453492736,
+          "processMaxRssBytes": 502661120
+        }
+      },
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 94462,
+          "maxTickGapUs": 87548,
+          "rssBeforeBytes": 369065984,
+          "rssAfterBytes": 453820416,
+          "maxRssBeforeBytes": 369082368,
+          "processMaxRssBytes": 453820416
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 128446,
+          "maxTickGapUs": 124811,
+          "rssBeforeBytes": 453869568,
+          "rssAfterBytes": 474136576,
+          "maxRssBeforeBytes": 453869568,
+          "processMaxRssBytes": 502448128
+        }
+      },
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 92970,
+          "maxTickGapUs": 81692,
+          "rssBeforeBytes": 368721920,
+          "rssAfterBytes": 452870144,
+          "maxRssBeforeBytes": 368738304,
+          "processMaxRssBytes": 452870144
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 125940,
+          "maxTickGapUs": 122262,
+          "rssBeforeBytes": 452886528,
+          "rssAfterBytes": 473759744,
+          "maxRssBeforeBytes": 452886528,
+          "processMaxRssBytes": 501972992
+        }
+      }
+    ],
+    "refactored": [
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 96933,
+          "maxTickGapUs": 9891,
+          "rssBeforeBytes": 348946432,
+          "rssAfterBytes": 351535104,
+          "maxRssBeforeBytes": 348946432,
+          "processMaxRssBytes": 351649792
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 80814,
+          "maxTickGapUs": 3519,
+          "rssBeforeBytes": 351535104,
+          "rssAfterBytes": 393117696,
+          "maxRssBeforeBytes": 351649792,
+          "processMaxRssBytes": 393887744
+        }
+      },
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 96957,
+          "maxTickGapUs": 10206,
+          "rssBeforeBytes": 348864512,
+          "rssAfterBytes": 352124928,
+          "maxRssBeforeBytes": 348864512,
+          "processMaxRssBytes": 352190464
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 78347,
+          "maxTickGapUs": 3600,
+          "rssBeforeBytes": 352174080,
+          "rssAfterBytes": 390676480,
+          "maxRssBeforeBytes": 352190464,
+          "processMaxRssBytes": 391053312
+        }
+      },
+      {
+        "write": {
+          "rows": 4096,
+          "elapsedUs": 97171,
+          "maxTickGapUs": 9808,
+          "rssBeforeBytes": 348880896,
+          "rssAfterBytes": 351731712,
+          "maxRssBeforeBytes": 348880896,
+          "processMaxRssBytes": 351797248
+        },
+        "read": {
+          "rows": 4096,
+          "elapsedUs": 77546,
+          "maxTickGapUs": 3397,
+          "rssBeforeBytes": 351780864,
+          "rssAfterBytes": 393265152,
+          "maxRssBeforeBytes": 351797248,
+          "processMaxRssBytes": 394035200
+        }
+      }
+    ]
+  },
+  "stress": {
+    "macOS": {
+      "pairs": 500,
+      "mountedBubbles": 20,
+      "elements": 1321,
+      "initialSixPumpsUs": 339790,
+      "medianUpdateUs": 3579,
+      "collapsedBubbles": 2
+    },
+    "android": {
+      "pairs": 500,
+      "mountedBubbles": 20,
+      "elements": 1306,
+      "initialSixPumpsUs": 59324,
+      "medianUpdateUs": 3226,
+      "collapsedBubbles": 2
+    },
+    "batch-macOS": {
+      "calls": 8000,
+      "layoutUs": 5801,
+      "medianUpdateUs": 6667
+    },
+    "batch-android": {
+      "calls": 8000,
+      "layoutUs": 5576,
+      "medianUpdateUs": 6139
+    }
+  },
+  "earlierRun": {
+    "trace": {
+      "baseline": [
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 48,
+            "initUs": 104606,
+            "rssDeltaBytes": 79396864
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 88688
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14199,
+            "initialSixPumpsUs": 734939,
+            "medianUpdateUs": 66118,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14074,
+            "initialSixPumpsUs": 302426,
+            "medianUpdateUs": 53109,
+            "collapsedBubbles": 2
+          }
+        },
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 48,
+            "initUs": 128058,
+            "rssDeltaBytes": 79790080
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 86106
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14199,
+            "initialSixPumpsUs": 648974,
+            "medianUpdateUs": 61542,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14074,
+            "initialSixPumpsUs": 254427,
+            "medianUpdateUs": 47205,
+            "collapsedBubbles": 2
+          }
+        },
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 48,
+            "initUs": 102824,
+            "rssDeltaBytes": 79265792
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 83489
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14199,
+            "initialSixPumpsUs": 636223,
+            "medianUpdateUs": 59287,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 240,
+            "elements": 14074,
+            "initialSixPumpsUs": 255237,
+            "medianUpdateUs": 42955,
+            "collapsedBubbles": 2
+          }
+        }
+      ],
+      "refactored": [
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 1,
+            "initUs": 21715,
+            "rssDeltaBytes": 6520832
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 1012
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1321,
+            "initialSixPumpsUs": 312323,
+            "medianUpdateUs": 3240,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1306,
+            "initialSixPumpsUs": 47323,
+            "medianUpdateUs": 2882,
+            "collapsedBubbles": 2
+          }
+        },
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 1,
+            "initUs": 21525,
+            "rssDeltaBytes": 6799360
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 1033
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1321,
+            "initialSixPumpsUs": 310657,
+            "medianUpdateUs": 3182,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1306,
+            "initialSixPumpsUs": 47849,
+            "medianUpdateUs": 2987,
+            "collapsedBubbles": 2
+          }
+        },
+        {
+          "restore": {
+            "threads": 48,
+            "rowsPerThread": 500,
+            "historyReads": 1,
+            "initUs": 21456,
+            "rssDeltaBytes": 6701056
+          },
+          "insert": {
+            "rows": 8001,
+            "medianUs": 973
+          },
+          "macOS": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1321,
+            "initialSixPumpsUs": 313727,
+            "medianUpdateUs": 3210,
+            "collapsedBubbles": 2
+          },
+          "android": {
+            "pairs": 120,
+            "mountedBubbles": 20,
+            "elements": 1306,
+            "initialSixPumpsUs": 47563,
+            "medianUpdateUs": 2852,
+            "collapsedBubbles": 2
+          }
+        }
+      ]
+    },
+    "disk": {
+      "baseline": [
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 85926,
+            "maxTickGapUs": 75320,
+            "rssBeforeBytes": 350650368,
+            "rssAfterBytes": 433438720,
+            "maxRssBeforeBytes": 350666752,
+            "processMaxRssBytes": 433438720
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 114129,
+            "maxTickGapUs": 110983,
+            "rssBeforeBytes": 433455104,
+            "rssAfterBytes": 456507392,
+            "maxRssBeforeBytes": 433455104,
+            "processMaxRssBytes": 483459072
+          }
+        },
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 87633,
+            "maxTickGapUs": 81115,
+            "rssBeforeBytes": 350535680,
+            "rssAfterBytes": 433979392,
+            "maxRssBeforeBytes": 350568448,
+            "processMaxRssBytes": 433979392
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 116656,
+            "maxTickGapUs": 113432,
+            "rssBeforeBytes": 433995776,
+            "rssAfterBytes": 455278592,
+            "maxRssBeforeBytes": 433995776,
+            "processMaxRssBytes": 483672064
+          }
+        },
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 89232,
+            "maxTickGapUs": 82379,
+            "rssBeforeBytes": 350289920,
+            "rssAfterBytes": 434028544,
+            "maxRssBeforeBytes": 350306304,
+            "processMaxRssBytes": 434028544
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 122599,
+            "maxTickGapUs": 119346,
+            "rssBeforeBytes": 434044928,
+            "rssAfterBytes": 455606272,
+            "maxRssBeforeBytes": 434044928,
+            "processMaxRssBytes": 483540992
+          }
+        }
+      ],
+      "refactored": [
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 88969,
+            "maxTickGapUs": 4592,
+            "rssBeforeBytes": 349896704,
+            "rssAfterBytes": 353157120,
+            "maxRssBeforeBytes": 349896704,
+            "processMaxRssBytes": 353288192
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 69264,
+            "maxTickGapUs": 2972,
+            "rssBeforeBytes": 353157120,
+            "rssAfterBytes": 394510336,
+            "maxRssBeforeBytes": 353288192,
+            "processMaxRssBytes": 395264000
+          }
+        },
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 97804,
+            "maxTickGapUs": 8500,
+            "rssBeforeBytes": 350273536,
+            "rssAfterBytes": 353189888,
+            "maxRssBeforeBytes": 350273536,
+            "processMaxRssBytes": 353304576
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 69853,
+            "maxTickGapUs": 3179,
+            "rssBeforeBytes": 353189888,
+            "rssAfterBytes": 394706944,
+            "maxRssBeforeBytes": 353304576,
+            "processMaxRssBytes": 395493376
+          }
+        },
+        {
+          "write": {
+            "rows": 4096,
+            "elapsedUs": 98512,
+            "maxTickGapUs": 8539,
+            "rssBeforeBytes": 349880320,
+            "rssAfterBytes": 353271808,
+            "maxRssBeforeBytes": 349880320,
+            "processMaxRssBytes": 353386496
+          },
+          "read": {
+            "rows": 4096,
+            "elapsedUs": 72765,
+            "maxTickGapUs": 2877,
+            "rssBeforeBytes": 353271808,
+            "rssAfterBytes": 394313728,
+            "maxRssBeforeBytes": 353386496,
+            "processMaxRssBytes": 395051008
+          }
+        }
+      ]
+    },
+    "stress": {
+      "macOS": {
+        "pairs": 500,
+        "mountedBubbles": 20,
+        "elements": 1321,
+        "initialSixPumpsUs": 318149,
+        "medianUpdateUs": 3189,
+        "collapsedBubbles": 2
+      },
+      "android": {
+        "pairs": 500,
+        "mountedBubbles": 20,
+        "elements": 1306,
+        "initialSixPumpsUs": 49733,
+        "medianUpdateUs": 2940,
+        "collapsedBubbles": 2
+      },
+      "batch-macOS": {
+        "calls": 8000,
+        "layoutUs": 4137,
+        "medianUpdateUs": 4437
+      },
+      "batch-android": {
+        "calls": 8000,
+        "layoutUs": 4464,
+        "medianUpdateUs": 4615
+      }
+    }
+  }
+}

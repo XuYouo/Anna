@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/message_bubble.dart';
+import 'package:ui/chat/widgets/message_bubble.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/streaming_text.dart';

@@ -9,7 +9,7 @@ import 'package:ui/widgets/omni_adaptive_layout.dart';
 import 'package:ui/utils/ui.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:go_router/go_router.dart';
-import 'package:ui/features/home/pages/authorize/accessibility_permission_prompt.dart';
+import 'package:ui/widgets/permissions/accessibility_permission_prompt.dart';
 import 'package:ui/features/task/pages/execution_history/widgets/function_detail_sheet.dart';
 import 'package:ui/features/task/run_log/run_log_metrics.dart';
 import 'package:ui/features/task/run_log/omniflow_tool_client.dart';

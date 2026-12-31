@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
@@ -16,7 +14,6 @@ import 'package:ui/features/memory/services/mem0_memory_service.dart';
 import 'package:ui/theme/app_colors.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/selection_bottom_bar.dart';
-import 'package:ui/services/assists_core_service.dart';
 import 'package:ui/services/workspace_memory_service.dart' as workspace_memory;
 
 import '../../models/memory_model.dart';
@@ -45,70 +42,12 @@ class MemoryCenterPage extends StatefulWidget {
 
 class MemoryCenterPageState extends State<MemoryCenterPage>
     with
-        SingleTickerProviderStateMixin,
         WidgetsBindingObserver,
         PageLifecycleMixin<MemoryCenterPage> {
   Set<String> selectedTagIds = {}; // 支持多选（all/type/app）
 
-  List<AppTag> localMemoryTags = [
-    // AppTag(
-    //   id: 'picture',
-    //   label: '识图',
-    //   count: 2,
-    //   svgPath: 'assets/memory/memory_context_icon_dark.svg',
-    //   iconBgColor: const Color(0xFFE6F0FE),
-    // ),
-    // AppTag(
-    //   id: 'note',
-    //   label: '笔记',
-    //   count: 0,
-    //   icon: Icons.dashboard,
-    //   iconBgColor: const Color(0xFFFFF3E0),
-    // ),
-    // AppTag(
-    //   id: 'chat',
-    //   label: '聊天',
-    //   count: 0,
-    //   icon: Icons.dashboard,
-    //   iconBgColor: const Color(0xFFE6F7FF),
-    // ),
-    // AppTag(
-    //   id: 'document',
-    //   label: '文档',
-    //   count: 0,
-    //   icon: Icons.dashboard,
-    //   iconBgColor: const Color(0xFFE6F7ED),
-    // ),
-    // AppTag(
-    //   id: 'video',
-    //   label: '视频',
-    //   count: 0,
-    //   icon: Icons.dashboard,
-    //   iconBgColor: const Color(0xFFEFF8E6),
-    // ),
-  ];
-
-  List<MemoryCardModel> localMemoryCards = [
-    // MemoryCardModel(
-    //   id: 2,
-    //   title: '购物优惠券学习',
-    //   description:
-    //   '书页间满是陕北的风沙气息，满是普通人在时代浪潮中挣扎、奋斗的喘息声。这部横跨十年的长篇小说，没有惊天动地的英雄史诗，没有跌宕起伏的奇幻剧情，却用孙少安、孙少平兄弟的人生轨迹，写尽了平凡人最动人的生命力 —— 那是在苦难里扎根，在挫折中抬头，在日复一日的奔波里，始终对生活抱有热望的力量。书页间满是陕北的风沙气息，满是普通人在时代浪潮中挣扎、奋斗的喘息声。这部横跨十年的长篇小说，没有惊天动地的英雄史诗，没有跌宕起伏的奇幻剧情，却用孙少安、孙少平兄弟的人生轨迹，写尽了平凡人最动人的生命力 —— 那是在苦难里扎根，在挫折中抬头，在日复一日的奔波里，始终对生活抱有热望的力量。\n书页间满是陕北的风沙气息，满是普通人在时代浪潮中挣扎、奋斗的喘息声。这部横跨十年的长篇小说，没有惊天动地的英雄史诗，没有跌宕起伏的奇幻剧情，却用孙少安、孙少平兄弟的人生轨迹，写尽了平凡人最动人的生命力 —— 那是在苦难里扎根，在挫折中抬头，在日复一日的奔波里，始终对生活抱有热望的力量。\n书页间满是陕北的风沙气息，满是普通人在时代浪潮中挣扎、奋斗的喘息声。这部横跨十年的长篇小说，没有惊天动地的英雄史诗，没有跌宕起伏的奇幻剧情，却用孙少安、孙少平兄弟的人生轨迹，写尽了平凡人最动人的生命力 —— 那是在苦难里扎根，在挫折中抬头，在日复一日的奔波里，始终对生活抱有热望的力量。\n书页间满是陕北的风沙气息，满是普通人在时代浪潮中挣扎、奋斗的喘息声。这部横跨十年的长篇小说，没有惊天动地的英雄史诗，没有跌宕起伏的奇幻剧情，却用孙少安、孙少平兄弟的人生轨迹，写尽了平凡人最动人的生命力 —— 那是在苦难里扎根，在挫折中抬头，在日复一日的奔波里，始终对生活抱有热望的力量。',
-    //   // 时间戳表示时间
-    //   createdAt: 1694857200000,
-    //   updatedAt: 1694943600000,
-    //   imagePath: 'assets/images/scene1.png',
-    //   tags: [
-    //     AppTag(
-    //       id: 'picture',
-    //       label: '识图',
-    //       count: 5,
-    //       svgPath: 'assets/memory/memory_context_icon.svg',
-    //       iconBgColor: const Color(0xFFE6F0FE),
-    //     ),
-    //   ]
-    // ),
-  ];
+  List<AppTag> localMemoryTags = [];
+  List<MemoryCardModel> localMemoryCards = [];
 
   bool _isLoading = true;
   bool _hasLoadedOnce = false;
@@ -126,12 +65,6 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
   int _shortMemoryLoadGeneration = 0;
   bool _isShortMemoryDeleting = false;
 
-  // LLM 生成的记忆建议
-  String? _memorySuggestion;
-  bool _isSuggestionLoading = false;
-  late AnimationController _shimmerController;
-  // 用于跟踪上次生成建议时的前三条记录ID
-  List<String> _lastTopThreeIds = [];
   Mem0MemorySnapshot _mem0Snapshot = Mem0MemorySnapshot.unconfigured();
   bool _isMem0Loading = false;
   bool _isMem0Mutating = false;
@@ -167,11 +100,6 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
   void initState() {
     super.initState();
 
-    // 初始化shimmer动画控制器
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat();
     _memoryPageController = PageController(initialPage: _currentMemoryTab);
 
     _loadData();
@@ -180,7 +108,6 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
   @override
   void dispose() {
     _memoryPageController.dispose();
-    _shimmerController.dispose();
     super.dispose();
   }
 
@@ -215,7 +142,7 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
     try {
       await _loadShortMemories();
       await _loadMem0Memories(forceRefresh: forceMem0Refresh);
-      await _loadMemorySuggestion();
+      await _clearLegacyGreetingCache();
 
       _safeSetState(() {
         if (!silent) {
@@ -269,315 +196,9 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
     }
   }
 
-  Future<void> _loadMemorySuggestion() async {
+  Future<void> _clearLegacyGreetingCache() async {
     await StorageService.remove(kMemorySuggestionKey);
     await StorageService.remove(kMemorySuggestionTopThreeIdsKey);
-    _safeSetState(() {
-      _memorySuggestion = null;
-      _isSuggestionLoading = false;
-      _lastTopThreeIds = <String>[];
-    });
-    return;
-    // 先加载持久化的建议
-    String? savedSuggestion;
-    try {
-      savedSuggestion = StorageService.getString(kMemorySuggestionKey);
-      print('加载持久化的记忆建议: $savedSuggestion');
-    } catch (e) {
-      print('加载记忆建议失败: $e');
-    }
-
-    // 检查本地+云端的前三条是否变化，只在变化时生成建议
-    final suggestionContext = _buildMemorySuggestionContext();
-    final currentTopThreeIds = suggestionContext.ids;
-
-    // 加载持久化的前三条记录ID
-    await _loadLastTopThreeIds();
-
-    final hasChanged = _hasTopThreeChanged(currentTopThreeIds);
-
-    if (hasChanged) {
-      _lastTopThreeIds = currentTopThreeIds;
-      // 保存到持久化存储
-      await _saveLastTopThreeIds(currentTopThreeIds);
-      if (suggestionContext.records.isEmpty) {
-        await StorageService.remove(kMemorySuggestionKey);
-        _safeSetState(() {
-          _memorySuggestion = null;
-          _isSuggestionLoading = false;
-        });
-        return;
-      }
-      // 异步生成记忆建议（不阻塞主界面）
-      unawaited(_generateMemorySuggestion(suggestionContext.records));
-    } else {
-      _safeSetState(() {
-        _memorySuggestion = _sanitizeMemorySuggestion(savedSuggestion);
-        _isSuggestionLoading = false;
-        print('记忆建议未变化，使用持久化数据: $_memorySuggestion');
-      });
-    }
-  }
-
-  ({List<String> ids, List<Map<String, String>> records})
-  _buildMemorySuggestionContext() {
-    final candidates = <Map<String, dynamic>>[];
-
-    for (final card in localMemoryCards) {
-      final sortTs = card.updatedAt > 0 ? card.updatedAt : card.createdAt;
-      candidates.add({
-        'id': 'short:${card.id}',
-        'sortTs': sortTs,
-        'title': _normalizeSuggestionText(card.title),
-        'description': _normalizeSuggestionText(card.description ?? ''),
-        'appName': _normalizeSuggestionText(
-          card.appName ?? context.l10n.memoryShortTermTitle,
-        ),
-      });
-    }
-
-    for (final item in _mem0Snapshot.items) {
-      final memory = _normalizeSuggestionText(item.memory);
-      if (memory.isEmpty) continue;
-      candidates.add({
-        'id': 'cloud:${item.id}',
-        'sortTs': item.displayTime?.millisecondsSinceEpoch ?? 0,
-        'title': _clipSuggestionText(memory, maxLength: 24),
-        'description': memory,
-        'appName': context.l10n.memoryLongTermTitle,
-      });
-    }
-
-    candidates.sort((a, b) {
-      final lhs = (a['sortTs'] as int?) ?? 0;
-      final rhs = (b['sortTs'] as int?) ?? 0;
-      final byTime = rhs.compareTo(lhs);
-      if (byTime != 0) {
-        return byTime;
-      }
-      return (a['id'] as String).compareTo((b['id'] as String));
-    });
-
-    final topCandidates = candidates.take(3).toList();
-    return (
-      ids: topCandidates.map((item) => item['id'] as String).toList(),
-      records: topCandidates
-          .map(
-            (item) => <String, String>{
-              'title': (item['title'] as String?) ?? '',
-              'description': (item['description'] as String?) ?? '',
-              'appName': (item['appName'] as String?) ?? '',
-            },
-          )
-          .toList(),
-    );
-  }
-
-  String _normalizeSuggestionText(String text) {
-    return text.replaceAll(RegExp(r'\s+'), ' ').trim();
-  }
-
-  String? _sanitizeMemorySuggestion(String? rawText) {
-    if (rawText == null) {
-      return null;
-    }
-
-    final normalized = rawText
-        .replaceAll('\r\n', '\n')
-        .replaceAll(RegExp(r'[ \t]+'), ' ')
-        .replaceAll(RegExp(r'\s*\n\s*'), '\n')
-        .trim();
-    if (normalized.isEmpty) {
-      return null;
-    }
-
-    final sanitizedLines = normalized
-        .split('\n')
-        .map(_trimDanglingSuggestionSuffixAscii)
-        .where((line) => line.isNotEmpty)
-        .toList();
-    if (sanitizedLines.isEmpty) {
-      return null;
-    }
-
-    final sanitized = sanitizedLines.join('\n').trim();
-    if (_looksBrokenMemorySuggestionAscii(sanitized)) {
-      return null;
-    }
-    return sanitized;
-  }
-
-  String _trimDanglingSuggestionSuffixAscii(String text) {
-    var result = text.trim();
-    final trailingPatterns = <RegExp>[
-      RegExp(r',\s*(?:a|an|the|and|or|but|to)$', caseSensitive: false),
-      RegExp(r"[-\u2013\u2014]\s*[A-Za-z'\u2019]{1,6}$"),
-      RegExp(r"\b(?:you['\u2019]?v?)$", caseSensitive: false),
-      RegExp(r'[,:;]\s*$'),
-    ];
-
-    var changed = true;
-    while (changed && result.isNotEmpty) {
-      changed = false;
-      for (final pattern in trailingPatterns) {
-        final next = result.replaceFirst(pattern, '').trimRight();
-        if (next != result) {
-          result = next;
-          changed = true;
-        }
-      }
-    }
-    return result.trim();
-  }
-
-  bool _looksBrokenMemorySuggestionAscii(String text) {
-    return RegExp(
-          r"(?:\b(?:a|an|the|and|or|but|to)|\byou['\u2019]?v?)$",
-          caseSensitive: false,
-        ).hasMatch(text) ||
-        RegExp(r'[-\u2013\u2014,:;]$').hasMatch(text);
-  }
-
-  /*
-  String _trimDanglingSuggestionSuffix(String text) {
-    var result = text.trim();
-    final trailingPatterns = <RegExp>[
-      RegExp(r'[,，]\s*(?:a|an|the|and|or|but|to)$', caseSensitive: false),
-      RegExp(r'[-–—]\s*[A-Za-z\'’]{1,6}$'),
-      RegExp(r'\b(?:you[\'’]?v?)$', caseSensitive: false),
-      RegExp(r'[,:;，、]\s*$'),
-    ];
-
-    var changed = true;
-    while (changed && result.isNotEmpty) {
-      changed = false;
-      for (final pattern in trailingPatterns) {
-        final next = result.replaceFirst(pattern, '').trimRight();
-        if (next != result) {
-          result = next;
-          changed = true;
-        }
-      }
-    }
-    return result.trim();
-  }
-
-  bool _looksBrokenMemorySuggestion(String text) {
-    return RegExp(
-          r'(?:\b(?:a|an|the|and|or|but|to)|\byou[\'’]?v?)$',
-          caseSensitive: false,
-        ).hasMatch(text) ||
-        RegExp(r'[-–—,:;，、]$').hasMatch(text);
-  }
-
-  */
-
-  String _trimDanglingSuggestionSuffix(String text) =>
-      _trimDanglingSuggestionSuffixAscii(text);
-
-  bool _looksBrokenMemorySuggestion(String text) =>
-      _looksBrokenMemorySuggestionAscii(text);
-
-  String _clipSuggestionText(String text, {int maxLength = 24}) {
-    if (text.length <= maxLength) {
-      return text;
-    }
-    return '${text.substring(0, maxLength)}...';
-  }
-
-  /// 从持久化存储加载上次的前三条记录ID
-  Future<void> _loadLastTopThreeIds() async {
-    try {
-      final savedIds = StorageService.getJson<List<dynamic>>(
-        kMemorySuggestionTopThreeIdsKey,
-      );
-      if (savedIds != null && savedIds.isNotEmpty) {
-        _lastTopThreeIds = savedIds
-            .map((id) => id.toString().trim())
-            .where((id) => id.isNotEmpty)
-            .toList();
-        print('加载持久化的前三条ID: $_lastTopThreeIds');
-      }
-    } catch (e) {
-      print('加载前三条记录ID失败: $e');
-    }
-  }
-
-  /// 保存前三条记录ID到持久化存储
-  Future<void> _saveLastTopThreeIds(List<String> ids) async {
-    try {
-      await StorageService.setJson(kMemorySuggestionTopThreeIdsKey, ids);
-      print('保存前三条ID到持久化存储: $ids');
-    } catch (e) {
-      print('保存前三条记录ID失败: $e');
-    }
-  }
-
-  /// 检查前三条记录是否变化
-  bool _hasTopThreeChanged(List<String> currentTopThreeIds) {
-    // 如果是第一次加载（_lastTopThreeIds为空），返回true
-    if (_lastTopThreeIds.isEmpty) {
-      return true;
-    }
-
-    // 如果数量不同，说明有变化
-    if (currentTopThreeIds.length != _lastTopThreeIds.length) {
-      return true;
-    }
-
-    // 逐个比较ID，如果有任何不同则返回true
-    for (int i = 0; i < currentTopThreeIds.length; i++) {
-      if (currentTopThreeIds[i] != _lastTopThreeIds[i]) {
-        return true;
-      }
-    }
-
-    // 完全相同，无需更新
-    return false;
-  }
-
-  /// 使用 LLM 生成记忆建议
-  Future<void> _generateMemorySuggestion(
-    List<Map<String, String>> topRecords,
-  ) async {
-    if (topRecords.isEmpty) {
-      _safeSetState(() {
-        _isSuggestionLoading = false;
-      });
-      return;
-    }
-    _safeSetState(() {
-      _isSuggestionLoading = true;
-    });
-
-    try {
-      final response = await AssistsMessageService.generateMemoryGreeting(
-        records: topRecords,
-        model: 'scene.compactor.context.chat',
-      );
-
-      if (response != null && response.isNotEmpty && mounted) {
-        final sanitized = _sanitizeMemorySuggestion(response);
-        _safeSetState(() {
-          _memorySuggestion = sanitized;
-          if (sanitized != null) {
-            StorageService.setString(kMemorySuggestionKey, sanitized);
-          } else {
-            StorageService.remove(kMemorySuggestionKey);
-          }
-          _isSuggestionLoading = false;
-        });
-      } else {
-        _safeSetState(() {
-          _isSuggestionLoading = false;
-        });
-      }
-    } catch (e) {
-      print('生成记忆建议失败: $e');
-      _safeSetState(() {
-        _isSuggestionLoading = false;
-      });
-    }
   }
 
   Future<void> _loadShortMemories() async {
@@ -792,77 +413,19 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
     );
   }
 
-  /// 构建Shimmer加载占位符
-  Widget _buildShimmerPlaceholder({
-    required double width,
-    required double height,
-    BorderRadius? borderRadius,
-  }) {
-    final palette = context.omniPalette;
-    return AnimatedBuilder(
-      animation: _shimmerController,
-      builder: (context, child) {
-        return Container(
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            borderRadius: borderRadius ?? BorderRadius.circular(4),
-            color: Color.lerp(
-              palette.surfaceSecondary,
-              palette.surfaceElevated,
-              _shimmerController.value,
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildMemorySuggestion() {
-    final palette = context.omniPalette;
-    // 默认文案
-    final defaultText = context.l10n.memoryGreeting;
-    // 使用 LLM 生成的建议或默认文案
-    final suggestionText = defaultText;
-
+  Widget _buildMemoryGreeting() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_isSuggestionLoading)
-              // 背景骨架屏
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 2),
-                  _buildShimmerPlaceholder(
-                    width: 150,
-                    height: 20,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  SizedBox(height: 4),
-                  _buildShimmerPlaceholder(
-                    width: 250,
-                    height: 20,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  SizedBox(height: 2),
-                ],
-              )
-            else
-              Text(
-                suggestionText,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  height: 1.5,
-                  color: palette.textPrimary,
-                ),
-              ),
-          ],
+        child: Text(
+          context.l10n.memoryGreeting,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            height: 1.5,
+            color: context.omniPalette.textPrimary,
+          ),
         ),
       ),
     );
@@ -1056,7 +619,7 @@ class MemoryCenterPageState extends State<MemoryCenterPage>
             child: Column(
               children: [
                 const SizedBox(height: 12),
-                _buildMemorySuggestion(),
+                _buildMemoryGreeting(),
                 const SizedBox(height: 12),
                 _buildMemoryTabSwitcher(),
                 const SizedBox(height: 12),

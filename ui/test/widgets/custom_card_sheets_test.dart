@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
+import 'package:ui/chat/cards/agent_tool_transcript.dart';
 import 'package:ui/services/agent_avatar_service.dart';
 import 'package:ui/theme/app_theme.dart';
 import 'package:ui/utils/ui.dart';

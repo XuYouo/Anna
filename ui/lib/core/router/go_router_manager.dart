@@ -1,21 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show MaterialPage;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:ui/features/home/pages/main_navigation_page.dart';
+import 'package:ui/widgets/navigation/open_container.dart';
+import 'package:ui/widgets/navigation/page_route.dart';
 
 import 'conversation_route_target.dart';
-import 'go_router_config.dart' if (dart.library.js_interop) 'web_router_config.dart';
-
-import 'package:flutter/foundation.dart';
-
 import 'logging_observer.dart';
-
-import 'package:ui/services/method_channel_service.dart';
-import 'package:ui/widgets/navigation/page_route.dart';
-import 'package:ui/widgets/navigation/open_container.dart';
 
 class RouteOptions {
   final bool noAnim;
@@ -166,12 +159,11 @@ class GoRouterManager {
     return parsed.data;
   }
 
-  static GoRouter createRouter(WidgetRef ref) {
-    MethodChannelService.initialize();
-
-    final wrappedRoutes = AppRouterConfig.getAllRoutes()
-        .map(_wrapRoute)
-        .toList();
+  static GoRouter createRouter({
+    required List<GoRoute> routes,
+    required Widget home,
+  }) {
+    final wrappedRoutes = routes.map(_wrapRoute).toList();
 
     print('initialLocation: $_initialRoute');
 
@@ -184,9 +176,7 @@ class GoRouterManager {
           path: '/',
           pageBuilder: (context, state) {
             final parsed = _parseExtra(state.extra);
-            final child = _isSubEngine
-                ? const SizedBox.shrink()
-                : const MainNavigationPage();
+            final child = _isSubEngine ? const SizedBox.shrink() : home;
             return buildPage(
               key: state.pageKey,
               child: child,

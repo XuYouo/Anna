@@ -192,10 +192,20 @@ test('release --skip-build stages only a matching APK/ZIP pair and retains the l
   assert(valid.includes('asset=Anna-ref-v9-standard.apk sha256='));
   assert(readFileSync(f.zip + '.sha256', 'utf8').includes(metadata.sha256));
   assert.throws(() => stage({ GITHUB_REPOSITORY: 'example/other' }), /does not match the APK/);
+  assert.equal(readFileSync(manifest, 'utf8'), valid);
+
+  // Successful stages can straddle a second. Each failed stage must preserve
+  // the most recent successful manifest, including its exact timestamp.
   stage({ WEBCHAT_BUNDLE_URL: 'https://example.org/mirror.zip' });
+  const latest = readFileSync(manifest, 'utf8');
+  const timestamp = /^built_at_utc=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m;
+  assert.match(valid, timestamp);
+  assert.match(latest, timestamp);
+  assert.equal(latest.replace(timestamp, ''), valid.replace(timestamp, ''));
   write(f.zip, 'different archive');
   assert.throws(() => stage(), /does not match the APK/);
+  assert.equal(readFileSync(manifest, 'utf8'), latest);
   rmSync(f.zip);
   assert.throws(() => stage(), /Expected the staged APK and webchat.zip together/);
-  assert.equal(readFileSync(manifest, 'utf8'), valid);
+  assert.equal(readFileSync(manifest, 'utf8'), latest);
 });

@@ -10,7 +10,7 @@ import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/providers/agent_catalog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 
 import 'local_sse_provider.dart';
 

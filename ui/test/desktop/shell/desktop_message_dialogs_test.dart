@@ -10,11 +10,11 @@ import 'package:ui/desktop/shell/desktop_settings_page.dart';
 
 import 'fake_desktop_runtime.dart';
 
-import 'package:ui/desktop/shell/desktop_message_item.dart';
+import 'package:ui/desktop/shell/desktop_approval_card.dart';
 import 'package:ui/desktop/desktop_theme.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_group_message.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/timeline/agent_run_group_message.dart';
+import 'package:ui/chat/widgets/chat_empty_greeting.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/widgets/omnibot_markdown_body.dart';
 import 'package:ui/widgets/omni_glass.dart';
@@ -61,7 +61,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: scrollController,
-              onBeforeTaskExecute: () async {},
               useAcpPresentation: true,
             ),
           ),
@@ -109,7 +108,6 @@ void main() {
             child: ChatMessageList(
               messages: messages,
               scrollController: scrollController,
-              onBeforeTaskExecute: () async {},
               useAcpPresentation: true,
             ),
           ),
@@ -186,7 +184,6 @@ void main() {
           ChatMessageList(
             messages: const <ChatMessageModel>[],
             scrollController: ScrollController(),
-            onBeforeTaskExecute: () async {},
             emptyGreetingAgentName: 'Codex',
             emptyGreetingQuickPrompts: const <HomeQuickPrompt>[prompt],
             onQuickPromptSelected: (value) => tapped = value,

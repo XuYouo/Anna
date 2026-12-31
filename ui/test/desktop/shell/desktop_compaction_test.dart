@@ -3,10 +3,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/chat/widgets/desktop_tool_call_group.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/card_widget_factory.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
+import 'package:ui/chat/timeline/desktop_tool_call_group.dart';
+import 'package:ui/chat/cards/card_widget_factory.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/chat_message_model.dart';
@@ -248,7 +248,6 @@ void main() {
           ChatMessageList(
             messages: runtime.messages.toList(),
             scrollController: scroll,
-            onBeforeTaskExecute: () async {},
             useAcpPresentation: true,
             activeAgentTurnIds: const {'turn'},
           ),

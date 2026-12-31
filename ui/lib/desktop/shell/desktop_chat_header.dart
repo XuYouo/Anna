@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/widgets/chat_app_bar_action.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/flclash/popup.dart';
 import 'package:ui/widgets/glass_popup.dart';

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:ui/features/home/pages/authorize/widgets/permission_section.dart';
+import 'package:ui/widgets/permissions/permission_section.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/common_app_bar.dart';
@@ -7,7 +7,7 @@ import 'package:ui/widgets/omni_adaptive_layout.dart';
 
 import '../../../../services/device_service.dart';
 import '../../../../services/permission_service.dart';
-import 'authorize_page_args.dart';
+import 'package:ui/models/authorize_page_args.dart';
 
 class AuthorizePage extends StatefulWidget {
   final AuthorizePageArgs? args;

@@ -12,6 +12,8 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       return;
     }
     if (!mounted || target == null || target.trim().isEmpty) return;
+    await controller.ensureHistoryLoaded(id);
+    if (!mounted) return;
     final conversation = controller.recordById(id);
     if (conversation == null || conversation.cwd == target) return;
     final fresh =
@@ -46,8 +48,11 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       projects: controller.projects,
       busyIds: controller.busyConversationIds,
       transcript: controller.findTranscript,
+      storedTranscript: controller.findStoredTranscript,
     );
     if (!mounted || target == null) return;
+    await controller.ensureHistoryLoaded(target);
+    if (!mounted) return;
     final source = controller.recordById(target);
     if (source == null) return;
     final value = DesktopHandoff.compose(
@@ -180,6 +185,8 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     if (id == null) {
       return controller.selectModelForChat(preset, model);
     }
+    await controller.ensureHistoryLoaded(id);
+    if (!mounted) return false;
     final previous = controller.recordById(id);
     if (previous == null) return false;
     if (previous.presetId != preset.id &&

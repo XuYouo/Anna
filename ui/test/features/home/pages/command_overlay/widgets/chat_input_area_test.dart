@@ -9,9 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 import 'package:ui/widgets/glass_popup.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
 import 'package:ui/widgets/provider_vendor_icon.dart';
 import 'package:ui/services/model_brand.dart';
 

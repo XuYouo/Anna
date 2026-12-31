@@ -17,16 +17,17 @@ import 'package:ui/desktop/schedule/desktop_schedule.dart';
 import 'package:ui/desktop/conversations/thread_context.dart';
 import 'package:ui/desktop/providers/desktop_provider.dart';
 import 'package:ui/desktop/providers/agent_catalog.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart'
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart'
     show ChatQueuedPrompt;
 import 'package:ui/desktop/dispatch/dispatch_dialog.dart';
 import 'package:ui/desktop/runtime/desktop_runtime.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
+import 'package:ui/chat/messages/observable_chat_message_list.dart';
 import 'package:ui/models/chat_message_model.dart';
 
 part 'providers/provider_controller.dart';
 part 'providers/catalog_controller.dart';
 part 'conversations/thread_controller.dart';
+part 'conversations/history.dart';
 part 'conversations/context_delivery.dart';
 part 'conversations/native_threads.dart';
 part 'conversations/thread_title.dart';
@@ -296,6 +297,10 @@ class DesktopWorkbenchController extends ChangeNotifier {
   final Map<String, List<ChatMessageModel>> _cachedHistory =
       <String, List<ChatMessageModel>>{};
 
+  final _unloadedHistory = <String>{};
+  final _historyReads = <String, Future<void>>{};
+  final _recentHistory = <String>{};
+
   final Map<String, bool> _lastBusy = <String, bool>{};
   final Map<String, ObservableChatMessageList> _listenedMessageLists =
       <String, ObservableChatMessageList>{};
@@ -404,15 +409,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     }
     _newChatPermission = _effectiveDefaultPermission(defaultPresetId);
 
-    await Future.wait<void>(<Future<void>>[
-      for (final conversation in _conversations)
-        () async {
-          final cached = await store.loadMessages(conversation.id);
-          if (cached.isNotEmpty) _cachedHistory[conversation.id] = cached;
-          await _loadNativeHistory(conversation.id);
-        }(),
-    ]);
-
+    _unloadedHistory.addAll(_conversations.map((record) => record.id));
     String? restored = prefs.selectedConversationId;
     if (restored != null &&
         _conversations.every((c) => c.id != restored || c.archived)) {
@@ -426,6 +423,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
     } else {
       _selectedConversationId ??= restored ?? _firstNonArchivedId();
     }
+    final selectedId = _selectedConversationId;
+    if (selectedId != null) await _loadDisplayedHistory(selectedId, notify: false);
+    if (_disposed) return;
     _initialized = true;
     if (!savedExistsInPresets) _persistPreferences();
     _restoreSchedules();
@@ -489,6 +489,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
     // Final synchronous kickoff of draft/meta and non-empty history writes.
     // _safeStoreWrite continues to drain its FIFO chain after dispose.
     _flushPersistenceSyncKickoff(forceHistory: true);
+    for (final id in _nativeHistory.keys.toList()) {
+      _clearNativeHistory(id);
+    }
 
     if (_ownsPhoneBridge) phoneBridge.dispose();
     if (_ownsRuntime) {
@@ -1116,12 +1119,9 @@ class DesktopWorkbenchController extends ChangeNotifier {
       _dirtyHistorySince.remove(record.id);
       _lastSavedHistoryRevision.remove(record.id);
       await closeSession(record.id);
-      await _safeStoreWrite(() => store.clearMessages(record.id));
+      await _discardHistory(record.id);
       _drafts.remove(record.id);
       _draftAttachments.remove(record.id);
-      _cachedHistory.remove(record.id);
-      _clearNativeHistory(record.id);
-      _lastSavedHistoryRevision.remove(record.id);
     }
     _projects = _projects.where((p) => p.cwd != cwd).toList();
     if (_newChatCwd == cwd) {
@@ -1279,6 +1279,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     if (record == null) return;
     _leaveNewChat();
     _selectedConversationId = id;
+    _preloadDisplayedHistory(id);
     _attentionIds.remove(id);
     _persistPreferences();
     notifyListeners();
@@ -1313,6 +1314,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _persistConversations();
     if (archived && _selectedConversationId == id) {
       _selectedConversationId = _fallbackConversationAfterRemoval(id);
+      _preloadDisplayedHistory(_selectedConversationId);
       _persistPreferences();
     }
     notifyListeners();
@@ -1332,11 +1334,8 @@ class DesktopWorkbenchController extends ChangeNotifier {
     _conversations = _conversations.where((c) => c.id != id).toList();
     _drafts.remove(id);
     _draftAttachments.remove(id);
-    _cachedHistory.remove(id);
-    _clearNativeHistory(id);
-    _lastSavedHistoryRevision.remove(id);
     _attentionIds.remove(id);
-    await _safeStoreWrite(() => store.clearMessages(id));
+    await _discardHistory(id);
     _persistConversations();
     _persistDrafts();
     if (_selectedConversationId == id) {
@@ -1347,6 +1346,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
               !parent.archived
           ? parent.id
           : _fallbackConversationAfterRemoval(id);
+      _preloadDisplayedHistory(_selectedConversationId);
       _persistPreferences();
     }
     notifyListeners();
@@ -1396,6 +1396,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
     if (_selectedConversationId != null &&
         recordById(_selectedConversationId) == null) {
       _selectedConversationId = _fallbackConversationAfterRemoval('');
+      _preloadDisplayedHistory(_selectedConversationId);
     }
     _persistPreferences();
   }
@@ -1462,13 +1463,12 @@ class DesktopWorkbenchController extends ChangeNotifier {
     notifyListeners();
     try {
       if (!record.projectless) ensureProject(record.cwd);
+      if (resumeSessionId && _unloadedHistory.contains(conversationId)) {
+        await ensureHistoryLoaded(conversationId);
+        if (!currentRequest()) return null;
+      }
       if (!resumeSessionId) {
-        _cachedHistory.remove(conversationId);
-        _clearNativeHistory(conversationId);
-        _dirtyHistoryIds.remove(conversationId);
-        _dirtyHistorySince.remove(conversationId);
-        _lastSavedHistoryRevision.remove(conversationId);
-        await _safeStoreWrite(() => store.clearMessages(conversationId));
+        await _discardHistory(conversationId);
         if (!currentRequest()) return null;
         _updateRecord(
           conversationId,
@@ -1547,7 +1547,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
             : (name, args) => runAgentTool(conversationId, name, args),
         initialMessages: resumeSessionId && cachedSeed.isEmpty
             ? null
-            : List<ChatMessageModel>.unmodifiable(cachedSeed),
+            : cachedSeed,
       );
       if (!currentRequest()) return null;
       final session = runtime.lookup(conversationId);
@@ -1699,8 +1699,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
     bool delegatedLaunch = false,
   }) async {
     final id = conversationId;
+    if (_unloadedHistory.contains(id) && DesktopHandoff.compactFocus(text.trim()) != null) {
+      await ensureHistoryLoaded(id);
+    }
     final record = recordById(id);
-    if (record == null ||
+    if (_disposed || record == null ||
         (record.thread.linked &&
             !delegatedLaunch &&
             queuedId?.startsWith('delegated-') != true) ||
@@ -1765,6 +1768,11 @@ class DesktopWorkbenchController extends ChangeNotifier {
       }
       if (opened == null || !opened.isReady || openErrors[id] != null) {
         throw StateError(openErrors[id] ?? opened?.error ?? 'Agent 会话尚未就绪');
+      }
+      final parent = _liveSideParent(record.thread);
+      if (parent != null && !record.thread.sideDelivered && _unloadedHistory.contains(parent.id)) {
+        await ensureHistoryLoaded(parent.id);
+        if (_disposed || recordById(id) == null) return false;
       }
       if (RegExp(r'^/[^\s/]+/\S+').hasMatch(cleanText) &&
           recordById(id)!.thread.pendingContext.isNotEmpty) {
@@ -2075,6 +2083,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
       await drainBackgroundWrites();
     } finally {
       _closing.remove(id);
+      _trimHistory();
       _changed();
     }
   }
@@ -2429,27 +2438,28 @@ class DesktopWorkbenchController extends ChangeNotifier {
   bool hasPendingPermission(String conversationId) =>
       runtime.lookup(conversationId)?.permission != null;
 
-  List<ChatMessageModel> messagesFor(String conversationId) {
-    final session = runtime.lookup(conversationId);
-    if (session != null && session.messages.isNotEmpty) {
-      return List<ChatMessageModel>.unmodifiable(session.messages.toList());
-    }
-    // Cached local snapshot bridges pre-open display and agents that only
-    // support session/resume (no history replay) after a cold restart.
+  /// Pass the live list only to the shared timeline. Its row listeners keep
+  /// streaming text current without a new snapshot or workbench rebuild.
+  List<ChatMessageModel> timelineMessagesFor(String conversationId) {
+    final live = runtime.lookup(conversationId)?.messages;
+    if (live != null && live.isNotEmpty) return live;
     return cachedMessagesFor(conversationId);
   }
 
-  List<ChatMessageModel> cachedMessagesFor(String conversationId) {
-    return List<ChatMessageModel>.unmodifiable(
-      _cachedHistory[conversationId] ?? const <ChatMessageModel>[],
-    );
+  /// Stable capture for handoff, tools and async operations.
+  List<ChatMessageModel> messagesFor(String conversationId) {
+    final source = timelineMessagesFor(conversationId);
+    return source is ObservableChatMessageList
+        ? List<ChatMessageModel>.unmodifiable(source)
+        : source;
   }
 
-  bool isUsingCachedHistory(String conversationId) {
-    final session = runtime.lookup(conversationId);
-    final liveCount = session?.messages.length ?? 0;
-    return liveCount == 0 && cachedMessagesFor(conversationId).isNotEmpty;
-  }
+  List<ChatMessageModel> cachedMessagesFor(String conversationId) =>
+      _cachedHistory[conversationId] ?? const <ChatMessageModel>[];
+
+  bool isUsingCachedHistory(String conversationId) =>
+      (runtime.lookup(conversationId)?.messages.isEmpty ?? true) &&
+      cachedMessagesFor(conversationId).isNotEmpty;
 
   Set<String> get busyConversationIds {
     final ids = <String>{};
@@ -2572,125 +2582,6 @@ class DesktopWorkbenchController extends ChangeNotifier {
 
     if (metaChanged) _persistConversations();
     if (notify && !_disposed) notifyListeners();
-  }
-
-  void _attachMessageList(
-    String conversationId,
-    ObservableChatMessageList list,
-  ) {
-    if (identical(_listenedMessageLists[conversationId], list)) return;
-    _detachMessageList(conversationId);
-    void listener() => _onSessionListChanged(conversationId);
-    _listenedMessageLists[conversationId] = list;
-    _listenedMessageCallbacks[conversationId] = listener;
-    list.addListener(listener);
-  }
-
-  void _detachMessageList(String conversationId) {
-    final list = _listenedMessageLists.remove(conversationId);
-    final callback = _listenedMessageCallbacks.remove(conversationId);
-    if (list != null && callback != null) {
-      list.removeListener(callback);
-    }
-  }
-
-  void _onSessionListChanged(String conversationId) {
-    if (_disposed) return;
-    final session = runtime.lookup(conversationId);
-    if (session != null) {
-      _dirtyHistoryIds.add(conversationId);
-      _dirtyHistorySince.putIfAbsent(conversationId, DateTime.now);
-      _ensureHistoryTimer();
-    }
-    // Stream updates rebuild the UI immediately without touching disk per token.
-    notifyListeners();
-  }
-
-  void _ensureHistoryTimer([Duration? overrideDelay]) {
-    if (_historySaveTimer != null || _dirtyHistoryIds.isEmpty || _disposed) {
-      return;
-    }
-    _historySaveTimer = Timer(
-      overrideDelay ?? historyQuietDebounce,
-      _onHistoryTimerFired,
-    );
-  }
-
-  void _onHistoryTimerFired() {
-    _historySaveTimer = null;
-    if (_disposed) return;
-    final now = DateTime.now();
-    final dueIds = <String>[];
-    Duration? nextDelay;
-
-    for (final id in _dirtyHistoryIds.toList(growable: false)) {
-      final session = runtime.lookup(id);
-      final since = _dirtyHistorySince[id] ?? now;
-      final busyStreaming = session?.busy == true;
-      final age = now.difference(since);
-      final maxAgeExceeded = age >= historyMaxStreamingInterval;
-      if (!busyStreaming || maxAgeExceeded) {
-        dueIds.add(id);
-      } else {
-        final remaining = historyMaxStreamingInterval - age;
-        final candidate = remaining < historyQuietDebounce
-            ? (remaining.isNegative ? Duration.zero : remaining)
-            : historyQuietDebounce;
-        if (nextDelay == null || candidate < nextDelay) nextDelay = candidate;
-      }
-    }
-
-    for (final id in dueIds) {
-      _dirtyHistoryIds.remove(id);
-      _dirtyHistorySince.remove(id);
-      _persistConversationHistoryIfChanged(id);
-    }
-
-    if (_dirtyHistoryIds.isNotEmpty) {
-      _ensureHistoryTimer(nextDelay ?? historyQuietDebounce);
-    }
-  }
-
-  void _persistConversationHistoryIfChanged(
-    String conversationId, {
-    bool force = false,
-  }) {
-    if (recordById(conversationId) == null) return;
-    final live = runtime.lookup(conversationId);
-    if (live == null) return;
-    _saveNativeHistory(conversationId);
-    final snapshot = live.messages.toList();
-    final previousCached = _cachedHistory[conversationId];
-
-    if (snapshot.isEmpty && (previousCached?.isNotEmpty ?? false)) {
-      // Never overwrite a good local snapshot with transient empty replay.
-      return;
-    }
-    if (snapshot.isEmpty) return;
-
-    final revision = live.messages.lastMutationRevision;
-    if (!force && _lastSavedHistoryRevision[conversationId] == revision) {
-      return;
-    }
-    _lastSavedHistoryRevision[conversationId] = revision;
-    _cachedHistory[conversationId] = snapshot;
-    unawaited(
-      _safeStoreWrite(
-        () => store.saveMessages(conversationId, snapshot, allowEmpty: false),
-      ),
-    );
-  }
-
-  Future<void> _saveHistorySnapshotNow(
-    String conversationId,
-    List<ChatMessageModel> messages,
-  ) async {
-    _saveNativeHistory(conversationId, freeze: true);
-    if (messages.isNotEmpty) {
-      _cachedHistory[conversationId] = List<ChatMessageModel>.of(messages);
-    }
-    await drainBackgroundWrites();
-    await store.saveMessages(conversationId, messages, allowEmpty: false);
   }
 
   static String _cleanErrorMessage(Object error) {

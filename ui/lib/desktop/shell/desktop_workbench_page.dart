@@ -25,7 +25,7 @@ import 'package:ui/desktop/shell/desktop_chat_header.dart';
 import 'package:ui/desktop/shell/desktop_chat_link.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/shell/desktop_dialogs.dart';
-import 'package:ui/desktop/shell/desktop_message_item.dart';
+import 'package:ui/desktop/shell/desktop_approval_card.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
@@ -36,12 +36,13 @@ import 'package:ui/desktop/workspace/workspace_review_view.dart';
 import 'package:ui/desktop/workspace/workspace_git.dart'
     show WorkspaceTurnReviews;
 import 'package:ui/widgets/navigation/page_route.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_tablet_layout.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/desktop_compaction_status.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart';
+import 'package:ui/chat/layout/chat_pane_layout.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/layout/chat_tablet_layout.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
+import 'package:ui/chat/widgets/chat_app_bar_action.dart';
+import 'package:ui/chat/cards/desktop_compaction_status.dart';
+import 'package:ui/chat/cards/agent_tool_summary_card.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_tool_call_parser.dart';
 import 'package:ui/services/app_background_service.dart';
@@ -834,6 +835,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       busyIds: controller.busyConversationIds,
       attentionIds: controller.attentionIds,
       transcript: controller.findTranscript,
+      storedTranscript: controller.findStoredTranscript,
       quickActions: [
         DesktopQuickSearchAction(
           id: 'new-chat',
@@ -1352,7 +1354,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
     final composerFontSize = (controller.chatFontSize - 1).clamp(11.0, 21.0);
     final messages = record == null
         ? const <ChatMessageModel>[]
-        : controller.messagesFor(record.id);
+        : controller.timelineMessagesFor(record.id);
     final pending = record == null
         ? null
         : controller.pendingPromptFor(record.id);
@@ -1474,14 +1476,13 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               onFreshStart: controller.launcherMissing(record)
                   ? null
                   : () => unawaited(_recoverConversation(record)),
-              carryHistory: controller.messagesFor(record.id).isNotEmpty,
+              carryHistory: messages.isNotEmpty,
             ),
           Expanded(
             child: ChatMessageList(
               key: ValueKey('message-list-${record?.id ?? 'home'}'),
               messages: visibleMessages,
               scrollController: side ? _sideScroll : _messageScrollController,
-              onBeforeTaskExecute: () async {},
               onCancelTask: record == null
                   ? null
                   : (_) => unawaited(controller.cancel(record.id)),
@@ -1577,7 +1578,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               appearanceConfig: appearanceConfig,
               activeAgentTurnIds: activeTurns,
               activeAcpAgentId: record?.presetId ?? controller.defaultPresetId,
-              showEmptyGreeting: homeGreeting.greetingEnabled,
+              showEmptyGreeting: homeGreeting.greetingEnabled &&
+                  (record == null || !controller.isLoadingHistory(record.id)),
               emptyGreetingQuickPrompts: homeGreeting.quickPrompts,
               emptyGreetingPinnedQuickPromptIds:
                   homeGreeting.pinnedQuickPromptIds,
@@ -1812,6 +1814,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   Future<void> _recoverConversation(DesktopConversationRecord source) async {
+    await controller.ensureHistoryLoaded(source.id);
+    if (!mounted || controller.recordById(source.id) != source) return;
     final history = controller.messagesFor(source.id);
     if (history.isNotEmpty) {
       final preview = DesktopHandoff.compose(

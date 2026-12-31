@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/shell/desktop_composer.dart';
 import 'package:ui/desktop/desktop_theme.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_composer_surface.dart';
+import 'package:ui/chat/composer/chat_composer_surface.dart';
 import 'package:ui/widgets/flclash/liquid_glass.dart';
 
 void main() {

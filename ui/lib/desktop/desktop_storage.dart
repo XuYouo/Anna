@@ -1,5 +1,6 @@
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ui/desktop/workspace/workspace_git.dart';
@@ -8,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:ui/desktop/desktop_identity.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/models/chat_message_model.dart';
+
+part 'conversations/history_store.dart';
 
 abstract interface class DesktopKeyValueBackend {
   String? read(String key);
@@ -95,22 +98,6 @@ class FileDesktopKeyValueBackend implements DesktopKeyValueBackend {
   }
 }
 
-abstract interface class ConversationHistoryStore {
-  Future<List<ChatMessageModel>> read(String conversationId);
-
-  Future<void> writeSnapshot(
-    String conversationId,
-    List<ChatMessageModel> newestFirstMessages, {
-    bool allowEmpty = false,
-  });
-
-  Future<void> delete(String conversationId);
-
-  Future<bool> hasHistory(String conversationId);
-
-  Future<void> flushPendingWrites();
-}
-
 class MemoryDesktopKeyValueBackend implements DesktopKeyValueBackend {
   final Map<String, String> values;
   final InMemoryConversationHistoryStore memoryHistoryStore =
@@ -130,307 +117,6 @@ class MemoryDesktopKeyValueBackend implements DesktopKeyValueBackend {
   @override
   Future<void> remove(String key) async {
     values.remove(key);
-  }
-}
-
-/// Pure in-memory per-conversation history store with zero file/plugin IO.
-///
-/// Owned by [MemoryDesktopKeyValueBackend] so multiple [DesktopLocalStore]
-/// wrappers over the same backend share history, while distinct backends stay
-/// isolated. All operations complete as microtasks and never touch disk or
-/// path_provider (safe under WidgetTester fakeAsync).
-class InMemoryConversationHistoryStore implements ConversationHistoryStore {
-  final _turnFiles = <(String, String), WorkspaceTurnChanges>{};
-
-  final Map<String, List<ChatMessageModel>> _snapshots =
-      <String, List<ChatMessageModel>>{};
-
-  @override
-  Future<List<ChatMessageModel>> read(String conversationId) {
-    final value = _snapshots[conversationId];
-    if (value == null || value.isEmpty) {
-      return Future<List<ChatMessageModel>>.value(const <ChatMessageModel>[]);
-    }
-    return Future<List<ChatMessageModel>>.value(
-      List<ChatMessageModel>.unmodifiable(value),
-    );
-  }
-
-  @override
-  Future<void> writeSnapshot(
-    String conversationId,
-    List<ChatMessageModel> newestFirstMessages, {
-    bool allowEmpty = false,
-  }) {
-    if (newestFirstMessages.isEmpty && !allowEmpty) {
-      return Future<void>.value();
-    }
-    _snapshots[conversationId] = List<ChatMessageModel>.unmodifiable(
-      List<ChatMessageModel>.of(newestFirstMessages),
-    );
-    return Future<void>.value();
-  }
-
-  @override
-  Future<void> delete(String conversationId) {
-    _snapshots.remove(conversationId);
-    _turnFiles.removeWhere((key, _) => key.$1 == conversationId);
-    return Future<void>.value();
-  }
-
-  @override
-  Future<bool> hasHistory(String conversationId) =>
-      Future<bool>.value(_snapshots[conversationId]?.isNotEmpty ?? false);
-
-  @override
-  Future<void> flushPendingWrites() => Future<void>.value();
-}
-
-/// Per-conversation full-history file store.
-///
-/// Each conversation owns a dedicated JSON file under [explicitDirectoryPath]
-/// (or Application Support when null), written atomically via temp-file +
-/// rename with a `.bak` copy. Both writeSnapshot and delete are serialized in
-/// call order on per-conversation queues and keep full message lists without
-/// count or character truncation.
-class ConversationHistoryFileStore implements ConversationHistoryStore {
-  final String? explicitDirectoryPath;
-  final Future<void> Function(String conversationId, int writeIndex)?
-  writeHookForTest;
-
-  Future<String>? _resolvedDirFuture;
-  final Map<String, Future<void>> _writeTails = <String, Future<void>>{};
-  int _writeCounter = 0;
-  int _tmpCounter = 0;
-
-  static const int schemaVersion = 1;
-
-  ConversationHistoryFileStore(
-    this.explicitDirectoryPath, {
-    this.writeHookForTest,
-  });
-
-  static Future<ConversationHistoryFileStore> openDefault({
-    String? overrideDirectory,
-    Future<void> Function(String conversationId, int writeIndex)?
-    writeHookForTest,
-  }) async {
-    final store = ConversationHistoryFileStore(
-      overrideDirectory,
-      writeHookForTest: writeHookForTest,
-    );
-    await store._directoryPath();
-    return store;
-  }
-
-  static Future<String> defaultDirectoryPath() async {
-    final override = Platform.environment['OMNI_DESKTOP_HISTORY_DIR'];
-    if (override != null && override.trim().isNotEmpty) return override.trim();
-    // Isolate tests so parallel suites never write into the real user profile.
-    if (Platform.environment['FLUTTER_TEST'] == 'true') {
-      return '${Directory.systemTemp.path}/omni_desktop_test_history_$pid';
-    }
-    try {
-      final support = await getApplicationSupportDirectory();
-      return '${support.path}/desktop_conversation_history';
-    } catch (_) {
-      final home = Platform.environment['HOME'] ?? Directory.current.path;
-      return Platform.isMacOS
-          ? '$home/$desktopSupportPath/desktop_conversation_history'
-          : '$home/.local/share/anna/desktop_conversation_history';
-    }
-  }
-
-  Future<String> _directoryPath() {
-    final explicit = explicitDirectoryPath?.trim();
-    if (explicit != null && explicit.isNotEmpty) {
-      return Future<String>.value(explicit);
-    }
-    return _resolvedDirFuture ??= defaultDirectoryPath();
-  }
-
-  String _safeFileToken(String conversationId) =>
-      base64Url.encode(utf8.encode(conversationId)).replaceAll('=', '');
-
-  Future<File> _mainFile(String conversationId) async {
-    final dir = await _directoryPath();
-    return File('$dir/${_safeFileToken(conversationId)}.json');
-  }
-
-  Future<Directory> _turnDirectory(String id) async =>
-      Directory('${await _directoryPath()}/${_safeFileToken(id)}.turns');
-
-  Future<File> _turnFile(String id, String messageId) async => File(
-    '${(await _turnDirectory(id)).path}/${sha256.convert(utf8.encode(messageId))}.json',
-  );
-
-  Future<File> _backupFile(String conversationId) async {
-    final main = await _mainFile(conversationId);
-    return File('${main.path}.bak');
-  }
-
-  @override
-  Future<List<ChatMessageModel>> read(String conversationId) async {
-    try {
-      final main = await _mainFile(conversationId);
-      if (main.existsSync()) {
-        final parsed = _decodeEnvelope(await main.readAsString());
-        if (parsed != null) return List<ChatMessageModel>.unmodifiable(parsed);
-      }
-      final backup = await _backupFile(conversationId);
-      if (backup.existsSync()) {
-        final parsed = _decodeEnvelope(await backup.readAsString());
-        if (parsed != null) return List<ChatMessageModel>.unmodifiable(parsed);
-      }
-    } catch (_) {}
-    return const <ChatMessageModel>[];
-  }
-
-  List<ChatMessageModel>? _decodeEnvelope(String raw) {
-    if (raw.trim().isEmpty) return null;
-    try {
-      final decoded = jsonDecode(raw);
-      Object? list;
-      if (decoded is Map) {
-        list = decoded['messages'];
-      } else if (decoded is List) {
-        list = decoded;
-      }
-      if (list is! List) return null;
-      final result = <ChatMessageModel>[];
-      for (final item in list) {
-        if (item is! Map) continue;
-        try {
-          result.add(
-            ChatMessageModel.fromJson(
-              item.map((k, v) => MapEntry(k.toString(), v)),
-            ),
-          );
-        } catch (_) {}
-      }
-      return result;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Future<void> writeSnapshot(
-    String conversationId,
-    List<ChatMessageModel> newestFirstMessages, {
-    bool allowEmpty = false,
-  }) {
-    final immutableInput = List<ChatMessageModel>.unmodifiable(
-      List<ChatMessageModel>.of(newestFirstMessages),
-    );
-    return _enqueue(conversationId, () {
-      final index = ++_writeCounter;
-      return _writeNow(
-        conversationId,
-        immutableInput,
-        allowEmpty: allowEmpty,
-        index: index,
-      );
-    });
-  }
-
-  Future<void> _enqueue(
-    String conversationId,
-    Future<void> Function() operation,
-  ) {
-    final previous = _writeTails[conversationId] ?? Future<void>.value();
-    late Future<void> current;
-    current = previous.catchError((_) {}).then((_) => operation()).whenComplete(
-      () {
-        if (identical(_writeTails[conversationId], current)) {
-          _writeTails.remove(conversationId);
-        }
-      },
-    );
-    _writeTails[conversationId] = current;
-    return current;
-  }
-
-  Future<void> _writeNow(
-    String conversationId,
-    List<ChatMessageModel> messages, {
-    required bool allowEmpty,
-    required int index,
-  }) async {
-    if (messages.isEmpty && !allowEmpty) return;
-    if (writeHookForTest != null) {
-      await writeHookForTest!(conversationId, index);
-    }
-
-    final dirPath = await _directoryPath();
-    final dir = Directory(dirPath);
-    await dir.create(recursive: true);
-    final main = await _mainFile(conversationId);
-    final backup = await _backupFile(conversationId);
-    final tmp = File('${main.path}.tmp.$pid.${++_tmpCounter}');
-
-    final envelope = <String, dynamic>{
-      'version': schemaVersion,
-      'conversationId': conversationId,
-      'updatedAt': DateTime.now().millisecondsSinceEpoch,
-      'messages': <Map<String, dynamic>>[
-        for (final message in messages) message.toJson(),
-      ],
-    };
-    final payload = jsonEncode(
-      envelope,
-      toEncodable: (Object? value) => value?.toString(),
-    );
-
-    try {
-      await tmp.writeAsString(payload, flush: true);
-      if (main.existsSync() && main.lengthSync() > 0) {
-        try {
-          await main.copy(backup.path);
-        } catch (_) {}
-      }
-      await tmp.rename(main.path);
-    } catch (_) {
-      try {
-        if (tmp.existsSync()) await tmp.delete();
-      } catch (_) {}
-      rethrow;
-    }
-  }
-
-  @override
-  Future<void> delete(String conversationId) {
-    // Serialized into the same per-conversation writeTails chain so a slower
-    // earlier write cannot recreate the file after this delete, nor a delete
-    // remove a write issued after it.
-    return _enqueue(conversationId, () async {
-      final main = await _mainFile(conversationId);
-      final backup = await _backupFile(conversationId);
-      final turns = await _turnDirectory(conversationId);
-      if (await FileSystemEntity.type(turns.path, followLinks: false) ==
-          FileSystemEntityType.directory) {
-        await turns.delete(recursive: true);
-      }
-      for (final file in <File>[main, backup]) {
-        try {
-          if (file.existsSync()) await file.delete();
-        } catch (_) {}
-      }
-    });
-  }
-
-  @override
-  Future<bool> hasHistory(String conversationId) async {
-    final main = await _mainFile(conversationId);
-    return main.existsSync() && main.lengthSync() > 0;
-  }
-
-  @override
-  Future<void> flushPendingWrites() async {
-    while (_writeTails.isNotEmpty) {
-      final pending = _writeTails.values.toList(growable: false);
-      await Future.wait(pending.map((f) => f.catchError((_) {})));
-    }
   }
 }
 
@@ -563,9 +249,7 @@ class DesktopPreferences {
       sidebarTranslucent: json['sidebarTranslucent'] == true,
       workspacePanelOpen: json['workspacePanelOpen'] as bool? ?? false,
       workspacePanelWidth: width.clamp(370.0, 520.0).toDouble(),
-      chatFontSize: fontSize
-          .clamp(minChatFontSize, maxChatFontSize)
-          .toDouble(),
+      chatFontSize: fontSize.clamp(minChatFontSize, maxChatFontSize).toDouble(),
       chatContentWidth: contentWidth
           .clamp(minChatContentWidth, maxChatContentWidth)
           .toDouble(),
@@ -844,7 +528,10 @@ class DesktopLocalStore {
   /// Falls back once to legacy SharedPreferences snapshots and migrates them
   /// to per-conversation files so history is never dependent on preference
   /// size limits again.
-  Future<List<ChatMessageModel>> loadMessages(String conversationId) async {
+  Future<List<ChatMessageModel>> loadMessages(
+    String conversationId, {
+    bool migrateLegacy = true,
+  }) async {
     final fromFile = await _historyStore.read(conversationId);
     if (fromFile.isNotEmpty) return fromFile;
 
@@ -855,12 +542,10 @@ class DesktopLocalStore {
         if (decoded is List) {
           final migrated = <ChatMessageModel>[
             for (final item in decoded)
-              if (item is Map)
-                ChatMessageModel.fromJson(
-                  item.map((k, v) => MapEntry(k.toString(), v)),
-                ),
+              if (item is Map<String, dynamic>) ChatMessageModel.fromJson(item),
           ];
           if (migrated.isNotEmpty) {
+            if (!migrateLegacy) return List.unmodifiable(migrated);
             await _historyStore.writeSnapshot(conversationId, migrated);
             try {
               await _backend.remove('$_legacyHistoryPrefix$conversationId');
@@ -876,7 +561,7 @@ class DesktopLocalStore {
   }
 
   /// Persists the complete newest-first history without truncation.
-  Future<void> saveMessages(
+  Future<bool> saveMessages(
     String conversationId,
     List<ChatMessageModel> newestFirstMessages, {
     bool allowEmpty = false,
@@ -887,9 +572,10 @@ class DesktopLocalStore {
         newestFirstMessages,
         allowEmpty: allowEmpty,
       );
+      return true;
     } catch (_) {
-      // Disk write failures must never break live chat lifecycles; the caller
-      // keeps its in-memory cache and retries on subsequent ticks/flushes.
+      // The workbench must retain the only good snapshot after a failed write.
+      return false;
     }
   }
 

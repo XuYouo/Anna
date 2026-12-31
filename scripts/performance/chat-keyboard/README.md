@@ -19,7 +19,7 @@ init script 禁用开发 Provider bootstrap，并清空相关开发凭据字段�
 BENCH=scripts/performance/chat-keyboard
 OUT=build/performance/chat-keyboard/run-20261029
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-DART=/Users/ocean/.local/share/flutter/3.47.2/bin/cache/dart-sdk/bin/dart
+DART="$(dirname "$(command -v flutter)")/cache/dart-sdk/bin/dart"
 python3 "$BENCH/prepare.py" --output "$OUT" --baseline HEAD
 python3 "$BENCH/build.py" --output "$OUT" --variant baseline
 python3 "$BENCH/build.py" --output "$OUT" --variant after
@@ -27,7 +27,7 @@ python3 "$BENCH/build.py" --output "$OUT" --variant after
 
 `prepare.py` 要求新的 Git-ignored 输出目录。baseline 导出指定 Git 提交的 `ui/lib`，
 after 复制当前 `ui/lib`；两者注入同一份探针。`keyboard-perf.json` 保存提交号、
-每个 Dart 文件与探针的 SHA-256。没有覆盖工作区入口、临时切分支或隐藏生产改动。
+每个 Dart 文件与探针的 SHA-256。[快照工具](../chat_snapshots.py) 在旧版本缺少共享聊天库时，只在快照内生成所需的转发文件，并在 `probeExports` 记录路径映射。
 依赖、pubspec、assets/shaders 和 native checkout 共用当前环境，因而这种比较只适合
 本次只有 Flutter lib 行为改变的任务，不能用于声称对比不同 native/资源/依赖版本。
 `package_config.json` 的 `ui` 指向各自快照，Gradle `:flutter` source 同样指向对应快照。

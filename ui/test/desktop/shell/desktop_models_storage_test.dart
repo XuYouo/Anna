@@ -427,6 +427,33 @@ void main() {
       expect(await store.read('c1'), isEmpty);
     });
 
+    test('分块写入沿用旧版 JSON，跨块字符和损坏的 UTF-8 主文件可恢复', () async {
+      final dir = await Directory.systemTemp.createTemp('omni_chunked_hist');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = ConversationHistoryFileStore(dir.path);
+      final text = '文件🗂️\n/\\' * 35000;
+      final message = ChatMessageModel.assistantMessage(text, id: 'large');
+      await store.writeSnapshot('test', [message]);
+      final primary = dir.listSync().whereType<File>().single;
+      final original = jsonDecode(await primary.readAsString()) as Map;
+      expect(original['version'], 1);
+      expect(original['conversationId'], 'test');
+      expect(original['messages'], [message.toJson()]);
+      final restored = await store.read('test');
+      expect(restored.single.text, text);
+      expect(restored.clear, throwsUnsupportedError);
+      await store.writeSnapshot('test', [
+        ChatMessageModel.userMessage('later', id: 'small'),
+      ]);
+      // Invalid UTF-8 at the end of a large file exercises isolate errors.
+      await primary.writeAsBytes([91, ...List.filled(300000, 32), 0xf0, 0x9f]);
+      expect((await store.read('test')).single.text, text);
+      await primary.writeAsString(jsonEncode([message.toJson()]));
+      expect((await store.read('test')).single.id, 'large');
+      await store.writeSnapshot('test', [], allowEmpty: true);
+      expect(await store.read('test'), isEmpty);
+    });
+
     test('旧 SharedPreferences 历史快照一次性迁移到按会话独立文件', () async {
       final tempDir = await Directory.systemTemp.createTemp(
         'omni_migrate_hist',

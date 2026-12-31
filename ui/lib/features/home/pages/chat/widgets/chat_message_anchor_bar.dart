@@ -18,7 +18,7 @@ import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/flclash/liquid_glass.dart';
 
 import '../chat_page_models.dart';
-import '../utils/agent_run_timeline.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
 
 /// 消息锚点：一条可跳转的时间线入口（用户消息 / AI 消息 / Agent 运行组）。
 class ChatMessageAnchor {

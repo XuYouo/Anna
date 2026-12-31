@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:ui/theme/theme_context.dart';
 
-import '../../command_overlay/widgets/cards/bot_status.dart';
-import 'chat_message_viewport.dart';
+import 'package:ui/chat/cards/bot_status.dart';
+import 'package:ui/chat/layout/chat_message_viewport.dart';
 
 /// Presents history hydration without treating an empty snapshot as a new chat.
 /// The caller owns loading; this widget only coordinates its visual handoff.

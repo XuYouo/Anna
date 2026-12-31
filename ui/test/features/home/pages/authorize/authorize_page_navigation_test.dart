@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ui/features/home/pages/authorize/authorize_page.dart';
-import 'package:ui/features/home/pages/authorize/authorize_page_args.dart';
+import 'package:ui/constants/execution_permissions.dart';
+import 'package:ui/models/authorize_page_args.dart';
 import 'package:ui/services/special_permission.dart';
 import 'package:ui/theme/app_theme.dart';
 

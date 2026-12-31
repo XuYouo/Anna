@@ -21,6 +21,7 @@ import 'package:ui/widgets/flclash/liquid_glass.dart';
 import 'package:ui/widgets/startup_environment_notice.dart';
 import 'package:ui/widgets/omnibot_error_widget.dart';
 
+import 'core/router/go_router_config.dart';
 import 'core/router/go_router_manager.dart';
 import 'services/event_bus.dart';
 
@@ -165,7 +166,7 @@ class _MyAppState extends ConsumerState<MyApp> {
 
     final initStart = DateTime.now();
     debugPrint('🎨 [FlutterStartup] MyApp initState start');
-    _router = GoRouterManager.createRouter(ref);
+    _router = AppRouterConfig.createRouter();
     _initializeApp();
     debugPrint(
       "⏱️  [FlutterStartup] MyApp initState cost: ${DateTime.now().difference(initStart).inMilliseconds}ms",

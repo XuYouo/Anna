@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/permission_section_card.dart';
+import 'package:ui/chat/cards/permission_section_card.dart';
 
 void main() {
   testWidgets('前往开启 remains tappable on the permission card', (tester) async {

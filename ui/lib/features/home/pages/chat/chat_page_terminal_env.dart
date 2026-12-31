@@ -13,7 +13,6 @@ mixin _ChatPageTerminalEnvMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   Future<void> _updateTerminalEnvironmentVariables(
     List<ChatTerminalEnvironmentVariable> variables,
   ) async {

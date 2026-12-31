@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:ui/features/home/pages/authorize/widgets/permission_prompt_sheet.dart';
-import 'package:ui/features/home/pages/authorize/widgets/permission_section.dart';
+import 'package:ui/widgets/permissions/permission_section.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 
 /// Pet overlay permission prompt backed by the shared glass permission card.

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/authorize/accessibility_permission_prompt.dart';
+import 'package:ui/widgets/permissions/accessibility_permission_prompt.dart';
 import 'package:ui/services/special_permission.dart';
 
 void main() {

@@ -35,10 +35,11 @@ import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/tools/desktop_mcp.dart';
 import 'package:ui/desktop/bridge/fs_scope.dart';
 import 'package:ui/models/conversation_model.dart';
-import 'package:ui/features/home/pages/chat/chat_page_models.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/messages/observable_chat_message_list.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/services/agent_runtime_service.dart';
+import 'package:ui/services/agent_tool_call_parser.dart' show isAgentCompactionTool;
 import 'package:ui/services/agent_event_reducer.dart' show AcpSubagentSession;
 
 export 'package:ui/services/agent_event_reducer.dart' show AcpSubagentSession;
@@ -51,6 +52,21 @@ part 'desktop_session.dart';
 part 'desktop_prompt.dart';
 part 'desktop_question.dart';
 part 'desktop_login.dart';
+
+/// Content consumed directly by the mounted timeline and child previews.
+/// Composer requests, usage and compaction also have workbench-level UI.
+extension DesktopTranscriptUpdates on ObservableChatMessageList {
+  bool get changedOnlyTranscript {
+    final id = lastContentMessageId;
+    if (id == null || lastMutationAffectsPageChrome) return false;
+    final item = messageById(id);
+    if (item == null) return false;
+    if (item.type == 1) return item.user == 2;
+    final card = item.cardData;
+    return card?['type'] == 'deep_thinking' ||
+        (card?['type'] == 'agent_tool_summary' && !isAgentCompactionTool(card!));
+  }
+}
 
 /// Resources scoped to the lifetime of exactly one agent process.
 abstract interface class DesktopProcessResources {
@@ -579,6 +595,8 @@ class DesktopRuntime extends ChangeNotifier {
       'allowImplicitTurnAdmission': true,
       if (session._replaying) 'replay': true,
     };
+    final messages = session.messages;
+    final revision = messages.lastMutationRevision;
     final result = _coordinator.applyDesktopAcpEvent(
       conversationId: session.hostConversationId,
       event: event,
@@ -598,11 +616,16 @@ class DesktopRuntime extends ChangeNotifier {
         session._readSessionInfo();
       }
     }
-    // Always surface here too: the desktop UI listens on this runtime, while
-    // shared-state consumers listen on the coordinator (notified inside
-    // applyDesktopAcpEvent when the reducer handled the event). Without this,
-    // streamed updates would not render before the PromptResponse terminal.
-    notifyListeners();
+    // The observable transcript has already delivered a single-item delta.
+    // Structural, multi-item, replay and session changes still notify the host.
+    final rowUpdate = result.handled &&
+        session.busy &&
+        !session._replaying &&
+        method == 'session/update' &&
+        const {'agent_message_chunk', 'agent_thought_chunk', 'tool_call_update'}.contains(sessionUpdate) &&
+        messages.lastMutationRevision == revision + 1 &&
+        messages.changedOnlyTranscript;
+    if (!rowUpdate) notifyListeners();
     if (!result.handled && !session._replaying) {
       debugPrint(
         '[DesktopRuntime] unhandled $method ($sessionUpdate) for conversation '

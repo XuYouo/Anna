@@ -6,16 +6,22 @@ import 'package:ui/models/chat_link_preview.dart';
 // detached and frozen. An external unmodifiable view may still have mutable
 // children or a mutable backing collection, so it must be copied normally.
 final class _MessageSnapshotMap extends UnmodifiableMapView<String, dynamic> {
-  _MessageSnapshotMap(Map<dynamic, dynamic> source)
+  _MessageSnapshotMap(Map<dynamic, dynamic> source, {bool fromJson = false})
     : super({
         for (final entry in source.entries)
-          entry.key.toString(): ChatMessageModel._freeze(entry.value),
+          entry.key.toString(): ChatMessageModel._freeze(
+            entry.value,
+            fromJson: fromJson,
+          ),
       });
 }
 
 final class _MessageSnapshotList extends UnmodifiableListView<dynamic> {
-  _MessageSnapshotList(List<dynamic> source)
-    : super([for (final value in source) ChatMessageModel._freeze(value)]);
+  _MessageSnapshotList(List<dynamic> source, {bool fromJson = false})
+    : super([
+        for (final value in source)
+          ChatMessageModel._freeze(value, fromJson: fromJson),
+      ]);
 }
 
 /// AI聊天消息模型
@@ -80,12 +86,24 @@ class ChatMessageModel {
     return _MessageSnapshotMap(value);
   }
 
-  static dynamic _freeze(dynamic value) => switch (value) {
-    _MessageSnapshotMap() || _MessageSnapshotList() => value,
-    Map value => _MessageSnapshotMap(value),
-    List value => _MessageSnapshotList(value),
-    _ => value,
-  };
+  // Decode and detach in one traversal. Normal constructors preserve the
+  // caller's numeric types and can share model-owned, immutable subtrees.
+  static dynamic _freeze(dynamic value, {required bool fromJson}) {
+    if (!fromJson &&
+        (value is _MessageSnapshotMap || value is _MessageSnapshotList)) {
+      return value;
+    }
+    if (value is Map) return _MessageSnapshotMap(value, fromJson: fromJson);
+    if (value is List) return _MessageSnapshotList(value, fromJson: fromJson);
+    if (fromJson && value is double && value.isFinite) {
+      final integral = value.toInt();
+      if (value == integral.toDouble()) return integral;
+    }
+    return value;
+  }
+
+  static Map<String, dynamic>? _decodeMap(Object? raw) =>
+      raw is Map ? _MessageSnapshotMap(raw, fromJson: true) : null;
 
   /// 获取文本内容
   String? get text {
@@ -96,13 +114,7 @@ class ChatMessageModel {
   /// 获取卡片数据
   Map<String, dynamic>? get cardData {
     final value = content?['cardData'];
-    if (value is Map<String, dynamic>) {
-      return value;
-    }
-    if (value is Map) {
-      return _normalizeMap(value);
-    }
-    return null;
+    return value is Map<String, dynamic> ? value : null;
   }
 
   /// A bounded history preview whose original payload remains in native storage.
@@ -180,27 +192,17 @@ class ChatMessageModel {
 
   /// 从JSON创建
   factory ChatMessageModel.fromJson(Map<String, dynamic> json) {
-    final normalizedContent = _normalizeDynamic(json['content']);
-    final normalizedType = _asNullableInt(json['type']) ?? 1;
-    final normalizedUser = _asNullableInt(json['user']) ?? 1;
-    final contentMap = normalizedContent is Map<String, dynamic>
-        ? normalizedContent
-        : null;
     return ChatMessageModel(
       id: json['id']?.toString() ?? '',
-      type: normalizedType,
-      user: normalizedUser,
-      content: contentMap,
+      type: _asNullableInt(json['type']) ?? 1,
+      user: _asNullableInt(json['user']) ?? 1,
+      content: _decodeMap(json['content']),
       isLoading: json['isLoading'] as bool? ?? false,
       isFirst: json['isFirst'] as bool? ?? false,
       isError: json['isError'] as bool? ?? false,
       isSummarizing: json['isSummarizing'] as bool? ?? false,
-      streamMeta: _normalizeDynamic(json['streamMeta']) is Map<String, dynamic>
-          ? _normalizeDynamic(json['streamMeta']) as Map<String, dynamic>
-          : null,
-      turnUsage: _normalizeDynamic(json['turnUsage']) is Map<String, dynamic>
-          ? _normalizeDynamic(json['turnUsage']) as Map<String, dynamic>
-          : null,
+      streamMeta: _decodeMap(json['streamMeta']),
+      turnUsage: _decodeMap(json['turnUsage']),
       reasoningContent: _normalizeOptionalString(
         json['reasoning_content'] ?? json['reasoningContent'],
       ),
@@ -354,32 +356,5 @@ class ChatMessageModel {
       }
     }
     return DateTime.now();
-  }
-
-  static Map<String, dynamic> _normalizeMap(Map<dynamic, dynamic> source) {
-    return source.map(
-      (key, value) => MapEntry(key.toString(), _normalizeDynamic(value)),
-    );
-  }
-
-  static dynamic _normalizeDynamic(dynamic value) {
-    if (value is Map<String, dynamic>) {
-      return value.map(
-        (key, nestedValue) => MapEntry(key, _normalizeDynamic(nestedValue)),
-      );
-    }
-    if (value is Map) {
-      return _normalizeMap(value);
-    }
-    if (value is List) {
-      return value.map(_normalizeDynamic).toList();
-    }
-    if (value is double && value.isFinite) {
-      final integral = value.toInt();
-      if (value == integral.toDouble()) {
-        return integral;
-      }
-    }
-    return value;
   }
 }

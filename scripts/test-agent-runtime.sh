@@ -212,7 +212,16 @@ if [[ "$RUN_FLUTTER" == "1" ]]; then
       test/features/home/pages/chat/state/chat_page_mode_state_test.dart \\
       test/features/home/pages/chat/harness_switch_send_barrier_test.dart \\
       test/features/home/pages/chat/chat_architecture_test.dart \\
-      test/features/home/pages/chat/web \\
+      test/features/home/pages/chat/new_conversation_flow_test.dart \\
+      test/features/home/pages/chat/chat_page_models_test.dart \\
+      test/features/home/pages/chat/widgets/chat_command_activity_strip_test.dart \\
+      test/chat \\
+      test/features/home/pages/common/chat_attachment_picker_test.dart \\
+      test/desktop/shell/desktop_models_storage_test.dart \\
+      test/desktop/shell/desktop_history_test.dart \\
+      test/services/attachment_download_service_test.dart \\
+      test/widgets/image_preview_source_test.dart \\
+      test/web \\
       test/features/home/pages/chat/acp_config_button_test.dart \\
       test/features/home/pages/chat/widgets/chat_message_list_test.dart \\
       test/features/home/pages/chat/composer_keyboard_metrics_tracker_test.dart \\

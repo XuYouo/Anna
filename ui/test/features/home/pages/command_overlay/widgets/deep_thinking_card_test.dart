@@ -1,9 +1,9 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/services/tool_card_detail_gesture_gate.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/card_widget_factory.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/deep_thinking_card.dart';
+import 'package:ui/chat/cards/tool_card_detail_gesture_gate.dart';
+import 'package:ui/chat/cards/card_widget_factory.dart';
+import 'package:ui/chat/cards/deep_thinking_card.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/widgets/agent_avatar.dart';
 

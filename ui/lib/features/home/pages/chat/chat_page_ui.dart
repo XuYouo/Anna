@@ -832,7 +832,6 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Widget _buildSlashCommandPanel() {
     final palette = context.omniPalette;
     final visible = _showModelMentionPanel || _openClawPanelExpanded;
@@ -941,7 +940,6 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Widget _buildModeMessagePage(
     ChatPageMode mode,
     AppBackgroundConfig appearanceConfig,
@@ -957,31 +955,8 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
     );
     final chatOnly =
         _conversationModeForPageMode(mode) == ConversationMode.chatOnly;
-    // Chat-only disables tool execution, not reasoning. Keep reasoning cards
-    // in the ordinary conversation surface so ACP providers do not appear to
-    // have lost all thought output; only tool/request cards are execution UI.
-    // `runtime.activeAgentTurnIds` is the single source of truth for which
-    // turns are in flight. Only fall back to the page-level dispatch id when
-    // there is no runtime yet to own it.
-    final activeAgentTurnIds = <String>{...?runtime?.activeAgentTurnIds};
-    if (mode == ChatPageMode.agent && activeAgentTurnIds.isEmpty) {
-      // The runtime can already exist while a handoff/snapshot briefly has
-      // not copied its active-turn ids yet. The page-level dispatch state is
-      // still authoritative for this short window; use it to render the
-      // single processing header, but never manufacture a thinking card.
-      // Agent execution state is owned by the ACP runtime. A missing runtime
-      // means the turn has not been admitted yet; rendering a page-local
-      // dispatch id here would reintroduce a second lifecycle source.
-    }
+    // The active runtime owns turn state in every conversation mode.
     final homeGreetingSettings = HomeGreetingSettingsService.notifier.value;
-    final activeAcpAgentId = _activeAcpAgentId;
-    // Normal chat is ACP-backed at the transport/session layer, but it keeps
-    // the Xiaowan conversation layout for compatibility with the previous
-    // release: no run header, fold wrapper, or Agent tool capsules. The ACP
-    // All chat modes now use the same ACP run presentation. The selected
-    // Harness changes the provider identity and capabilities, not the event
-    // or card layout. Pure chat is simply an ACP run with no tool cards.
-    final useAcpPresentation = true;
     return ChatKeyboardLayoutBuilder(
       builder: (context, metrics, child) {
         final internalInputKeyboardInset =
@@ -1009,11 +984,12 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
             ? context.omniPalette.textSecondary
             : visualProfile.secondaryTextColor,
         child: ChatMessageList(
+          key: ValueKey((mode, _modeState(mode).currentConversationId)),
           messages: resolvedMessages,
           hideToolCards: chatOnly,
-          activeAgentTurnIds: activeAgentTurnIds,
-          useAcpPresentation: useAcpPresentation,
-          activeAcpAgentId: activeAcpAgentId,
+          activeAgentTurnIds: {...?runtime?.activeAgentTurnIds},
+          useAcpPresentation: true,
+          activeAcpAgentId: _activeAcpAgentId,
           onRetryAgentMessage: this._retryFailedAgentTurn,
           showEmptyGreeting:
               homeGreetingSettings.greetingEnabled &&
@@ -1038,7 +1014,6 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
           onInternalInputFocusChanged: (hasFocus) {
             _handleMessageListInputFocusChanged(mode, hasFocus);
           },
-          onBeforeTaskExecute: handleBeforeTaskExecute,
           onCancelTask: _onCancelTaskFromCard,
           onRequestAuthorize: mode == ChatPageMode.openclaw
               ? null
@@ -1060,7 +1035,6 @@ mixin _ChatPageUiMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   Widget _buildWorkspaceSurfacePage() {
     if (_shouldUseRemoteCodexWorkspace()) {
       return _buildRemoteCodexWorkspaceBrowser(

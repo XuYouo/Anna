@@ -17,7 +17,7 @@ import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/shell/desktop_dictation.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_composer_surface.dart';
+import 'package:ui/chat/composer/chat_composer_surface.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/widgets/image_preview_overlay.dart';

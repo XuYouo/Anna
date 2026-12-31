@@ -33,7 +33,7 @@ import 'package:ui/widgets/settings_ui.dart';
 import 'package:ui/theme/app_theme_controller.dart';
 import 'package:ui/theme/app_theme_mode.dart';
 
-import 'app_icon_setting.dart';
+import 'package:ui/widgets/app_icon_setting.dart';
 
 const bool _showPetAppearanceSettings = true;
 
@@ -2072,7 +2072,7 @@ class _BackgroundSettingPageState extends State<BackgroundSettingPage>
         await svgFile.writeAsString(svgText, flush: true);
         await svgFile.setLastModified(htmlModified);
       }
-      return _materializeSvgPetImage(svgFile);
+      return await _materializeSvgPetImage(svgFile);
     } catch (_) {
       return null;
     }

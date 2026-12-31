@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/chat/widgets/new_conversation_mode_selector.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/widgets/new_conversation_mode_selector.dart';
 import 'package:ui/theme/app_theme.dart';
 import 'package:ui/widgets/omni_menu.dart';
 

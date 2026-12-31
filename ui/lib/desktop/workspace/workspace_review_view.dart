@@ -6,7 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
-import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
+import 'package:ui/widgets/conversations/home_drawer_search_field.dart';
 import 'package:ui/theme/theme_context.dart';
 
 import 'workspace_git.dart';

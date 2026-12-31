@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/terminal_output_utils.dart';
+import 'package:ui/chat/cards/agent_tool_transcript.dart';
+import 'package:ui/chat/cards/terminal_output_utils.dart';
 
 void main() {
   test('terminal detail output preserves every persisted line', () {

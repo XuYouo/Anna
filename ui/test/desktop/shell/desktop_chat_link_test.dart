@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/desktop/shell/desktop_chat_link.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_transcript.dart';
+import 'package:ui/chat/cards/agent_tool_transcript.dart';
 import 'package:ui/widgets/chat_link_scope.dart';
 import 'package:ui/widgets/streaming_text.dart';
 

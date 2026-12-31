@@ -239,7 +239,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   void _hideBrowserOverlay() {
     if (!_isBrowserOverlayVisible && !_isBrowserOverlayInitialized) {
       return;
@@ -287,7 +286,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     );
   }
 
-  @override
   void _ensureBrowserOverlayGeometry(BoxConstraints constraints) {
     final targetSize = _clampBrowserOverlaySize(
       _browserOverlaySize,
@@ -310,7 +308,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     _isBrowserOverlayInitialized = true;
   }
 
-  @override
   void _moveBrowserOverlay(Offset delta, BoxConstraints constraints) {
     setState(() {
       _ensureBrowserOverlayGeometry(constraints);
@@ -322,7 +319,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   void _resizeBrowserOverlayFromLeft(Offset delta, BoxConstraints constraints) {
     setState(() {
       _ensureBrowserOverlayGeometry(constraints);
@@ -350,7 +346,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   void _resizeBrowserOverlayFromRight(
     Offset delta,
     BoxConstraints constraints,
@@ -373,7 +368,6 @@ mixin _ChatPageBrowserMixin on _ChatPageStateBase {
     });
   }
 
-  @override
   Rect _browserOverlayBounds(BoxConstraints constraints) {
     final size = _clampBrowserOverlaySize(_browserOverlaySize, constraints);
     final offset = _clampBrowserOverlayOffset(

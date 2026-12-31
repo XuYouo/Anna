@@ -14,7 +14,7 @@ import 'package:ui/features/home/pages/permission_guide/permission_guide_detail_
 import 'package:ui/features/home/pages/permission_guide/permission_guide_page.dart';
 
 import 'pages/authorize/authorize_page.dart';
-import 'pages/authorize/authorize_page_args.dart';
+import 'package:ui/models/authorize_page_args.dart';
 import 'pages/chat/chat_page.dart';
 import 'pages/command_overlay/command_overlay.dart';
 import 'pages/edit_profile/edit_profile_page.dart';
@@ -25,7 +25,7 @@ import 'pages/settings/home_setting_page.dart';
 import 'pages/settings/open_with_omnibot_setting_page.dart';
 import 'pages/settings/storage_usage_page.dart';
 import 'pages/settings/web_tools_setting_page.dart';
-import 'pages/omnibot_workspace/omnibot_artifact_preview_page.dart';
+import 'package:ui/features/artifacts/omnibot_artifact_preview_page.dart';
 import 'pages/omnibot_workspace/omnibot_workspace_page.dart';
 import 'pages/webview/webview_page.dart';
 import 'pages/settings/settings_page.dart';

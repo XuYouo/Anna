@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/chat/utils/agent_run_timeline.dart';
-import 'package:ui/features/home/pages/chat/widgets/agent_run_header.dart';
+import 'package:ui/chat/messages/agent_run_timeline.dart';
+import 'package:ui/chat/timeline/agent_run_header.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
 
 void main() {

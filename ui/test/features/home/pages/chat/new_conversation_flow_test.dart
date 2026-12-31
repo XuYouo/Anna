@@ -9,15 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/features/home/pages/chat/chat_page.dart';
 import 'package:ui/features/home/widgets/home_drawer.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/chat/widgets/acp_config_button.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_empty_greeting.dart';
+import 'package:ui/chat/widgets/chat_empty_greeting.dart';
 import 'package:ui/features/home/pages/chat/widgets/chat_spotlight_tour.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_widgets.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_pane_resize_handle.dart';
-import 'package:ui/features/home/pages/chat/widgets/new_conversation_mode_selector.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/cards/agent_tool_summary_card.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
+import 'package:ui/chat/widgets/chat_widgets.dart';
+import 'package:ui/chat/layout/chat_pane_resize_handle.dart';
+import 'package:ui/chat/widgets/new_conversation_mode_selector.dart';
+import 'package:ui/chat/cards/agent_tool_summary_card.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/models/conversation_model.dart';
@@ -25,7 +25,6 @@ import 'package:ui/models/chat_message_model.dart';
 import 'package:ui/models/conversation_thread_target.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/services/embedded_terminal_preparation_service.dart';
-import 'package:ui/services/assists_core_service.dart';
 import 'package:ui/theme/app_theme.dart';
 import 'package:ui/features/home/pages/termux_setting/terminal_action.dart';
 import 'package:ui/services/chat_terminal_environment_service.dart';
@@ -94,6 +93,7 @@ void main() {
   late Map<int, List<Map<String, Object?>>> historyPages;
   late Set<int> failedHistoryPages;
   var allowConversationCreation = false;
+  var withDispatchScene = false;
   var failAgentStatus = false;
   var failDefaultConnect = false;
   var failSessionLoad = false;
@@ -189,6 +189,7 @@ void main() {
     historyPages = {};
     failedHistoryPages = {};
     allowConversationCreation = false;
+    withDispatchScene = false;
     failAgentStatus = false;
     failDefaultConnect = false;
     failSessionLoad = false;
@@ -241,7 +242,16 @@ void main() {
           return null;
         case 'listModelProviderProfiles':
           return {'profiles': <Object?>[], 'editingProfileId': ''};
-        case 'getSceneCatalog':
+        case 'getSceneModelCatalog':
+          return [
+            if (withDispatchScene)
+              {
+                'sceneId': 'scene.dispatch.model',
+                'effectiveModel': 'fixture-model',
+                'effectiveProviderProfileId': 'fixture-profile',
+                'providerConfigured': true,
+              },
+          ];
         case 'getSceneModelBindings':
         case 'getScheduledTasks':
           return <Object?>[];
@@ -1438,6 +1448,96 @@ void main() {
       await disposeChat(tester);
     });
   }
+
+  testWidgets('image-only prompt keeps empty text after a previous question', (
+    tester,
+  ) async {
+    withDispatchScene = true;
+    const id = 803;
+    conversations = [historyConversation(id, ConversationMode.chatOnly)];
+    historyPages[id] = historyMessage(id);
+    await pumpChat(
+      tester,
+      ConversationThreadTarget.existing(
+        conversationId: id,
+        mode: ConversationMode.chatOnly,
+      ),
+    );
+    final list = tester.widget<ChatMessageList>(find.byType(ChatMessageList));
+    expect(list.messages.any((m) => m.text == '已加载历史消息 $id'), isTrue);
+    await attachFile(tester, 'photo.png');
+    expect(composer(tester).controller.text, isEmpty);
+    composer(tester).onSendMessage();
+    await tester.pumpAndSettle();
+    final call = agentCalls.singleWhere(
+      (call) => call.method == 'session/prompt',
+    );
+    final args = call.arguments as Map;
+    expect(args['text'], isEmpty);
+    expect(
+      ((args['attachments'] as List).single as Map)['path'],
+      'content://documents/photo.png',
+    );
+    await disposeChat(tester);
+  });
+
+  testWidgets('a trailing delta cannot hide a coalesced input request', (
+    tester,
+  ) async {
+    const id = 804;
+    const turn = 'coalesced';
+    conversations = [historyConversation(id, ConversationMode.agent)];
+    historyPages[id] = historyMessage(id);
+    await pumpChat(
+      tester,
+      const ConversationThreadTarget.existing(
+        conversationId: id,
+        mode: ConversationMode.agent,
+      ),
+    );
+    coordinator.beginAcpTurn(
+      taskId: turn,
+      conversationId: id,
+      mode: kChatRuntimeModeAgent,
+    );
+    final messages = coordinator
+        .runtimeFor(conversationId: id, mode: kChatRuntimeModeAgent)!
+        .messages;
+    messages.insert(0, ChatMessageModel.assistantMessage('start', id: 'a'));
+    await pumpHistoryFrames(tester);
+    expect(composer(tester).isProcessing, isTrue);
+
+    Future<void> project(String status) async {
+      messages.insert(
+        0,
+        ChatMessageModel.cardMessage({
+          'type': 'agent_request',
+          'requestKind': 'user_input',
+          'requestId': 'question',
+          'status': status,
+        }, id: 'request'),
+      );
+      messages[1] = messages[1].copyWith(content: {'text': 'delta $status'});
+      expect(messages.lastMutationAffectsPageChrome, isFalse);
+      // The page observes both mutations in one coordinator notification.
+      expect(
+        coordinator.bindAcpSession(
+          taskId: turn,
+          conversationId: id,
+          mode: kChatRuntimeModeAgent,
+          sessionId: 'session-$id',
+        ),
+        isTrue,
+      );
+      await tester.pump();
+    }
+
+    await project('pending');
+    expect(composer(tester).isProcessing, isFalse);
+    await project('answered');
+    expect(composer(tester).isProcessing, isTrue);
+    await disposeChat(tester);
+  });
 
   testWidgets('subagent progress updates rows without rebuilding chat chrome', (
     tester,

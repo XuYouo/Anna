@@ -147,7 +147,7 @@ extension _ChatPageRemoteCodexSupport on _ChatPageStateBase {
             runtime.currentThinkingMessages.isNotEmpty ||
             runtime.messages.any(_isPendingAgentRequestMessage));
     final preserveLiveStreamingState = hasLivePushStreaming;
-    setState(() {
+    _updatePageState(() {
       _activeRemoteCodexRuntimeId = runtimeId;
       _activeAgentThreadId = resolvedThreadId;
       if (!preserveLiveStreamingState) {

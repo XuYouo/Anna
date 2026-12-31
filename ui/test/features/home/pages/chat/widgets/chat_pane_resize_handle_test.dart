@@ -3,7 +3,7 @@ import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ui/features/home/pages/chat/widgets/chat_pane_resize_handle.dart';
+import 'package:ui/chat/layout/chat_pane_resize_handle.dart';
 
 void main() {
   Widget app({required List<String> events, bool leadingPane = true}) =>

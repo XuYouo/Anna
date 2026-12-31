@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/command_overlay/chat_bot_sheet.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/message_bubble.dart';
+import 'package:ui/chat/composer/chat_input_area.dart';
+import 'package:ui/chat/widgets/message_bubble.dart';
+import 'package:ui/chat/timeline/chat_message_list.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/app_theme.dart';
@@ -38,7 +39,7 @@ void main() {
         case 'createConversation':
           return 1001;
         case 'getConversations':
-        case 'getSceneCatalog':
+        case 'getSceneModelCatalog':
         case 'getSceneModelBindings':
           return <Map<String, dynamic>>[];
         case 'getSceneVoiceConfig':
@@ -64,22 +65,18 @@ void main() {
   });
 
   void registerEarlyStopTests() {
-    for (final blockedAt in <String>[
-      'session/new',
-    ]) {
+    for (final stopVia in ['stop button', 'released reservation']) {
       testWidgets(
-        'stopping during $blockedAt does not start a prompt or leak a session',
+        '$stopVia during session/new does not start a prompt or leak a session',
         (tester) async {
           final pending = Completer<Map<String, dynamic>>();
           final requests = <MethodCall>[];
-          final blockedMethod = blockedAt;
           final lateResponse = <String, dynamic>{'sessionId': 'late-session'};
           messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
             requests.add(call);
             switch (call.method) {
               case 'session/new':
-                if (blockedAt == 'session/new' && !pending.isCompleted)
-                  return pending.future;
+                if (!pending.isCompleted) return pending.future;
                 return <String, dynamic>{'sessionId': 'next-session'};
               case 'session/prompt':
                 return <String, dynamic>{
@@ -113,12 +110,24 @@ void main() {
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 100));
             expect(
-              requests.where((call) => call.method == blockedMethod),
+              requests.where((call) => call.method == 'session/new'),
               hasLength(1),
             );
-            await tester.tap(
-              find.byKey(const ValueKey('chat-input-send-or-stop-button')),
-            );
+            if (stopVia == 'stop button') {
+              await tester.tap(
+                find.byKey(const ValueKey('chat-input-send-or-stop-button')),
+              );
+            } else {
+              final active = coordinator.runtimeFor(
+                conversationId: 1001,
+                mode: 'command_overlay',
+              )!;
+              coordinator.unregisterTask(
+                active.currentDispatchTurnId!,
+                conversationId: 1001,
+                mode: 'command_overlay',
+              );
+            }
             await tester.pump();
             expect(
               requests.where((call) => call.method == 'session/prompt'),
@@ -131,24 +140,20 @@ void main() {
               requests.where((call) => call.method == 'session/prompt'),
               isEmpty,
             );
-            expect(
-              requests.where((call) => call.method == 'connect'),
-              isEmpty,
-            );
+            expect(requests.where((call) => call.method == 'connect'), isEmpty);
             expect(
               requests.where((call) => call.method == 'session/new'),
-              hasLength(blockedAt == 'session/new' ? 1 : 0),
+              hasLength(1),
             );
             final closes = requests
                 .where((call) => call.method == 'session/close')
                 .toList();
             expect(closes, hasLength(1));
             expect((closes.single.arguments as Map)['agentId'], 'xiaowan-acp');
-            if (closes.isNotEmpty)
-              expect(
-                (closes.single.arguments as Map)['sessionId'],
-                'late-session',
-              );
+            expect(
+              (closes.single.arguments as Map)['sessionId'],
+              'late-session',
+            );
             final runtime = coordinator.runtimeFor(
               conversationId: 1001,
               mode: 'command_overlay',
@@ -327,6 +332,11 @@ void main() {
           )!;
           expect(runtime.isAiResponding, isTrue);
           expect(runtime.knownAcpSessionIds, contains('overlay-session'));
+          final timeline = tester.widget<ChatMessageList>(
+            find.byType(ChatMessageList),
+          );
+          expect(timeline.messages, same(runtime.messages));
+          expect(timeline.activeAgentTurnIds, runtime.activeAgentTurnIds);
           await emitUpdate(<String, dynamic>{
             'sessionUpdate': 'tool_call',
             'toolCallId': 'read-document',
@@ -335,6 +345,10 @@ void main() {
             'status': 'in_progress',
           });
 
+          expect(
+            tester.widget<ChatMessageList>(find.byType(ChatMessageList)),
+            same(timeline),
+          );
           if (scenario.stop) {
             await tester.tap(
               find.byKey(const ValueKey('chat-input-send-or-stop-button')),
@@ -413,8 +427,9 @@ void main() {
               'stopReason': scenario.result,
             });
           }
-          if (!close.isCompleted)
+          if (!close.isCompleted) {
             close.complete(<String, dynamic>{'closed': true});
+          }
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 100));
           expect(runtime.isAiResponding, isFalse);
@@ -485,6 +500,8 @@ void main() {
           expect(prompts, hasLength(2));
           final firstArgs = prompts.first.arguments as Map;
           final secondArgs = prompts.last.arguments as Map;
+          expect(firstArgs['text'], '整理这份资料');
+          expect(secondArgs['text'], '继续整理第二份资料');
           expect(secondArgs['requestId'], isNot(firstArgs['requestId']));
           expect(secondArgs['sessionId'], 'followup-session');
           expect(runtime.isAiResponding, isTrue);
@@ -512,12 +529,15 @@ void main() {
           );
           expect(tester.takeException(), isNull);
         } finally {
-          if (!prompt.isCompleted)
+          if (!prompt.isCompleted) {
             prompt.complete(<String, dynamic>{'stopReason': 'cancelled'});
-          if (!followup.isCompleted)
+          }
+          if (!followup.isCompleted) {
             followup.complete(<String, dynamic>{'stopReason': 'cancelled'});
-          if (!close.isCompleted)
+          }
+          if (!close.isCompleted) {
             close.complete(<String, dynamic>{'closed': true});
+          }
           await tester.pump();
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
@@ -527,4 +547,81 @@ void main() {
   );
   // Keep the event-emitting scenarios in one native EventChannel lifetime.
   registerEarlyStopTests();
+
+  testWidgets('authorization restores a draft without replaying a turn', (
+    tester,
+  ) async {
+    final requests = <MethodCall>[];
+    messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+      requests.add(call);
+      return switch (call.method) {
+        'session/new' => {'sessionId': 'authorized'},
+        'session/prompt' => {
+          'sessionId': 'authorized',
+          'stopReason': 'end_turn',
+        },
+        'session/close' => {'closed': true},
+        _ => null,
+      };
+    });
+    await StorageService.setJson(kChatResumeAfterAuthKey, {
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'prompt': '准备继续',
+      'messages': [
+        {
+          'id': 'previous',
+          'user': 1,
+          'content': {
+            'text': '先前的问题',
+            'attachments': [
+              {'name': 'notes.txt', 'path': '/previous/notes.txt'},
+            ],
+          },
+        },
+      ],
+    });
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('zh'),
+          home: const Scaffold(
+            body: ChatBotSheet(launchScene: ChatBotLaunchScene.resumeAfterAuth),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(requests.where((call) => call.method == 'session/new'), isEmpty);
+      expect(
+        requests.where((call) => call.method == 'session/prompt'),
+        isEmpty,
+      );
+      final input = tester.widget<ChatInputArea>(find.byType(ChatInputArea));
+      expect(input.controller.text, '准备继续');
+      expect(input.isProcessing, isFalse);
+      expect(StorageService.getJson(kChatResumeAfterAuthKey), isNull);
+      input.controller.text = '更新后的问题';
+      input.onSendMessage();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final call = requests.singleWhere((c) => c.method == 'session/prompt');
+      final args = call.arguments as Map;
+      expect(args['text'], '更新后的问题');
+      expect(args['attachments'] ?? const [], isEmpty);
+      final list = tester.widget<ChatMessageList>(find.byType(ChatMessageList));
+      expect(list.messages.where((m) => m.id == 'previous'), hasLength(1));
+      expect(list.messages.where((m) => m.text == '更新后的问题'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
 }

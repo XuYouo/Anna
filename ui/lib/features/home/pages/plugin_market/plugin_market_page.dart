@@ -362,7 +362,4 @@ class _PluginMarketPageState extends State<PluginMarketPage>
             .trim() ??
         '';
   }
-
-  String _text(String zh, String en) =>
-      Localizations.localeOf(context).languageCode == 'en' ? en : zh;
 }

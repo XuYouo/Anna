@@ -26,17 +26,27 @@ class _SvgTestAssetBundle extends CachingAssetBundle {
   }
 }
 
-Future<void> _settleDirectory(WidgetTester tester) async {
+Future<void> _settleWorkspace(
+  WidgetTester tester, {
+  bool waitForText = false,
+}) async {
   for (var i = 0; i < 100; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
     await tester.pump();
-    if (find.text('正在加载工作区…').evaluate().isEmpty &&
-        find.text('Loading workspace…').evaluate().isEmpty)
+    if (waitForText) {
+      if (find
+          .byKey(const ValueKey('workspace-inline-preview-edit'))
+          .evaluate()
+          .isNotEmpty)
+        return;
+    } else if (find.text('正在加载工作区…').evaluate().isEmpty &&
+        find.text('Loading workspace…').evaluate().isEmpty) {
       return;
+    }
   }
-  fail('Directory loading did not finish');
+  fail('Workspace loading did not finish');
 }
 
 void main() {
@@ -86,7 +96,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     expect(find.text('工作区'), findsNothing);
     expect(find.text('/workspace'), findsOneWidget);
@@ -94,17 +104,14 @@ void main() {
 
     await tester.tap(find.text('docs'));
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     expect(find.text('/workspace'), findsOneWidget);
     expect(find.text('note.md'), findsOneWidget);
 
     await tester.tap(find.text('note.md'));
     await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pump();
+    await _settleWorkspace(tester, waitForText: true);
 
     expect(
       find.byKey(const ValueKey('workspace-inline-preview-edit')),
@@ -113,7 +120,7 @@ void main() {
 
     await tester.tap(find.text('/workspace'));
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     expect(find.text('root.txt'), findsOneWidget);
     expect(
@@ -146,30 +153,26 @@ void main() {
       ),
     );
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     await tester.tap(find.text('docs'));
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     await tester.tap(find.text('note.md'));
     await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pump();
+    await _settleWorkspace(tester, waitForText: true);
 
     expect(
       find.byKey(const ValueKey('workspace-inline-preview-edit')),
       findsOneWidget,
     );
 
-    final dynamic editButton = tester.widget(
+    await tester.tap(
       find.byKey(const ValueKey('workspace-inline-preview-edit')),
     );
-    await editButton.onPressed();
     await tester.pump();
-    await _settleDirectory(tester);
+    await _settleWorkspace(tester);
 
     expect(find.byType(TextField), findsOneWidget);
 
@@ -179,10 +182,11 @@ void main() {
     final dynamic saveButton = tester.widget(
       find.byKey(const ValueKey('workspace-inline-preview-save')),
     );
-    await saveButton.onPressed();
+    await tester.runAsync(() async {
+      await saveButton.onPressed();
+    });
     await tester.pump();
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(await noteFile.readAsString(), '# updated content');
     });
     await tester.pump();

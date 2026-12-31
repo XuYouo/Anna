@@ -1,14 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ui/features/home/pages/chat/services/chat_conversation_runtime_coordinator.dart';
+import 'package:ui/chat/runtime/chat_conversation_runtime_coordinator.dart';
 import 'package:ui/features/home/pages/command_overlay/chat_bot_sheet.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/chat_input_area.dart';
-import 'package:ui/features/home/pages/command_overlay/widgets/message_bubble.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/services/screen_dialog_service.dart';
@@ -39,7 +36,7 @@ void main() {
         case 'createConversation':
           return 1001;
         case 'getConversations':
-        case 'getSceneCatalog':
+        case 'getSceneModelCatalog':
         case 'getSceneModelBindings':
           return <Map<String, dynamic>>[];
         case 'getSceneVoiceConfig':

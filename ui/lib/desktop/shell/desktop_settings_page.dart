@@ -15,9 +15,9 @@ import 'package:ui/desktop/shell/desktop_navigation.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
-import 'package:ui/features/home/pages/settings/app_icon_setting.dart';
-import 'package:ui/features/home/widgets/home_drawer_search_field.dart';
-import 'package:ui/features/home/widgets/home_quick_prompt_icon.dart';
+import 'package:ui/widgets/app_icon_setting.dart';
+import 'package:ui/widgets/conversations/home_drawer_search_field.dart';
+import 'package:ui/widgets/conversations/home_quick_prompt_icon.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -653,7 +653,14 @@ class _AppearanceSettings extends StatelessWidget {
                     );
                   },
                 ),
-                const AppIconSetting(desktop: true),
+                AppIconSetting(
+                  desktop: true,
+                  onError: (context, message) => showDesktopNotification(
+                    context,
+                    message,
+                    tone: DesktopNotificationTone.error,
+                  ),
+                ),
               ],
             ),
             DesktopDetailSection(
