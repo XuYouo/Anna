@@ -120,14 +120,39 @@ void main() {
       final normalDy = tester.getTopLeft(find.text('普通会话')).dy;
       expect(pinnedDy, lessThan(normalDy));
 
-      // Collapse project group via header tap: steady folder icon + rotating chevron.
+      // Collapse project group via header tap: steady folder icon + hover chevron to right of title.
       final projectHeader = find.byKey(const ValueKey('project-header-/work/app'));
+      final projectChevron = find.descendant(
+        of: projectHeader,
+        matching: find.byIcon(LucideIcons.chevronDown),
+      );
+      final projectChevronOpacity = find.descendant(
+        of: projectHeader,
+        matching: find.byType(AnimatedOpacity),
+      );
       expect(
         find.descendant(
           of: projectHeader,
           matching: find.byIcon(LucideIcons.folder),
         ),
         findsOneWidget,
+      );
+      expect(
+        tester.getRect(projectChevron).left,
+        greaterThanOrEqualTo(tester.getRect(find.text('应用项目')).right),
+      );
+      expect(
+        tester.widget<AnimatedOpacity>(projectChevronOpacity).opacity,
+        0.0,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(projectHeader));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        tester.widget<AnimatedOpacity>(projectChevronOpacity).opacity,
+        1.0,
       );
       expect(
         tester
@@ -161,6 +186,12 @@ void main() {
             )
             .turns,
         -0.25,
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        tester.widget<AnimatedOpacity>(projectChevronOpacity).opacity,
+        0.0,
       );
 
       final search = find.byKey(const ValueKey('sidebar-search-button'));
@@ -317,6 +348,36 @@ void main() {
       );
 
       expect(find.text('归档的历史'), findsNothing);
+      final archivedHeader = find.byKey(
+        const ValueKey('sidebar-archived-header'),
+      );
+      final archivedChevron = find.descendant(
+        of: archivedHeader,
+        matching: find.byIcon(LucideIcons.chevronDown),
+      );
+      final archivedChevronOpacity = find.descendant(
+        of: archivedHeader,
+        matching: find.byType(AnimatedOpacity),
+      );
+      expect(
+        tester.getRect(archivedChevron).left,
+        greaterThanOrEqualTo(tester.getRect(find.text('已归档')).right),
+      );
+      expect(
+        tester.widget<AnimatedOpacity>(archivedChevronOpacity).opacity,
+        0.0,
+      );
+      final archivedMouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await archivedMouse.addPointer(location: Offset.zero);
+      addTearDown(archivedMouse.removePointer);
+      await archivedMouse.moveTo(tester.getCenter(archivedHeader));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedOpacity>(archivedChevronOpacity).opacity,
+        1.0,
+      );
       await tester.tap(find.text('已归档'));
       await tester.pumpAndSettle();
       expect(find.text('归档的历史'), findsOneWidget);

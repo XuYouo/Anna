@@ -21,8 +21,6 @@ import 'package:ui/widgets/glass_popup.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_menu.dart';
 
-const Duration _kSectionToggleDuration = Duration(milliseconds: 260);
-
 /// Sidebar surface shared with the desktop shell.
 Color desktopSidebarColor(
   BuildContext context, {
@@ -1014,24 +1012,9 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
           onTap: widget.onToggle,
           borderRadius: BorderRadius.circular(10),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 3, 2, 3),
+            padding: const EdgeInsets.fromLTRB(10, 3, 2, 3),
             child: Row(
               children: [
-                AnimatedRotation(
-                  turns: widget.expanded ? 0 : -0.25,
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
-                  child: Icon(
-                    LucideIcons.chevronDown,
-                    size: 13,
-                    color: _hover
-                        ? palette.textSecondary
-                        : palette.textTertiary,
-                  ),
-                ),
-                const SizedBox(width: 4),
                 Icon(
                   project == null
                       ? LucideIcons.messagesSquare
@@ -1039,19 +1022,45 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   size: 15,
                   color: palette.textSecondary,
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Tooltip(
                     message: project?.cwd ?? '每个会话使用独立目录',
-                    child: Text(
-                      project?.name ?? '无项目',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: palette.textPrimary,
-                      ),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            project?.name ?? '无项目',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedOpacity(
+                          opacity: _hover ? 1.0 : 0.0,
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 140),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedRotation(
+                            turns: widget.expanded ? 0 : -0.25,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            child: Icon(
+                              LucideIcons.chevronDown,
+                              size: 13,
+                              color: palette.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1086,7 +1095,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
   }
 }
 
-class _ArchivedHeader extends StatelessWidget {
+class _ArchivedHeader extends StatefulWidget {
   final int count;
   final bool expanded;
   final VoidCallback onTap;
@@ -1098,46 +1107,81 @@ class _ArchivedHeader extends StatelessWidget {
   });
 
   @override
+  State<_ArchivedHeader> createState() => _ArchivedHeaderState();
+}
+
+class _ArchivedHeaderState extends State<_ArchivedHeader> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: const ValueKey('sidebar-archived-header'),
-        onTap: onTap,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Material(
+        color: _hover
+            ? palette.textPrimary.withValues(alpha: 0.04)
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          child: Row(
-            children: [
-              AnimatedRotation(
-                turns: expanded ? 0 : -0.25,
-                duration: _kSectionToggleDuration,
-                curve: Curves.easeInOutCubicEmphasized,
-                child: Icon(
-                  LucideIcons.chevronDown,
-                  size: 12,
+        child: InkWell(
+          key: const ValueKey('sidebar-archived-header'),
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.archive,
+                  size: 13,
                   color: palette.textTertiary,
                 ),
-              ),
-              const SizedBox(width: 6),
-              Icon(LucideIcons.archive, size: 13, color: palette.textTertiary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '已归档',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: palette.textSecondary,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '已归档',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      AnimatedOpacity(
+                        opacity: _hover ? 1.0 : 0.0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 140),
+                        curve: Curves.easeOutCubic,
+                        child: AnimatedRotation(
+                          turns: widget.expanded ? 0 : -0.25,
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          curve: Curves.easeOutCubic,
+                          child: Icon(
+                            LucideIcons.chevronDown,
+                            size: 12,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              Text(
-                '$count',
-                style: TextStyle(fontSize: 11, color: palette.textTertiary),
-              ),
-            ],
+                Text(
+                  '${widget.count}',
+                  style: TextStyle(fontSize: 11, color: palette.textTertiary),
+                ),
+              ],
+            ),
           ),
         ),
       ),
