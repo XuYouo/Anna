@@ -66,7 +66,19 @@ bash "$SCRIPT_DIR/prepare_resources.sh"
 
 TARGET_ARGS=(-t "${OMNI_ENTRYPOINT:-lib/main.dart}")
 
-(cd "$HOST_DIR" && "$FLUTTER" build macos "--$MODE" "${TARGET_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
+# Synchronize build-name / build-number with app/build.gradle.kts so Android
+# and macOS ship with the same version string (supports 4-part versions like 0.0.0.1).
+APP_VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/app/build.gradle.kts" | head -n 1)"
+APP_VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$REPO_ROOT/app/build.gradle.kts" | head -n 1)"
+VERSION_ARGS=()
+if [ -n "$APP_VERSION_NAME" ]; then
+  VERSION_ARGS+=(--build-name="$APP_VERSION_NAME")
+fi
+if [ -n "$APP_VERSION_CODE" ]; then
+  VERSION_ARGS+=(--build-number="$APP_VERSION_CODE")
+fi
+
+(cd "$HOST_DIR" && "$FLUTTER" build macos "--$MODE" "${TARGET_ARGS[@]}" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
 if [ "$MODE" = "profile" ]; then
   CONFIG="Release"
@@ -78,6 +90,14 @@ APP_BUNDLE="$HOST_DIR/build/macos/Build/Products/$CONFIG/Anna.app"
 if [ ! -d "$APP_BUNDLE" ]; then
   echo "error: expected app bundle not found: $APP_BUNDLE" >&2
   exit 1
+fi
+
+if [ -n "$APP_VERSION_NAME" ]; then
+  BUNDLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+  if [ "$BUNDLED_VERSION" != "$APP_VERSION_NAME" ]; then
+    echo "error: macOS bundle version ($BUNDLED_VERSION) does not match app/build.gradle.kts ($APP_VERSION_NAME); update macos/Runner/Configs/AppInfo.xcconfig" >&2
+    exit 1
+  fi
 fi
 
 if [ "$SKIP_SIDECAR" != "1" ]; then

@@ -58,6 +58,8 @@ struct RunnerTests {
     let bundle = Bundle.main
     #expect(bundle.bundleIdentifier == "com.xuyouo.anna.macos")
     #expect(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Anna")
+    #expect(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "0.0.0.1")
+    #expect(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String == "1")
     #expect(bundle.executableURL?.lastPathComponent == "Anna")
     let previous = NSApp.applicationIconImage
     defer { NSApp.applicationIconImage = previous }

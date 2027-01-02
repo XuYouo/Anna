@@ -1136,7 +1136,7 @@ packages:
       path: "../../ui"
       relative: true
     source: path
-    version: "1.0.0+1"
+    version: "0.0.0+1"
   url_launcher:
     dependency: transitive
     description:

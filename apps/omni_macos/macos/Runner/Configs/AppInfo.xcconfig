@@ -2,3 +2,6 @@
 PRODUCT_NAME = Anna
 PRODUCT_BUNDLE_IDENTIFIER = com.xuyouo.anna.macos
 PRODUCT_COPYRIGHT = Copyright © 2026 OmniMind. All rights reserved.
+// Keep synchronized with app/build.gradle.kts versionName / versionCode.
+ANNA_APP_VERSION = 0.0.0.1
+ANNA_BUILD_NUMBER = 1

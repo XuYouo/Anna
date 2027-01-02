@@ -2,7 +2,9 @@ name: omni_macos
 description: "Standalone macOS host for Anna embedding the shared ui package."
 publish_to: 'none'
 
-version: 1.0.0+1
+# App display version is 0.0.0.1 (synchronized across app/build.gradle.kts and
+# macos/Runner/Configs/AppInfo.xcconfig); pubspec.yaml requires 3-part SemVer.
+version: 0.0.0+1
 
 environment:
   sdk: ^3.13.0

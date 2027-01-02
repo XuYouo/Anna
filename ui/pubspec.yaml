@@ -15,7 +15,9 @@ description: "A new Flutter module project."
 # This version is used _only_ for the Runner app, which is used if you just do
 # a `flutter run`. It has no impact on any other native host app that you embed
 # your Flutter project into.
-version: 1.0.0+1
+# App display version is 0.0.0.1 (synchronized across app/build.gradle.kts and
+# apps/omni_macos/macos/Runner/Configs/AppInfo.xcconfig); pubspec.yaml requires 3-part SemVer.
+version: 0.0.0+1
 
 environment:
   sdk: ^3.13.0

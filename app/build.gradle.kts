@@ -225,7 +225,7 @@ android {
         targetSdk = 37
         // Keep the Android version code monotonic for installable updates.
         versionCode = 1
-        versionName = "0.0.1"
+        versionName = "0.0.0.1"
         buildConfigField("String", "GITHUB_UPDATE_REPO", buildConfigString(githubUpdateRepo))
         buildConfigField("String", "DEBUG_LLMTHU_API_BASE", buildConfigString(""))
         buildConfigField("String", "DEBUG_LLMTHU_API_KEY", buildConfigString(""))
