@@ -22,21 +22,20 @@ extension DesktopSchedules on DesktopWorkbenchController {
   }
 
   void _restoreSchedules() {
-    if (store
-            .loadWorkbenchItems('backgroundSchedules')
-            .firstOrNull?['enabled'] ==
-        true) {
-      _backgroundSchedules = true;
-      _trackBackground(
-        DesktopWindowChrome.instance.setBackgroundSchedules(true).catchError((
-          Object e,
-        ) {
-          _backgroundSchedules = false;
-          _changed();
-          onNotice?.call('窗口关闭后继续运行设置未能恢复');
-        }),
-      );
-    }
+    final saved = store
+        .loadWorkbenchItems('backgroundSchedules')
+        .firstOrNull?['enabled'];
+    final enabled = saved is bool ? saved : true;
+    _backgroundSchedules = enabled;
+    _trackBackground(
+      DesktopWindowChrome.instance.setBackgroundSchedules(enabled).catchError((
+        Object e,
+      ) {
+        _backgroundSchedules = !enabled;
+        _changed();
+        onNotice?.call('窗口关闭后继续运行设置未能恢复');
+      }),
+    );
     var repaired = false;
     for (final value in store.loadWorkbenchItems('schedules')) {
       try {

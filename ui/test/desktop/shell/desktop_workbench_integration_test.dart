@@ -217,10 +217,10 @@ void main() {
     await pumpFrames(tester, frames: 12);
 
     // Theme switch to dark from sidebar bottom menu.
-    await tester.tap(find.byType(PopupMenuButton<ThemeMode>));
+    await tester.tap(find.byKey(const ValueKey('sidebar-theme-menu')));
     await pumpFrames(tester);
     await tester.tap(find.text('深色').last);
-    await pumpFrames(tester, frames: 10);
+    await pumpFrames(tester, frames: 18);
     expect(
       Theme.of(tester.element(find.byType(DesktopComposer))).brightness,
       Brightness.dark,

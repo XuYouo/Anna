@@ -87,7 +87,7 @@ class DesktopWorkbenchController extends ChangeNotifier {
   final _subagentWaits = <Completer<void>>{};
   Future<void> _scheduleWrites = Future.value();
   Timer? _scheduleTimer;
-  bool _backgroundSchedules = false;
+  bool _backgroundSchedules = true;
   final DesktopProviderService providerService;
   final List<DesktopProvider> _providers = [];
   final _catalog = <String, DesktopAgentCatalog>{};

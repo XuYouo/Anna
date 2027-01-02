@@ -8,17 +8,47 @@ class AppDelegate: FlutterAppDelegate {
     Self.augmentPathForChildProcesses()
   }
 
+  private func mainWindow(in app: NSApplication) -> MainFlutterWindow? {
+    if let outlet = mainFlutterWindow as? MainFlutterWindow {
+      return outlet
+    }
+    return app.windows.compactMap { $0 as? MainFlutterWindow }.first
+  }
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    if let main = mainWindow(in: sender), main.keepRunningOnClose {
+      return false
+    }
     return true
   }
 
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if let main = sender.windows.first(where: { $0 is MainFlutterWindow }) {
-      if main.isMiniaturized { main.deminiaturize(self) }
-      main.makeKeyAndOrderFront(self)
+    if let main = mainWindow(in: sender) {
+      main.restoreFromBackground(self)
       return false
     }
     return true
+  }
+
+  override func applicationDidBecomeActive(_ notification: Notification) {
+    super.applicationDidBecomeActive(notification)
+    if let main = mainWindow(in: NSApp),
+       main.isHiddenInBackground,
+       !main.isVisible,
+       !main.isMiniaturized {
+      main.restoreFromBackground(self)
+    }
+  }
+
+  override func applicationWillTerminate(_ notification: Notification) {
+    mainWindow(in: NSApp)?.endBackgroundActivity()
+    super.applicationWillTerminate(notification)
+  }
+
+  @IBAction func showMainWindow(_ sender: Any?) {
+    guard let main = mainWindow(in: NSApp) else { return }
+    main.restoreFromBackground(sender)
+    NSApp.activate(ignoringOtherApps: true)
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {

@@ -608,17 +608,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   void _presentWorkspace(int tab) {
     if (_schedulesOpen) _showChatPane();
-    if (!_hasWorkspace) {
-      _showSnack('请先选择项目，或发送消息创建独立目录');
-      return;
-    }
     final record = controller.selectedConversation;
     final cwd = record?.cwd ?? controller.newChatCwd;
-    if (cwd == null) return;
     if (tab == 2) {
+      final terminalCwd = cwd ?? _terminalFallbackCwd;
       if (launchDesktopPty != null) {
         final existing =
-            _terminals.current(cwd) ?? _terminals.tabs(cwd).lastOrNull;
+            _terminals.current(terminalCwd) ??
+            _terminals.tabs(terminalCwd).lastOrNull;
         if (existing != null) {
           _selectRightPaneTab(
             record,
@@ -629,14 +626,20 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         } else {
           _openNewTerminalTab(record, cwd, replaceActiveNewTab: true);
         }
-      } else {
+      } else if (cwd != null) {
         _selectRightPaneTab(
           record,
           cwd,
           _RightPaneTab.commandTerminal,
           replaceActiveNewTab: true,
         );
+      } else {
+        _showSnack('请先选择项目，或发送消息创建独立目录');
       }
+      return;
+    }
+    if (cwd == null) {
+      _showSnack('请先选择项目，或发送消息创建独立目录');
       return;
     }
     _selectRightPaneTab(
@@ -648,12 +651,11 @@ extension _DesktopActions on DesktopWorkbenchPageState {
   }
 
   bool _isTerminalTabActive() {
-    if (!controller.workspacePanelOpen || !_hasWorkspace || _schedulesOpen) {
+    if (!controller.workspacePanelOpen || _schedulesOpen) {
       return false;
     }
     final record = controller.selectedConversation;
     final cwd = record?.cwd ?? controller.newChatCwd;
-    if (cwd == null) return false;
     final tabs = _liveRightPaneTabs(record, cwd);
     final active = _resolveActiveRightTab(record, cwd, tabs);
     return active.kind == _RightPaneTabKind.terminal ||
@@ -790,19 +792,20 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   List<_RightPaneTab> _liveRightPaneTabs(
     DesktopConversationRecord? record,
-    String cwd,
+    String? cwd,
   ) {
     final scope = _rightPaneScope(record);
+    final terminalCwd = cwd ?? _terminalFallbackCwd;
     final stored = _rightPaneTabs.putIfAbsent(scope, () => <_RightPaneTab>[]);
     final live = <_RightPaneTab>[];
     for (final tab in stored) {
       final valid = switch (tab.kind) {
-        _RightPaneTabKind.newTab ||
+        _RightPaneTabKind.newTab => true,
         _RightPaneTabKind.files ||
         _RightPaneTabKind.git ||
-        _RightPaneTabKind.commandTerminal => true,
+        _RightPaneTabKind.commandTerminal => cwd != null,
         _RightPaneTabKind.terminal =>
-          _terminals.byId(cwd, tab.terminalId!) != null,
+          _terminals.byId(terminalCwd, tab.terminalId!) != null,
         _RightPaneTabKind.pendingSide =>
           record != null &&
               _pendingSideChats[tab.pendingSideId!]?.parentId == record.id,
@@ -818,9 +821,11 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       };
       if (valid && !live.contains(tab)) live.add(tab);
     }
-    for (final session in _terminals.tabs(cwd)) {
-      final tab = _RightPaneTab.terminal(session.id);
-      if (!live.contains(tab)) live.add(tab);
+    if (cwd != null) {
+      for (final session in _terminals.tabs(cwd)) {
+        final tab = _RightPaneTab.terminal(session.id);
+        if (!live.contains(tab)) live.add(tab);
+      }
     }
     if (record != null) {
       final side = controller.sideConversation;
@@ -848,7 +853,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   _RightPaneTab _resolveActiveRightTab(
     DesktopConversationRecord? record,
-    String cwd,
+    String? cwd,
     List<_RightPaneTab> tabs,
   ) {
     final scope = _rightPaneScope(record);
@@ -890,14 +895,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     return fallback;
   }
 
-  void _openNewRightPaneTab(DesktopConversationRecord? record, String cwd) {
+  void _openNewRightPaneTab(DesktopConversationRecord? record, String? cwd) {
     final tab = _RightPaneTab.newTab(_nextNewTabId++);
     _selectRightPaneTab(record, cwd, tab);
   }
 
   void _replaceOrSelectRightPaneTab(
     DesktopConversationRecord? record,
-    String cwd,
+    String? cwd,
     _RightPaneTab sourceNewTab,
     _RightPaneTab target,
   ) {
@@ -920,11 +925,12 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   void _selectRightPaneTab(
     DesktopConversationRecord? record,
-    String cwd,
+    String? cwd,
     _RightPaneTab tab, {
     bool replaceActiveNewTab = false,
   }) {
     final scope = _rightPaneScope(record);
+    final terminalCwd = cwd ?? _terminalFallbackCwd;
     final tabs = _liveRightPaneTabs(record, cwd);
     final list = _rightPaneTabs[scope]!;
     final current = _activeRightTabs[scope];
@@ -967,7 +973,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
           controller.setWorkspacePanelOpen(true);
         }
       case _RightPaneTabKind.terminal:
-        _terminals.selectById(cwd, tab.terminalId!);
+        _terminals.selectById(terminalCwd, tab.terminalId!);
         if (!controller.workspacePanelOpen) {
           controller.setWorkspacePanelOpen(true);
         }
@@ -994,13 +1000,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   void _openNewTerminalTab(
     DesktopConversationRecord? record,
-    String cwd, {
+    String? cwd, {
     _RightPaneTab? replaceTab,
     bool replaceActiveNewTab = false,
   }) {
+    final terminalCwd = cwd ?? _terminalFallbackCwd;
     if (launchDesktopPty != null) {
       try {
-        final session = _terminals.start(cwd);
+        final session = _terminals.start(terminalCwd);
         final tab = _RightPaneTab.terminal(session.id);
         if (replaceTab != null) {
           _replaceOrSelectRightPaneTab(record, cwd, replaceTab, tab);
@@ -1015,6 +1022,10 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       } catch (error) {
         _showSnack('无法启动终端：${workbenchError(error)}');
       }
+      return;
+    }
+    if (cwd == null) {
+      _showSnack('请先选择项目，或发送消息创建独立目录');
       return;
     }
     if (replaceTab != null) {
@@ -1036,12 +1047,13 @@ extension _DesktopActions on DesktopWorkbenchPageState {
 
   Future<void> _closeRightPaneTab(
     DesktopConversationRecord? record,
-    String cwd,
+    String? cwd,
     _RightPaneTab tab,
   ) async {
     final scope = _rightPaneScope(record);
+    final terminalCwd = cwd ?? _terminalFallbackCwd;
     if (tab.kind == _RightPaneTabKind.terminal) {
-      final session = _terminals.byId(cwd, tab.terminalId!);
+      final session = _terminals.byId(terminalCwd, tab.terminalId!);
       if (session != null && session.running) {
         final confirmed = await confirmWorkbenchAction(
           context,
@@ -1301,7 +1313,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
     bool narrow = false,
   }) {
     final cwd = record?.cwd ?? controller.newChatCwd;
-    if (cwd == null) return const SizedBox.shrink();
+    final terminalCwd = cwd ?? _terminalFallbackCwd;
     final inputId = record?.id ?? _homeDraftKey;
     final tabs = _liveRightPaneTabs(record, cwd);
     final active = _resolveActiveRightTab(record, cwd, tabs);
@@ -1363,13 +1375,14 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         active.kind == _RightPaneTabKind.files ||
         active.kind == _RightPaneTabKind.git ||
         active.kind == _RightPaneTabKind.commandTerminal;
-    if (workspaceTabActive) {
+    if (cwd != null && workspaceTabActive) {
       _mountedWorkspaceCwd = cwd;
-    } else if (!hasWorkspaceTab || _mountedWorkspaceCwd != cwd) {
+    } else if (cwd == null || !hasWorkspaceTab || _mountedWorkspaceCwd != cwd) {
       _mountedWorkspaceCwd = null;
     }
     final keepWorkspaceMounted =
-        hasWorkspaceTab && _mountedWorkspaceCwd == cwd;
+        cwd != null && hasWorkspaceTab && _mountedWorkspaceCwd == cwd;
+    final backgroundActive = AppBackgroundService.current.isActive;
 
     Widget? activeNonWorkspaceBody;
     switch (active.kind) {
@@ -1381,31 +1394,43 @@ extension _DesktopActions on DesktopWorkbenchPageState {
                   .where((c) => c.thread.kind == DesktopThreadKind.side)
                   .toList(growable: false);
         activeNonWorkspaceBody = DesktopRightPaneNewTab(
-          key: ValueKey('new-tab-body-${active.newTabId}-$cwd'),
+          key: ValueKey('new-tab-body-${active.newTabId}-${cwd ?? 'none'}'),
           cwd: cwd,
-          onOpenFiles: () => _replaceOrSelectRightPaneTab(
-            record,
-            cwd,
-            active,
-            _RightPaneTab.files,
-          ),
-          onOpenGit: () => _replaceOrSelectRightPaneTab(
-            record,
-            cwd,
-            active,
-            _RightPaneTab.git,
-          ),
+          transparentBackground: backgroundActive,
+          projects: cwd == null
+              ? controller.projects
+              : const <DesktopProjectGroup>[],
+          onOpenDirectory: () => unawaited(_openDirectoryFlow()),
+          onSelectProject: (path) => unawaited(_chooseDraftProject(path)),
+          onOpenFiles: cwd == null
+              ? null
+              : () => _replaceOrSelectRightPaneTab(
+                  record,
+                  cwd,
+                  active,
+                  _RightPaneTab.files,
+                ),
+          onOpenGit: cwd == null
+              ? null
+              : () => _replaceOrSelectRightPaneTab(
+                  record,
+                  cwd,
+                  active,
+                  _RightPaneTab.git,
+                ),
           onOpenTerminal: () =>
               _openNewTerminalTab(record, cwd, replaceTab: active),
-          onOpenFile: (relativePath) {
-            _openFileRequest.value = relativePath;
-            _replaceOrSelectRightPaneTab(
-              record,
-              cwd,
-              active,
-              _RightPaneTab.files,
-            );
-          },
+          onOpenFile: cwd == null
+              ? null
+              : (relativePath) {
+                  _openFileRequest.value = relativePath;
+                  _replaceOrSelectRightPaneTab(
+                    record,
+                    cwd,
+                    active,
+                    _RightPaneTab.files,
+                  );
+                },
           onOpenSideChat: record == null
               ? null
               : () => _openPendingSideChat(record, replaceTab: active),
@@ -1429,7 +1454,7 @@ extension _DesktopActions on DesktopWorkbenchPageState {
       case _RightPaneTabKind.commandTerminal:
         break;
       case _RightPaneTabKind.terminal:
-        final session = _terminals.byId(cwd, active.terminalId!)!;
+        final session = _terminals.byId(terminalCwd, active.terminalId!)!;
         activeNonWorkspaceBody = DesktopTerminalView(
           key: ObjectKey(session),
           session: session,
@@ -1463,7 +1488,6 @@ extension _DesktopActions on DesktopWorkbenchPageState {
         }
     }
 
-    final backgroundActive = AppBackgroundService.current.isActive;
     final body = Stack(
       fit: StackFit.expand,
       children: [

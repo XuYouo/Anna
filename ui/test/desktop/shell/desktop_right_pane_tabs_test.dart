@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -510,6 +511,14 @@ void main() {
     await _pumpFrames(tester, frames: 18);
 
     expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    final searchField = tester.widget<TextField>(
+      find.byKey(const ValueKey('right-pane-new-tab-search')),
+    );
+    expect(searchField.decoration?.filled, isFalse);
+    expect(searchField.decoration?.border, InputBorder.none);
+    expect(searchField.decoration?.enabledBorder, InputBorder.none);
+    expect(searchField.decoration?.focusedBorder, InputBorder.none);
+
     await tester.enterText(
       find.byKey(const ValueKey('right-pane-new-tab-search')),
       'README',
@@ -535,5 +544,209 @@ void main() {
     expect(find.textContaining('# demo'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('新建会话未选项目且输入框为空时也显示右侧栏按钮，支持打开终端或选择项目目录', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final handles = <_FakePtyHandle>[];
+    final previousLauncher = launchDesktopPty;
+    launchDesktopPty = (cwd, command, env) {
+      final handle = _FakePtyHandle(cwd: cwd, command: command);
+      handles.add(handle);
+      return handle.asDesktopPty();
+    };
+    addTearDown(() {
+      launchDesktopPty = previousLauncher;
+      for (final handle in handles) {
+        handle.dispose();
+      }
+    });
+
+    final project = Directory.systemTemp.createTempSync('right-pane-empty-');
+    addTearDown(() {
+      if (project.existsSync()) project.deleteSync(recursive: true);
+    });
+    File('${project.path}/notes.txt').writeAsStringSync('hello');
+
+    final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+    final controller = DesktopWorkbenchController(
+      store: store,
+      runtime: FakeDesktopRuntime(),
+      pickDirectory: () async => project.path,
+    );
+    addTearDown(controller.dispose);
+    await controller.init(restoreSelectedSession: false);
+    controller.ensureProject(project.path);
+
+    await tester.pumpWidget(
+      wrapPage(DesktopWorkbenchPage(controller: controller)),
+    );
+    await _pumpFrames(tester);
+
+    expect(controller.selectedConversationId, isNull);
+    expect(controller.newChatCwd, isNull);
+    expect(
+      find.byKey(const ValueKey('chat-app-bar-workspace-button')),
+      findsOneWidget,
+    );
+
+    // Open right pane while new chat has no project and empty input.
+    await tester.tap(
+      find.byKey(const ValueKey('chat-app-bar-workspace-button')),
+    );
+    await _pumpFrames(tester, frames: 18);
+
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-open-directory')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-terminal')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('right-pane-new-tab-project-${project.path}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-search')),
+      findsNothing,
+    );
+
+    // Can launch an interactive terminal immediately without a project.
+    await tester.tap(find.byKey(const ValueKey('right-pane-new-tab-terminal')));
+    await _pumpFrames(tester);
+    expect(handles, hasLength(1));
+    expect(find.byType(TerminalView), findsOneWidget);
+
+    // Opening a new tab and picking an existing project switches into workspace mode.
+    await tester.tap(find.byKey(const ValueKey('right-pane-add-tab')));
+    await _pumpFrames(tester);
+    await tester.tap(
+      find.byKey(ValueKey('right-pane-new-tab-project-${project.path}')),
+    );
+    await _pumpFrames(tester, frames: 12);
+
+    expect(controller.newChatCwd, project.path);
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-search')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-files')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-git')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  workbenchTest('右侧栏标签页关闭按钮常显，悬停与切换选中时标签宽度与位置保持不变', (
+    tester,
+  ) async {
+    var activeId = 'tab-3';
+    final specs = const [
+      DesktopRightPaneTabSpec(
+        id: 'tab-1',
+        tabKey: ValueKey('stable-tab-1'),
+        label: '新标签页',
+        icon: Icon(Icons.add),
+      ),
+      DesktopRightPaneTabSpec(
+        id: 'tab-2',
+        tabKey: ValueKey('stable-tab-2'),
+        label: '新标签页',
+        icon: Icon(Icons.add),
+      ),
+      DesktopRightPaneTabSpec(
+        id: 'tab-3',
+        tabKey: ValueKey('stable-tab-3'),
+        label: 'Git',
+        icon: Icon(Icons.merge_type),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      wrapPage(
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 520,
+              child: StatefulBuilder(
+                builder: (context, setState) => DesktopRightPaneTabBar(
+                  tabs: specs,
+                  activeTabId: activeId,
+                  onSelectTab: (id) => setState(() => activeId = id),
+                  onCloseTab: (_) {},
+                  onAddTab: () {},
+                  onClosePane: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tab1 = find.byKey(const ValueKey('stable-tab-1'));
+    final tab2 = find.byKey(const ValueKey('stable-tab-2'));
+    final tab3 = find.byKey(const ValueKey('stable-tab-3'));
+
+    // Every closable tab (including inactive ones) renders its close icon immediately.
+    expect(
+      find.descendant(of: tab1, matching: find.byTooltip('关闭标签页')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tab2, matching: find.byTooltip('关闭标签页')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tab3, matching: find.byTooltip('关闭标签页')),
+      findsOneWidget,
+    );
+
+    final initialRect1 = tester.getRect(tab1);
+    final initialRect2 = tester.getRect(tab2);
+    final initialRect3 = tester.getRect(tab3);
+
+    // Hovering an inactive tab does not change any tab's width or position.
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(initialRect1.center);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tab1), initialRect1);
+    expect(tester.getRect(tab2), initialRect2);
+    expect(tester.getRect(tab3), initialRect3);
+
+    // Selecting middle tab keeps all three tabs pinned to the exact same geometry.
+    await tester.tap(tab2);
+    await tester.pumpAndSettle();
+    expect(activeId, 'tab-2');
+    expect(tester.getRect(tab1), initialRect1);
+    expect(tester.getRect(tab2), initialRect2);
+    expect(tester.getRect(tab3), initialRect3);
+
+    // Selecting first tab keeps all three tabs pinned as well.
+    await tester.tap(tab1);
+    await tester.pumpAndSettle();
+    expect(activeId, 'tab-1');
+    expect(tester.getRect(tab1), initialRect1);
+    expect(tester.getRect(tab2), initialRect2);
+    expect(tester.getRect(tab3), initialRect3);
+
+    expect(tester.takeException(), isNull);
   });
 }

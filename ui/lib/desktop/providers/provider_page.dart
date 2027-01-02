@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -479,7 +480,10 @@ class DesktopProvidersPageState extends State<DesktopProvidersPage> {
     );
   }
 
-  Widget _agentContent(AgentCliPreset p) {
+  Widget _agentContent(
+    AgentCliPreset p, {
+    EdgeInsetsGeometry padding = const EdgeInsets.only(bottom: 30),
+  }) {
     final colors = context.omniPalette;
     final installed = c.isPresetInstalled(p);
     final current = c.recordById(widget.conversationId)?.presetId == p.id;
@@ -492,7 +496,7 @@ class DesktopProvidersPageState extends State<DesktopProvidersPage> {
     return ListView(
       key: PageStorageKey('agent-pane-${p.id}'),
       primary: false,
-      padding: const EdgeInsets.only(bottom: 30),
+      padding: padding,
       children: [
         Row(
           children: [
@@ -701,58 +705,76 @@ class DesktopProvidersPageState extends State<DesktopProvidersPage> {
               ),
             ),
           ],
-          child: Column(
+          bodyBuilder: (context, contentPadding) => Column(
             children: [
-              const NodeTransferProgress(),
+              Padding(
+                padding: contentPadding,
+                child: const NodeTransferProgress(),
+              ),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, box) {
-                    if (box.maxWidth < 550) {
+                    final contentWidth = math.max(
+                      0.0,
+                      box.maxWidth - contentPadding.horizontal,
+                    );
+                    if (contentWidth < 550) {
                       return Column(
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OmniSettingsDropdown<String>(
-                                  dropdownKey: const ValueKey('provider-list'),
-                                  value: selected.id,
-                                  compact: true,
-                                  showSelectedLeading: true,
-                                  maxWidth: box.maxWidth,
-                                  searchHint: '搜索提供商',
-                                  options: [
-                                    for (final p in items)
-                                      OmniSettingsOption(
-                                        value: p.id,
-                                        label: p.name,
-                                        leading: AgentBrandIcon(
-                                          agentId: p.id,
-                                          size: 16,
+                          Padding(
+                            padding: contentPadding,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: OmniSettingsDropdown<String>(
+                                    dropdownKey: const ValueKey(
+                                      'provider-list',
+                                    ),
+                                    value: selected.id,
+                                    compact: true,
+                                    showSelectedLeading: true,
+                                    maxWidth: contentWidth,
+                                    searchHint: '搜索提供商',
+                                    options: [
+                                      for (final p in items)
+                                        OmniSettingsOption(
+                                          value: p.id,
+                                          label: p.name,
+                                          leading: AgentBrandIcon(
+                                            agentId: p.id,
+                                            size: 16,
+                                          ),
                                         ),
-                                      ),
-                                  ],
-                                  onChanged: (id) {
-                                    if (id != null) _select(id);
-                                  },
+                                    ],
+                                    onChanged: (id) {
+                                      if (id != null) _select(id);
+                                    },
+                                  ),
                                 ),
-                              ),
-                              TextButton(
-                                key: const ValueKey('open-registry'),
-                                onPressed: widget.onOpenRegistry,
-                                child: const Text('ACP 目录'),
-                              ),
-                            ],
+                                TextButton(
+                                  key: const ValueKey('open-registry'),
+                                  onPressed: widget.onOpenRegistry,
+                                  child: const Text('ACP 目录'),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 15),
-                          Expanded(child: _agentContent(selected)),
+                          Expanded(
+                            child: _agentContent(
+                              selected,
+                              padding: contentPadding.copyWith(bottom: 30),
+                            ),
+                          ),
                         ],
                       );
                     }
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        SizedBox(width: contentPadding.left),
                         SizedBox(
-                          width: (box.maxWidth * .284).clamp(195, 254),
+                          width: (contentWidth * .284).clamp(195, 254),
                           child: _navigation(items, selected),
                         ),
                         VerticalDivider(
@@ -760,8 +782,18 @@ class DesktopProvidersPageState extends State<DesktopProvidersPage> {
                           thickness: .65,
                           color: context.omniPalette.borderSubtle,
                         ),
-                        SizedBox(width: box.maxWidth < 710 ? 18 : 28),
-                        Expanded(child: _agentContent(selected)),
+                        SizedBox(width: contentWidth < 710 ? 18 : 28),
+                        Expanded(
+                          child: _agentContent(
+                            selected,
+                            padding: EdgeInsets.fromLTRB(
+                              0,
+                              0,
+                              contentPadding.right,
+                              30,
+                            ),
+                          ),
+                        ),
                       ],
                     );
                   },
@@ -1044,10 +1076,10 @@ class _ProviderEditorState extends State<_ProviderEditor> {
         child: const Text('保存'),
       ),
     ],
-    child: AbsorbPointer(
+    bodyBuilder: (context, contentPadding) => AbsorbPointer(
       absorbing: loading,
       child: ListView(
-        padding: const EdgeInsets.only(top: 4, bottom: 34),
+        padding: contentPadding.copyWith(top: 4, bottom: 34),
         children: [
           if (previous == null) ...[
             ProviderPresetStrip(
@@ -1337,7 +1369,8 @@ class _DesktopNodePageState extends State<DesktopNodePage> {
             label: const Text('重新检测'),
           ),
         ],
-        child: ListView(
+        bodyBuilder: (context, contentPadding) => ListView(
+          padding: contentPadding,
           children: [
             DesktopDetailSection(
               title: 'Node.js',

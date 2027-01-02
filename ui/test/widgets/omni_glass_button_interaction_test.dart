@@ -149,4 +149,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(activations, 1);
   });
+
+  testWidgets('surfaceOpacity 0 omits LiquidGlass and highlights only on direct hover', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OmniCircleButton(
+              key: const ValueKey('transparent-circle'),
+              icon: Icons.add,
+              tooltip: 'Add',
+              size: 26,
+              iconSize: 14,
+              surfaceOpacity: 0,
+              onPressed: () {},
+            ),
+            OmniCircleButton.popup(
+              key: const ValueKey('transparent-popup-circle'),
+              icon: Icons.more_horiz,
+              tooltip: 'More',
+              size: 26,
+              iconSize: 14,
+              surfaceOpacity: 0,
+              onOpen: (_) {},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LiquidGlass), findsNothing);
+    for (final key in const [
+      ValueKey('transparent-circle'),
+      ValueKey('transparent-popup-circle'),
+    ]) {
+      final style = tester
+          .widget<IconButton>(
+            find.descendant(of: find.byKey(key), matching: find.byType(IconButton)),
+          )
+          .style!;
+      expect(style.backgroundColor?.resolve(const {}), Colors.transparent);
+      final hoveredBg = style.backgroundColor?.resolve(const {WidgetState.hovered});
+      expect(hoveredBg, isNotNull);
+      expect(hoveredBg!.a, greaterThan(0));
+      expect(
+        style.overlayColor?.resolve(const {WidgetState.hovered}),
+        Colors.transparent,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
 }

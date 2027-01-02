@@ -22,7 +22,6 @@ import 'package:ui/services/app_background_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
-import 'package:ui/widgets/navigation/page_route.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 import 'package:ui/widgets/omni_slider.dart';
 import 'package:ui/widgets/settings_ui.dart';
@@ -62,14 +61,17 @@ Future<AgentCliPreset?> openDesktopSettings(
   String? initialPresetId,
   DesktopSettingsSection initial = DesktopSettingsSection.general,
 }) => Navigator.of(context).push(
-  OmniPageRoute<AgentCliPreset>(
+  PageRouteBuilder<AgentCliPreset>(
     settings: const RouteSettings(name: '/desktop/settings'),
-    builder: (_) => DesktopSettingsPage(
-      controller: controller,
-      initial: initial,
-      conversationId: conversationId,
-      initialPresetId: initialPresetId,
-    ),
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (context, animation, secondaryAnimation) =>
+        DesktopSettingsPage(
+          controller: controller,
+          initial: initial,
+          conversationId: conversationId,
+          initialPresetId: initialPresetId,
+        ),
   ),
 );
 
@@ -416,8 +418,9 @@ class _GeneralSettings extends StatelessWidget {
       builder: (context, _) => DesktopDetailPane(
         title: '通用',
         subtitle: '自定义新会话、输入交互与后台运行的默认行为。',
-        child: ListView(
+        bodyBuilder: (context, contentPadding) => ListView(
           key: const PageStorageKey('settings-general'),
+          padding: contentPadding,
           children: [
             DesktopDetailSection(
               title: '会话',
@@ -568,7 +571,7 @@ class _GeneralSettings extends StatelessWidget {
                   title: '关闭窗口后继续运行',
                   translateText: false,
                   padding: padding,
-                  subtitle: '保留定时任务和智能体。按 ⌘Q 退出应用。',
+                  subtitle: '关闭窗口或按 ⌘W 时仅隐藏窗口，保留定时任务和运行中的智能体。按 ⌘Q 退出应用。',
                   trailing: OmniSettingsSwitch(
                     compact: true,
                     value: c.backgroundSchedules,
@@ -609,8 +612,9 @@ class _AppearanceSettings extends StatelessWidget {
       builder: (context, _) => DesktopDetailPane(
         title: '外观',
         subtitle: '自定义工作台主题、侧栏材质、聊天背景与排版尺寸。',
-        child: SingleChildScrollView(
+        bodyBuilder: (context, contentPadding) => SingleChildScrollView(
           key: const PageStorageKey('settings-appearance'),
+          padding: contentPadding,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -895,7 +899,8 @@ class _Shortcuts extends StatelessWidget {
     return DesktopDetailPane(
       title: '键盘快捷键',
       subtitle: '在工作台中使用以下快捷键。',
-      child: ListView(
+      bodyBuilder: (context, contentPadding) => ListView(
+        padding: contentPadding,
         children: [
           group('工作台', const [
             ('新建无项目会话', '⌘ N 或 ⌘ ⇧ N'),
@@ -903,6 +908,7 @@ class _Shortcuts extends StatelessWidget {
             ('展开或收起侧栏', '⌘ B'),
             ('搜索会话', '⌘ K'),
             ('打开设置', '⌘ ,'),
+            ('隐藏窗口', '⌘ W'),
           ]),
           group('会话与工具', [
             ('发送消息', sendWithEnter ? 'Enter' : '⌘ Enter'),

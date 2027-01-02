@@ -150,6 +150,8 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
   final List<String> canceledIds = <String>[];
   final List<String> closedIds = <String>[];
   final List<(String, String)> replies = <(String, String)>[];
+  final List<(String, Map<String, dynamic>?, bool)> questionAnswers =
+      <(String, Map<String, dynamic>?, bool)>[];
   final List<(String, String)> modelChanges = <(String, String)>[];
   final List<(String, String)> modeChanges = <(String, String)>[];
 
@@ -402,6 +404,58 @@ class FakeDesktopRuntime extends ChangeNotifier implements DesktopRuntime {
       toolTitle: toolTitle ?? 'Bash 执行命令',
       toolKind: 'execute',
     );
+    notifyListeners();
+  }
+
+  DesktopPermissionRequest emitPendingQuestion(
+    String conversationId, {
+    required DesktopQuestion question,
+    String? requestId,
+    String? childSessionId,
+  }) {
+    final session = _sessions[conversationId]!;
+    final req = DesktopPermissionRequest(
+      options: const [],
+      requestId: requestId ?? 'q-${++_counter}',
+      childSessionId: childSessionId,
+      question: question,
+      toolTitle: question.message,
+    );
+    if (session.permission == null) {
+      session.permission = req;
+    } else {
+      session.morePermissions.add(req);
+    }
+    notifyListeners();
+    return req;
+  }
+
+  @override
+  void answerQuestion(
+    String conversationId,
+    DesktopPermissionRequest request, {
+    Map<String, dynamic>? content,
+    bool declined = false,
+    bool allowCustomChoices = false,
+  }) {
+    final session = _sessions[conversationId];
+    final question = request.question;
+    if (session == null ||
+        question == null ||
+        !session.pendingPermissions.contains(request)) {
+      throw StateError('此问题已失效');
+    }
+    final validated = content == null
+        ? null
+        : question.validate(content, allowCustomChoices: allowCustomChoices);
+    if (identical(request, session.permission)) {
+      session.permission = session.morePermissions.isEmpty
+          ? null
+          : session.morePermissions.removeAt(0);
+    } else {
+      session.morePermissions.remove(request);
+    }
+    questionAnswers.add((conversationId, validated, declined));
     notifyListeners();
   }
 

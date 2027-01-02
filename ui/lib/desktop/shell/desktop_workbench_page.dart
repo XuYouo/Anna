@@ -183,6 +183,9 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   _AgentRef? _mainNative;
   String? _nativeRoot;
   final _requestSelection = <String, DesktopPermissionRequest>{};
+  final _questionSelection = <String, DesktopPermissionRequest>{};
+  final _questionDrafts =
+      <DesktopPermissionRequest, DesktopQuestionDraftState>{};
   final Object _sidebarChromeOwner = Object();
 
   void _updateAgentPanel(VoidCallback change) => setState(change);
@@ -203,10 +206,14 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   late bool _lastSyncedWorkspaceOpen;
   String get _homeDraftKey => controller.newChatDraftKey;
   String get _homeDraft => controller.draftFor(_homeDraftKey);
-  bool get _hasWorkspace =>
-      controller.selectedConversation != null || controller.newChatCwd != null;
+  String get _terminalFallbackCwd {
+    final home = Platform.environment['HOME']?.trim();
+    if (home != null && home.isNotEmpty) return home;
+    return Directory.current.path;
+  }
+
   bool get _isSideChatActive {
-    if (!controller.workspacePanelOpen || !_hasWorkspace) return false;
+    if (!controller.workspacePanelOpen) return false;
     final record = controller.selectedConversation;
     if (record == null) return false;
     final active = _activeRightTabs[record.id];
@@ -327,7 +334,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   void initState() {
     super.initState();
     _lastSyncedSidebarCollapsed = controller.sidebarCollapsed;
-    _lastSyncedWorkspaceOpen = controller.workspacePanelOpen && _hasWorkspace;
+    _lastSyncedWorkspaceOpen = controller.workspacePanelOpen;
     try {
       loadHdPadPanePreferences(defaultRightWidth: 360);
     } catch (_) {}
@@ -439,6 +446,16 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         (session) => session.pendingPermissions.contains(request),
       ),
     );
+    _questionSelection.removeWhere(
+      (_, request) => !controller.runtime.sessions.values.any(
+        (session) => session.pendingPermissions.contains(request),
+      ),
+    );
+    _questionDrafts.removeWhere(
+      (request, _) => !controller.runtime.sessions.values.any(
+        (session) => session.pendingPermissions.contains(request),
+      ),
+    );
     _pendingSideChats.removeWhere(
       (_, pending) => controller.recordById(pending.parentId) == null,
     );
@@ -460,7 +477,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         MediaQuery.viewPaddingOf(context).horizontal;
 
     final wantWorkspaceOpen =
-        !_schedulesOpen && controller.workspacePanelOpen && _hasWorkspace;
+        !_schedulesOpen && controller.workspacePanelOpen;
     final workspaceChanged = wantWorkspaceOpen != _lastSyncedWorkspaceOpen;
     if (initial ||
         workspaceChanged ||
@@ -500,7 +517,6 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
   }
 
   void _toggleRightPaneUser() {
-    if (!_hasWorkspace) return;
     if (!_isWorkspaceViewport()) {
       setState(() {
         controller.setWorkspacePanelOpen(true);
@@ -613,7 +629,15 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       final session = selected == null
           ? null
           : controller.runtime.lookup(selected.id);
+      final hasPendingQuestion =
+          selected != null &&
+          _pendingRequestsFor(
+            selected,
+            _AgentRowData.collect(controller, selected.id),
+            questionsOnly: true,
+          ).isNotEmpty;
       if (selected != null &&
+          !hasPendingQuestion &&
           (session?.busy == true || controller.isSending(selected.id))) {
         unawaited(controller.cancel(selected.id));
         return KeyEventResult.handled;
@@ -1237,10 +1261,10 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       showMenuButton: !padHeader,
       showSidebarExpandButton: padHeader && leftHidden,
       showTrafficLightInset: !padHeader || leftHidden,
-      workspacePaneVisible: _hasWorkspace && padHeader && !rightHidden,
+      workspacePaneVisible: padHeader && !rightHidden,
       onMenuTap: _toggleLeftPaneUser,
       onConversationPaneTap: padHeader ? _toggleLeftPaneUser : null,
-      onWorkspacePaneTap: _hasWorkspace ? _toggleFiles : null,
+      onWorkspacePaneTap: _toggleFiles,
       onSchedules: leftHidden ? _showSchedulePane : null,
       onNewConversation: () => unawaited(_createConversationFlow()),
       sideChats: sideChats,
@@ -1287,9 +1311,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
 
   Widget _buildTabletWorkspacePane() {
     final record = controller.selectedConversation;
-    if (!_hasWorkspace ||
-        !controller.workspacePanelOpen ||
-        currentPadLayout().rightWidth <= 0) {
+    if (!controller.workspacePanelOpen || currentPadLayout().rightWidth <= 0) {
       return const SizedBox.shrink();
     }
     return _workspaceContent(record);
@@ -1301,11 +1323,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         ? null
         : controller.runtime.lookup(record.id);
     final backgroundActive = AppBackgroundService.current.isActive;
-    final pageIndex = (_narrowPaneIndex == 2 && !_hasWorkspace)
-        ? 1
-        : _narrowPaneIndex;
     return IndexedStack(
-      index: pageIndex,
+      index: _narrowPaneIndex,
       children: [
         _buildSidebar(backgroundActive: backgroundActive),
         _mainDestination(
@@ -1325,10 +1344,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
           ),
           leftHidden: true,
         ),
-        if (_hasWorkspace)
-          _workspaceContent(record, narrow: true)
-        else
-          const SizedBox.shrink(),
+        _workspaceContent(record, narrow: true),
       ],
     );
   }
@@ -1401,6 +1417,43 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
       }
     }
     final homeGreeting = HomeGreetingSettingsService.notifier.value;
+    final pendingQuestions = record == null
+        ? const <(String, DesktopPermissionRequest)>[]
+        : _pendingRequestsFor(record, agents, questionsOnly: true);
+    final activeQuestionEntry = pendingQuestions.isEmpty
+        ? null
+        : pendingQuestions
+                  .where(
+                    (e) => identical(e.$2, _questionSelection[record!.id]),
+                  )
+                  .firstOrNull ??
+              pendingQuestions.first;
+    final activeQuestionOwner = activeQuestionEntry?.$1;
+    final activeQuestionRequest = activeQuestionEntry?.$2;
+    final activeQuestion = activeQuestionRequest?.question;
+    final activeQuestionIndex = activeQuestionEntry == null
+        ? 0
+        : pendingQuestions.indexOf(activeQuestionEntry);
+    final activeQuestionSource = activeQuestionEntry == null
+        ? null
+        : agents
+              .where(
+                (r) =>
+                    r.owner.id == activeQuestionOwner &&
+                    r.owns(activeQuestionRequest!),
+              )
+              .firstOrNull;
+    final activeQuestionState = activeQuestionRequest == null
+        ? null
+        : _questionDrafts.putIfAbsent(
+            activeQuestionRequest,
+            () => DesktopQuestionDraftState(activeQuestion!),
+          );
+    final composerKey = side ? _sideKey : _composerKey;
+    final questionComposerId = activeQuestionRequest == null
+        ? null
+        : 'question:$activeQuestionOwner:${activeQuestionRequest.requestId ?? identityHashCode(activeQuestionRequest)}:${activeQuestionState!.stepIndex}';
+    final queuedCount = record == null ? 0 : controller.queuedFor(record.id).length;
 
     return DesktopFileDropTarget(
       onDrop: record?.archived == true
@@ -1607,20 +1660,36 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               ),
             ),
           DesktopComposer(
-            key: side ? _sideKey : _composerKey,
+            key: composerKey,
             maxWidth: contentWidth,
             fontSize: composerFontSize,
-            commands: session?.commands ?? const [],
-            modelMentions: (query) =>
-                controller.modelMentions(query, conversationId: record?.id),
-            phrases: homeGreeting.quickPrompts,
-            onMention: cwd == null
+            commands: activeQuestionRequest != null
+                ? const []
+                : session?.commands ?? const [],
+            modelMentions: activeQuestionRequest != null
+                ? null
+                : (query) =>
+                      controller.modelMentions(query, conversationId: record?.id),
+            phrases: activeQuestionRequest != null
+                ? const []
+                : homeGreeting.quickPrompts,
+            onMention: activeQuestionRequest != null || cwd == null
                 ? null
                 : (path) => controller.addAttachmentPath(inputId, path),
-            onPasteImages: record?.archived == true
+            onPasteImages:
+                activeQuestionRequest != null || record?.archived == true
                 ? null
                 : (images) => controller.addAttachmentList(inputId, images),
-            queueEnabled: record != null,
+            queueEnabled: activeQuestionRequest == null && record != null,
+            questionMode: activeQuestionRequest != null,
+            questionCanSubmit:
+                activeQuestionState?.canSubmitFromComposer ?? false,
+            customHintBuilder: activeQuestionState == null
+                ? null
+                : (compact) => activeQuestionState.composerHint(
+                    sendWithEnter: controller.sendWithEnter,
+                    compact: compact,
+                  ),
             contextControl: record == null
                 ? null
                 : DesktopContextButton(
@@ -1631,7 +1700,8 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                     ),
                   ),
             suggestion:
-                record != null &&
+                activeQuestionRequest == null &&
+                    record != null &&
                     !queued &&
                     controller.modelPreferences(record.presetId).suggestions
                 ? session?.promptSuggestion
@@ -1644,31 +1714,43 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               onSelect: (preset, model) =>
                   _choosePreset(record?.id, preset, model: model),
               onManage: (presetId) => _openProviders(record?.id, presetId),
-              onFocus: () => (side ? _sideKey : _composerKey).currentState
-                  ?.requestComposerFocus(),
+              onFocus: () => composerKey.currentState?.requestComposerFocus(),
               readOnly: busy || queued || compacting,
             ),
-            conversationId: inputId,
-            initialDraft: controller.draftFor(inputId),
-            onDraftChanged: (value) =>
-                controller.setDraft(inputId, value, notify: false),
-            attachments: controller.attachmentsFor(inputId),
+            conversationId: questionComposerId ?? inputId,
+            initialDraft: activeQuestionState != null
+                ? activeQuestionState.activeComposerText
+                : controller.draftFor(inputId),
+            onDraftChanged: activeQuestionState != null
+                ? (value) {
+                    if (activeQuestionState.activeComposerText == value) return;
+                    setState(
+                      () => activeQuestionState.setActiveComposerText(value),
+                    );
+                  }
+                : (value) =>
+                      controller.setDraft(inputId, value, notify: false),
+            attachments: activeQuestionRequest != null
+                ? const <DesktopAttachment>[]
+                : controller.attachmentsFor(inputId),
             onAddAttachments: () =>
                 unawaited(_addAttachmentsForConversation(record)),
             onRemoveAttachment: (path) =>
                 controller.removeAttachment(inputId, path),
             busy: busy || record != null && controller.isSending(record.id),
             sending:
+                activeQuestionState?.submitting == true ||
                 (record == null && _homeActionInFlight) ||
                 record != null && controller.isSteering(record.id),
             onSteer:
-                record == null ||
+                activeQuestionRequest != null ||
+                    record == null ||
                     compacting ||
                     session?.supportsSteering != true ||
                     !busy
                 ? null
                 : () => _steer(record.id),
-            onRecall: record == null
+            onRecall: activeQuestionRequest != null || record == null
                 ? null
                 : () {
                     final previous = messages
@@ -1679,7 +1761,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                         .firstOrNull;
                     if (previous != null) _recallMessage(record.id, previous);
                   },
-            onTakeQueued: !queued
+            onTakeQueued: activeQuestionRequest != null || !queued
                 ? null
                 : () {
                     final latest = controller.queuedFor(record.id).lastOrNull;
@@ -1687,7 +1769,7 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       unawaited(_editQueued(record.id, latest.id));
                     }
                   },
-            onRunQueued: !queued
+            onRunQueued: activeQuestionRequest != null || !queued
                 ? null
                 : () {
                     final first = controller.queuedFor(record.id).firstOrNull;
@@ -1695,7 +1777,14 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
                       controller.prioritizeQueued(record.id, first.id);
                     }
                   },
-            onSend: record == null
+            onSend: activeQuestionRequest != null
+                ? () => _handleComposerQuestionEnter(
+                    activeQuestionOwner!,
+                    activeQuestionRequest,
+                    activeQuestionState!,
+                    composerKey: composerKey,
+                  )
+                : record == null
                 ? () => unawaited(_sendFromHome())
                 : () => unawaited(_sendFromComposer(record.id)),
             onCancel: () {
@@ -1704,8 +1793,12 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             sendWithEnter: controller.sendWithEnter,
             renderMarkdown: controller.composerMarkdown,
             preferSteer: controller.preferSteer,
-            onStash: () => _useStash(inputId),
-            onBrowseStash: controller.stashedDrafts(inputId).isEmpty
+            onStash: activeQuestionRequest != null
+                ? null
+                : () => _useStash(inputId),
+            onBrowseStash:
+                activeQuestionRequest != null ||
+                    controller.stashedDrafts(inputId).isEmpty
                 ? null
                 : () => _useStash(inputId, browse: true),
             modeOptions: record == null || modeInConfig
@@ -1717,6 +1810,80 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
             onModeChanged: record == null
                 ? null
                 : (modeId) => unawaited(controller.setMode(record.id, modeId)),
+            topPanel: activeQuestionRequest == null
+                ? null
+                : DesktopQuestionComposerPanel(
+                    key: ObjectKey(activeQuestionRequest),
+                    question: activeQuestion!,
+                    state: activeQuestionState!,
+                    sourceTitle: activeQuestionSource?.title,
+                    onOpenSource: activeQuestionSource == null
+                        ? null
+                        : () => _openAgent(activeQuestionSource.ref),
+                    questionIndex: activeQuestionIndex,
+                    totalQuestions: pendingQuestions.length,
+                    onPreviousQuestion: pendingQuestions.length > 1
+                        ? () => setState(() {
+                            _questionSelection[record!.id] =
+                                pendingQuestions[(activeQuestionIndex -
+                                            1 +
+                                            pendingQuestions.length) %
+                                        pendingQuestions.length]
+                                    .$2;
+                          })
+                        : null,
+                    onNextQuestion: pendingQuestions.length > 1
+                        ? () => setState(() {
+                            _questionSelection[record!.id] =
+                                pendingQuestions[(activeQuestionIndex + 1) %
+                                        pendingQuestions.length]
+                                    .$2;
+                          })
+                        : null,
+                    queuedCount: queuedCount,
+                    onSelectSingleChoice: (field, choiceKey) =>
+                        _selectQuestionSingleChoice(
+                          activeQuestionOwner!,
+                          activeQuestionRequest,
+                          activeQuestionState,
+                          field,
+                          choiceKey,
+                          composerKey: composerKey,
+                        ),
+                    onSelectBoolean: (field, value) => _selectQuestionBoolean(
+                      activeQuestionOwner!,
+                      activeQuestionRequest,
+                      activeQuestionState,
+                      field,
+                      value,
+                      composerKey: composerKey,
+                    ),
+                    onToggleMultiChoice: (field, choiceKey) => setState(
+                      () => activeQuestionState.toggleMultiChoice(
+                        field,
+                        choiceKey,
+                      ),
+                    ),
+                    onSelectStep: (step) {
+                      setState(() => activeQuestionState.setStep(step));
+                      composerKey.currentState?.requestComposerFocus();
+                    },
+                    onClearCustomText: () {
+                      setState(activeQuestionState.clearActiveComposerText);
+                      composerKey.currentState?.setDraftText('');
+                      composerKey.currentState?.requestComposerFocus();
+                    },
+                    onSubmit: () => _submitQuestionAnswer(
+                      activeQuestionOwner!,
+                      activeQuestionRequest,
+                      activeQuestionState,
+                    ),
+                    onDecline: () => _declineQuestion(
+                      activeQuestionOwner!,
+                      activeQuestionRequest,
+                      activeQuestionState,
+                    ),
+                  ),
             topBar: queued
                 ? DesktopQueueStrip(
                     key: ValueKey('queue-bar-$inputId'),
@@ -1756,6 +1923,138 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
         ],
       ),
     );
+  }
+
+  void _selectQuestionSingleChoice(
+    String owner,
+    DesktopPermissionRequest request,
+    DesktopQuestionDraftState state,
+    DesktopQuestionField field,
+    String choiceKey, {
+    required GlobalKey<DesktopComposerState> composerKey,
+  }) {
+    setState(() => state.selectSingleChoice(field, choiceKey));
+    if (!state.isMultiField) {
+      _submitQuestionAnswer(owner, request, state);
+      return;
+    }
+    final next = state.nextUnfilledStepIndex(after: state.stepIndex);
+    if (next != null) {
+      setState(() => state.setStep(next));
+      composerKey.currentState?.requestComposerFocus();
+    }
+  }
+
+  void _selectQuestionBoolean(
+    String owner,
+    DesktopPermissionRequest request,
+    DesktopQuestionDraftState state,
+    DesktopQuestionField field,
+    bool value, {
+    required GlobalKey<DesktopComposerState> composerKey,
+  }) {
+    setState(() => state.selectBoolean(field, value));
+    if (!state.isMultiField) {
+      _submitQuestionAnswer(owner, request, state);
+      return;
+    }
+    final next = state.nextUnfilledStepIndex(after: state.stepIndex);
+    if (next != null) {
+      setState(() => state.setStep(next));
+      composerKey.currentState?.requestComposerFocus();
+    }
+  }
+
+  void _handleComposerQuestionEnter(
+    String owner,
+    DesktopPermissionRequest request,
+    DesktopQuestionDraftState state, {
+    required GlobalKey<DesktopComposerState> composerKey,
+  }) {
+    if (state.submitting) return;
+    final field = state.activeField;
+    if (state.isMultiField && field != null && !state.isLastStep) {
+      // Validate current step first if it has input or is required; if valid
+      // and other fields still need answers, advance to the next step smoothly.
+      if (!state.allRequiredFilled) {
+        final next = state.nextUnfilledStepIndex(after: state.stepIndex);
+        if (state.isFieldFilled(field) || !field.required) {
+          if (next != null) {
+            setState(() => state.setStep(next));
+            composerKey.currentState?.requestComposerFocus();
+            return;
+          }
+        }
+      }
+    }
+    _submitQuestionAnswer(owner, request, state);
+  }
+
+  void _submitQuestionAnswer(
+    String owner,
+    DesktopPermissionRequest request,
+    DesktopQuestionDraftState state,
+  ) {
+    if (state.submitting) return;
+    if (controller.runtime.lookup(owner)?.pendingPermissions.contains(
+          request,
+        ) !=
+        true) {
+      _questionDrafts.remove(request);
+      _showSnack('该提问已失效');
+      if (mounted) setState(() {});
+      return;
+    }
+    final content = state.buildValidatedContent();
+    if (content == null) {
+      if (mounted) setState(() {});
+      return;
+    }
+    setState(() => state.submitting = true);
+    try {
+      controller.runtime.answerQuestion(
+        owner,
+        request,
+        content: content,
+        allowCustomChoices: true,
+      );
+      _questionDrafts.remove(request);
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        state.submitting = false;
+        state.error = workbenchError(error);
+      });
+    }
+  }
+
+  void _declineQuestion(
+    String owner,
+    DesktopPermissionRequest request,
+    DesktopQuestionDraftState state,
+  ) {
+    if (state.submitting) return;
+    if (controller.runtime.lookup(owner)?.pendingPermissions.contains(
+          request,
+        ) !=
+        true) {
+      _questionDrafts.remove(request);
+      if (mounted) setState(() {});
+      return;
+    }
+    setState(() => state.submitting = true);
+    try {
+      controller.runtime.answerQuestion(owner, request, declined: true);
+      _questionDrafts.remove(request);
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        state.submitting = false;
+        state.error = workbenchError(error);
+      });
+    }
   }
 
   void _applyQuickPrompt(HomeQuickPrompt prompt, {bool side = false}) {

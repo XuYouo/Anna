@@ -11,6 +11,7 @@ import 'package:ui/widgets/conversations/home_drawer_search_field.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/flclash/liquid_glass.dart';
 import 'package:ui/widgets/omni_circle_button.dart';
 import 'package:ui/widgets/omni_menu.dart';
 
@@ -363,12 +364,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(renamedProject, '新项目名');
 
-    await tester.tap(find.byType(PopupMenuButton<ThemeMode>));
+    await tester.tap(find.byKey(const ValueKey('sidebar-theme-menu')));
     await tester.pumpAndSettle();
+    expect(find.byType(OmniMenuSurface), findsOneWidget);
     expect(find.byType(OmniMenuItem), findsWidgets);
     await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();
     expect(changedTheme, ThemeMode.dark);
+    expect(find.byType(OmniMenuSurface), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -503,4 +506,94 @@ void main() {
       });
     }
   }
+
+  testWidgets('侧栏行内圆形按钮在液态玻璃下不叠加常驻底色，仅直接悬停按钮自身高亮', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      LiquidGlassScope(
+        enabled: true,
+        child: LiquidGlassHost(
+          enabled: true,
+          child: _wrapSidebar(
+            DesktopSidebar(
+              projects: const [
+                DesktopProjectGroup(cwd: '/work/app', name: '应用项目', createdAt: 1),
+              ],
+              conversations: [_conv('c1', title: '会话')],
+              presets: kDefaultAgentCliPresets,
+              selectedConversationId: null,
+              busyIds: const {},
+              attentionIds: const {},
+              errorIds: const {},
+              permissionIds: const {},
+              activeSessionIds: const {},
+              themeMode: ThemeMode.dark,
+              runningCount: 0,
+              phoneBridgeRunning: false,
+              translucent: true,
+              callbacks: _callbacks(),
+            ),
+            themeMode: ThemeMode.dark,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // No LiquidGlass pane should wrap transparent sidebar inline circle buttons.
+    expect(find.byType(LiquidGlass), findsNothing);
+
+    Color? buttonMaterialColor(Key buttonKey) {
+      final button = find.descendant(
+        of: find.byKey(buttonKey),
+        matching: find.byType(IconButton),
+      );
+      final material = tester.widget<Material>(
+        find.descendant(of: button, matching: find.byType(Material)).first,
+      );
+      return material.color;
+    }
+
+    const presetKey = ValueKey('new-conversation-preset-menu');
+    const addKey = ValueKey('project-add-/work/app');
+    const menuKey = ValueKey('project-menu-/work/app');
+
+    // Even when "新建会话" is selected, its trailing chevron stays transparent at rest.
+    expect(buttonMaterialColor(presetKey), Colors.transparent);
+    expect(buttonMaterialColor(addKey), Colors.transparent);
+    expect(buttonMaterialColor(menuKey), Colors.transparent);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    // Hovering the project row title must not light up + or ... button backgrounds.
+    await mouse.moveTo(tester.getCenter(find.text('应用项目')));
+    await tester.pumpAndSettle();
+    expect(buttonMaterialColor(addKey), Colors.transparent);
+    expect(buttonMaterialColor(menuKey), Colors.transparent);
+
+    // Moving directly onto + highlights only +; ... remains transparent.
+    await mouse.moveTo(tester.getCenter(find.byKey(addKey)));
+    await tester.pumpAndSettle();
+    expect(buttonMaterialColor(addKey)!.a, greaterThan(0));
+    expect(buttonMaterialColor(menuKey), Colors.transparent);
+
+    // Moving onto ... highlights only ...; + returns to transparent.
+    await mouse.moveTo(tester.getCenter(find.byKey(menuKey)));
+    await tester.pumpAndSettle();
+    expect(buttonMaterialColor(addKey), Colors.transparent);
+    expect(buttonMaterialColor(menuKey)!.a, greaterThan(0));
+
+    // Hovering directly onto the preset chevron lights it up; leaving clears it.
+    await mouse.moveTo(tester.getCenter(find.byKey(presetKey)));
+    await tester.pumpAndSettle();
+    expect(buttonMaterialColor(presetKey)!.a, greaterThan(0));
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(buttonMaterialColor(presetKey), Colors.transparent);
+    expect(tester.takeException(), isNull);
+  });
 }

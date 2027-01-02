@@ -195,7 +195,8 @@ class _QuickPhrasesState extends State<_QuickPhrases> {
             child: const Text('保存'),
           ),
         ],
-        child: ListView(
+        bodyBuilder: (context, contentPadding) => ListView(
+          padding: contentPadding,
           children: [
             WorkbenchField(
               _title,
@@ -232,10 +233,11 @@ class _QuickPhrasesState extends State<_QuickPhrases> {
             label: const Text('新建短语'),
           ),
         ],
-        child: AbsorbPointer(
+        bodyBuilder: (context, contentPadding) => AbsorbPointer(
           absorbing: busy,
           child: ListView(
             key: const PageStorageKey('settings-quick-phrases'),
+            padding: contentPadding,
             children: [
               OmniSettingsTile(
                 title: '显示首页问候语和快捷短语',

@@ -111,8 +111,17 @@ class DesktopWindowChrome extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  Future<void> setBackgroundSchedules(bool enabled) =>
-      desktopHostChannel.invokeMethod<void>('backgroundSchedules', enabled);
+  Future<void> setBackgroundSchedules(bool enabled) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await desktopHostChannel.invokeMethod<void>(
+        'backgroundSchedules',
+        enabled,
+      );
+    } on MissingPluginException {
+      // Non-macOS or widget-test hosts do not register the native channel.
+    }
+  }
 
   Future<void> _syncInitialFullScreenState() async {
     try {

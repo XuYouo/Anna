@@ -25,10 +25,16 @@ class DesktopQuestion {
   final String message;
   final List<DesktopQuestionField> fields;
 
-  Map<String, dynamic> validate(Map<String, dynamic> input) {
+  Map<String, dynamic> validate(
+    Map<String, dynamic> input, {
+    bool allowCustomChoices = false,
+  }) {
     final result = <String, dynamic>{};
     for (final field in fields) {
-      final value = field.read(input[field.name]);
+      final value = field.read(
+        input[field.name],
+        allowCustomChoices: allowCustomChoices,
+      );
       if (value != null) result[field.name] = value;
     }
     return result;
@@ -83,7 +89,7 @@ class DesktopQuestionField {
   String get type => schema['type'] as String;
   Object? get initial => schema['default'];
 
-  Object? read(Object? value) {
+  Object? read(Object? value, {bool allowCustomChoices = false}) {
     if (value == null || value == '' || value is List && value.isEmpty) {
       if (required) throw FormatException('请填写「$title」');
       return null;
@@ -94,7 +100,12 @@ class DesktopQuestionField {
     switch (type) {
       case 'array':
         if (value is List &&
-            value.every(choices.containsKey) &&
+            value.every(
+              (item) =>
+                  item is String &&
+                  item.isNotEmpty &&
+                  (allowCustomChoices || choices.containsKey(item)),
+            ) &&
             within(value.length, 'minItems', 'maxItems')) {
           return value.cast<String>().toSet().toList();
         }
@@ -112,7 +123,9 @@ class DesktopQuestionField {
         }
       case 'string':
         if (value is String &&
-            (choices.isEmpty || choices.containsKey(value)) &&
+            (allowCustomChoices ||
+                choices.isEmpty ||
+                choices.containsKey(value)) &&
             within(value.runes.length, 'minLength', 'maxLength')) {
           return value;
         }

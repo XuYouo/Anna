@@ -396,7 +396,7 @@ class DesktopSchedulePageState extends State<DesktopSchedulePage> {
                     vertical: 16,
                     horizontal: 2,
                   ),
-                  subtitle: '按 ⌘Q 退出后将暂停调度。需要审批时请重新打开窗口。',
+                  subtitle: '关闭窗口或按 ⌘W 时仅隐藏窗口，按 ⌘Q 退出后将暂停调度。需要审批时请重新打开窗口。',
                   showChevron: false,
                   trailing: OmniSettingsSwitch(
                     compact: true,

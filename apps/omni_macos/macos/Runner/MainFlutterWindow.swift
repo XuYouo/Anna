@@ -33,17 +33,78 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var trafficLightConstraints: [NSLayoutConstraint] = []
   private var fullScreenObservers: [NSObjectProtocol] = []
   private var lastDragSourceEvent: NSEvent?
-  private var keepRunningOnClose = false
+  private(set) var keepRunningOnClose = true
+  private(set) var isHiddenInBackground = false
+  private var pendingHideAfterExitFullScreen = false
+  private var backgroundActivity: NSObjectProtocol?
+
+  func setKeepRunningOnClose(_ enabled: Bool) {
+    keepRunningOnClose = enabled
+    if !enabled {
+      pendingHideAfterExitFullScreen = false
+      endBackgroundActivity()
+    }
+  }
+
+  func hideToBackground(_ sender: Any? = nil) {
+    isHiddenInBackground = true
+    beginBackgroundActivityIfNeeded()
+    if styleMask.contains(.fullScreen) {
+      pendingHideAfterExitFullScreen = true
+      toggleFullScreen(sender)
+      return
+    }
+    orderOut(sender)
+  }
+
+  func restoreFromBackground(_ sender: Any? = nil) {
+    isHiddenInBackground = false
+    pendingHideAfterExitFullScreen = false
+    endBackgroundActivity()
+    if isMiniaturized {
+      deminiaturize(sender)
+    }
+    makeKeyAndOrderFront(sender)
+  }
+
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    isHiddenInBackground = false
+    pendingHideAfterExitFullScreen = false
+    endBackgroundActivity()
+    super.makeKeyAndOrderFront(sender)
+  }
+
+  override func orderFront(_ sender: Any?) {
+    isHiddenInBackground = false
+    pendingHideAfterExitFullScreen = false
+    endBackgroundActivity()
+    super.orderFront(sender)
+  }
 
   override func performClose(_ sender: Any?) {
     if keepRunningOnClose {
-      orderOut(sender)
+      hideToBackground(sender)
     } else {
       super.performClose(sender)
     }
   }
 
+  private func beginBackgroundActivityIfNeeded() {
+    guard backgroundActivity == nil else { return }
+    backgroundActivity = ProcessInfo.processInfo.beginActivity(
+      options: [.userInitiatedAllowingIdleSystemSleep],
+      reason: "Keep running agents and scheduled tasks while window is hidden"
+    )
+  }
+
+  func endBackgroundActivity() {
+    guard let activity = backgroundActivity else { return }
+    backgroundActivity = nil
+    ProcessInfo.processInfo.endActivity(activity)
+  }
+
   deinit {
+    endBackgroundActivity()
     for observer in fullScreenObservers {
       NotificationCenter.default.removeObserver(observer)
     }
@@ -304,7 +365,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         self.applySidebarEffect(enabled: enabled, width: CGFloat(max(0, width)))
         result(nil)
       case "backgroundSchedules":
-        self.keepRunningOnClose = (call.arguments as? Bool) ?? false
+        self.setKeepRunningOnClose((call.arguments as? Bool) ?? true)
         result(nil)
       case "systemProxySettings":
         // Read only manual endpoint and bypass fields at launch of a helper.
@@ -398,6 +459,10 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
       guard let self = self else { return }
       self.layoutTrafficLights()
       self.windowChannel?.invokeMethod("onFullScreenChanged", arguments: false)
+      if self.pendingHideAfterExitFullScreen {
+        self.pendingHideAfterExitFullScreen = false
+        self.orderOut(nil)
+      }
     }
     fullScreenObservers = [willEnter, didEnter, didExit]
   }

@@ -84,4 +84,74 @@ struct RunnerTests {
     let restored = try pixels(#require(NSApp.applicationIconImage))
     #expect(restored == original)
   }
+
+  @Test @MainActor
+  func commandWHidesWindowInBackgroundByDefaultWithoutExiting() throws {
+    let window = try #require(NSApp.windows.compactMap { $0 as? MainFlutterWindow }.first)
+    let delegate = try #require(NSApp.delegate as? AppDelegate)
+    let previousKeepRunning = window.keepRunningOnClose
+    defer {
+      window.setKeepRunningOnClose(previousKeepRunning)
+      window.restoreFromBackground(nil)
+    }
+
+    // Background running is enabled by default so closing/hiding never terminates the app.
+    #expect(window.keepRunningOnClose)
+    #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+
+    let mainMenu = try #require(NSApp.mainMenu)
+    let windowMenu = try #require(mainMenu.items.first { $0.submenu?.title == "Window" }?.submenu)
+    let closeItem = try #require(
+      windowMenu.items.first {
+        $0.keyEquivalent == "w" &&
+          $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+      }
+    )
+    #expect(closeItem.action == #selector(NSWindow.performClose(_:)))
+    #expect(windowMenu.items.contains { $0.action == #selector(AppDelegate.showMainWindow(_:)) })
+
+    window.restoreFromBackground(nil)
+    #expect(window.isVisible)
+    #expect(!window.isHiddenInBackground)
+
+    // Pressing Command+W routes through the main menu to MainFlutterWindow.performClose
+    // and hides the window without tearing down the FlutterViewController.
+    let cmdW = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown,
+        location: .zero,
+        modifierFlags: .command,
+        timestamp: 0,
+        windowNumber: window.windowNumber,
+        context: nil,
+        characters: "w",
+        charactersIgnoringModifiers: "w",
+        isARepeat: false,
+        keyCode: 13
+      )
+    )
+    #expect(mainMenu.performKeyEquivalent(with: cmdW))
+    #expect(!window.isVisible)
+    #expect(window.isHiddenInBackground)
+    #expect(window.contentViewController is FlutterViewController)
+
+    // Clicking the Dock icon reopens the same hidden window.
+    #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+    #expect(window.isVisible)
+    #expect(!window.isHiddenInBackground)
+
+    // Hiding again and switching back to the app (e.g. Command+Tab) restores the window.
+    window.performClose(nil)
+    #expect(!window.isVisible)
+    #expect(window.isHiddenInBackground)
+    delegate.applicationDidBecomeActive(
+      Notification(name: NSApplication.didBecomeActiveNotification)
+    )
+    #expect(window.isVisible)
+    #expect(!window.isHiddenInBackground)
+
+    // Disabling background running restores terminate-on-last-window-closed behavior.
+    window.setKeepRunningOnClose(false)
+    #expect(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+  }
 }

@@ -61,9 +61,11 @@ class OmniCircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final glass = LiquidGlassScope.of(context);
+    final hasSurface = surfaceOpacity > 0;
+    final useGlassSurface = glass && hasSurface;
     final enabled = _popupSource ? onOpen != null : onPressed != null;
     return FlClashElasticPress(
-      enabled: glass && enabled,
+      enabled: useGlassSurface && enabled,
       // Keep the 48 dp hit target while the visible circle owns the spring.
       panelOf: (box) => Rect.fromCenter(
         center: box.size.center(Offset.zero),
@@ -73,7 +75,7 @@ class OmniCircleButton extends StatelessWidget {
       child: TooltipTheme(
         // Long presses belong to the glass spring; hover tooltips and the
         // button's semantic label remain available.
-        data: glass
+        data: useGlassSurface
             ? TooltipTheme.of(context)
                   .copyWith(triggerMode: TooltipTriggerMode.manual)
             : TooltipTheme.of(context),
@@ -85,8 +87,11 @@ class OmniCircleButton extends StatelessWidget {
   Widget _buildSource(BuildContext context) {
     if (_popupSource) {
       final open = onOpen;
+      final hasSurface = surfaceOpacity > 0;
       return FlClashPopupSource(
         shape: const CircleBorder(),
+        glass: hasSurface ? null : false,
+        color: hasSurface ? null : Colors.transparent,
         preserveOutsideCapture: false,
         captureRect: (sourceContext) {
           final box = sourceContext.findRenderObject();
@@ -109,6 +114,56 @@ class OmniCircleButton extends StatelessWidget {
   Widget _buildButton(BuildContext context, VoidCallback? onActivate) {
     final palette = context.omniPalette;
     final glass = LiquidGlassScope.of(context);
+    final hasSurface = surfaceOpacity > 0;
+    final useGlassSurface = glass && hasSurface;
+    final isDark = context.isDarkTheme;
+    final baseForeground = foregroundColor ?? palette.textPrimary;
+
+    if (!hasSurface) {
+      // Transparent inline circle buttons (e.g., sidebar row actions) skip the
+      // LiquidGlass layer so they never double-composite a parent row's hover
+      // or selection tint, and only show a subtle circular fill on direct hover.
+      return IconButton(
+        onPressed: onActivate,
+        tooltip: tooltip,
+        iconSize: iconSize,
+        icon: iconWidget ?? Icon(icon),
+        style: ButtonStyle(
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return palette.textTertiary;
+            }
+            if (states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.pressed)) {
+              return palette.textPrimary;
+            }
+            return baseForeground;
+          }),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return Colors.transparent;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return palette.textPrimary.withValues(alpha: isDark ? 0.16 : 0.11);
+            }
+            if (states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.focused)) {
+              return palette.textPrimary.withValues(alpha: isDark ? 0.11 : 0.07);
+            }
+            return Colors.transparent;
+          }),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          fixedSize: WidgetStatePropertyAll(Size.square(size)),
+          minimumSize: WidgetStatePropertyAll(Size.square(size)),
+          maximumSize: WidgetStatePropertyAll(Size.square(size)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+          shape: const WidgetStatePropertyAll(CircleBorder()),
+          tapTargetSize: tapTargetSize,
+          splashFactory: NoSplash.splashFactory,
+        ),
+      );
+    }
+
     final surface = palette.surfacePrimary.withValues(
       alpha: palette.surfacePrimary.a * surfaceOpacity,
     );
@@ -118,17 +173,17 @@ class OmniCircleButton extends StatelessWidget {
       iconSize: iconSize,
       icon: iconWidget ?? Icon(icon),
       style:
-          (glass
+          (useGlassSurface
                   ? LiquidGlass.buttonStyle(
                       (_) => LiquidGlassStyle.regular(
                         Theme.of(context).colorScheme,
                       ).scale(surfaceOpacity),
                     )
                   : const ButtonStyle())
-              .merge(glass ? FlClashElasticPress.buttonStyle : null)
+              .merge(useGlassSurface ? FlClashElasticPress.buttonStyle : null)
               .merge(
                 IconButton.styleFrom(
-                  foregroundColor: foregroundColor ?? palette.textPrimary,
+                  foregroundColor: baseForeground,
                   backgroundColor: surface,
                   disabledBackgroundColor: surface,
                   disabledForegroundColor: palette.textTertiary,
@@ -137,7 +192,7 @@ class OmniCircleButton extends StatelessWidget {
                   maximumSize: Size.square(size),
                   padding: EdgeInsets.zero,
                   shape: CircleBorder(
-                    side: !glass && !context.isDarkTheme && surfaceOpacity > 0
+                    side: !glass && !isDark
                         ? BorderSide(
                             color: palette.borderSubtle.withValues(
                               alpha: palette.borderSubtle.a * surfaceOpacity,
@@ -153,7 +208,7 @@ class OmniCircleButton extends StatelessWidget {
                 ),
               ),
     );
-    if (glass) return button;
+    if (useGlassSurface) return button;
     return Stack(
       alignment: Alignment.center,
       clipBehavior: Clip.none,

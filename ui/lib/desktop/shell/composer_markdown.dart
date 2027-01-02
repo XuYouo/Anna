@@ -48,7 +48,11 @@ class _MarkdownSpans {
     fontSize: 13,
     backgroundColor: palette.surfaceSecondary,
   );
-  static final _prefix = RegExp(r'^ {0,3}(#{1,6}|>|[-+*]|\d{1,9}[.)])([ \t]+)');
+  static final _headingOrQuote = RegExp(r'^ {0,3}(#{1,6}|>)([ \t]+)');
+  static final _listPrefix = RegExp(
+    r'^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+)',
+  );
+  static final _taskMarker = RegExp(r'^\[([ xX])\]([ \t]+)');
   static final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
   // Match runs in one pass. Unpaired delimiters and escaped characters keep
   // their literal appearance, even while the user is still typing a pair.
@@ -85,12 +89,12 @@ class _MarkdownSpans {
   }
 
   void _line(String line, int start) {
-    final prefix = _prefix.firstMatch(line);
     var offset = 0;
     TextStyle? style;
-    if (prefix != null) {
-      final marker = prefix[1]!;
-      offset = prefix.end;
+    final headingOrQuote = _headingOrQuote.firstMatch(line);
+    if (headingOrQuote != null) {
+      final marker = headingOrQuote[1]!;
+      offset = headingOrQuote.end;
       if (marker.startsWith('#')) {
         style = TextStyle(
           fontWeight: FontWeight.w700,
@@ -107,7 +111,100 @@ class _MarkdownSpans {
           start + offset,
           TextStyle(color: palette.brandPrimary, fontWeight: FontWeight.w600),
         );
-        if (marker == '>') style = TextStyle(color: palette.textSecondary);
+        style = TextStyle(color: palette.textSecondary);
+      }
+    } else {
+      final list = _listPrefix.firstMatch(line);
+      if (list != null) {
+        final indent = list[1]!;
+        final marker = list[2]!;
+        final markerStart = start + indent.length;
+        final markerEnd = markerStart + marker.length;
+        offset = list.end;
+        if (indent.isNotEmpty) {
+          _add(start, markerStart, null);
+        }
+        final unordered =
+            marker == '-' || marker == '+' || marker == '*';
+        final task = unordered
+            ? _taskMarker.firstMatch(line.substring(offset))
+            : null;
+        if (task != null) {
+          final taskEnd = offset + task.end;
+          final checked = task[1]!.toLowerCase() == 'x';
+          if (_touches(markerStart, start + taskEnd - task[2]!.length)) {
+            _add(
+              markerStart,
+              start + taskEnd,
+              TextStyle(
+                color: palette.brandPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            );
+          } else {
+            const hidden = TextStyle(fontSize: 0.01, color: Color(0x00000000));
+            final stateStart = start + offset + 1;
+            _add(markerStart, stateStart, hidden);
+            _addText(
+              stateStart,
+              stateStart + 1,
+              checked ? '☑' : '☐',
+              TextStyle(
+                color: checked ? palette.brandPrimary : palette.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            );
+            _add(stateStart + 1, stateStart + 2, hidden);
+            _add(
+              stateStart + 2,
+              start + taskEnd,
+              const TextStyle(letterSpacing: 1.5),
+            );
+          }
+          if (checked) {
+            style = TextStyle(
+              color: palette.textSecondary,
+              decoration: TextDecoration.lineThrough,
+            );
+          }
+          offset = taskEnd;
+        } else if (unordered) {
+          if (_touches(markerStart, markerEnd)) {
+            _add(
+              markerStart,
+              start + offset,
+              TextStyle(
+                color: palette.brandPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            );
+          } else {
+            final nested = indent.contains('\t') || indent.length >= 2;
+            _addText(
+              markerStart,
+              markerEnd,
+              nested ? '◦' : '•',
+              TextStyle(
+                color: palette.brandPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            );
+            _add(
+              markerEnd,
+              start + offset,
+              const TextStyle(letterSpacing: 2.0),
+            );
+          }
+        } else {
+          _add(
+            markerStart,
+            start + offset,
+            TextStyle(
+              color: palette.brandPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          );
+        }
       }
     }
     final body = line.substring(offset);
@@ -207,6 +304,19 @@ class _MarkdownSpans {
     inline(start, start + body.length, 0, tokens.length, style);
   }
 
+  bool _touches(int start, int end) {
+    if (selection.isValid) {
+      if (selection.isCollapsed) {
+        if (selection.start >= start && selection.start <= end) return true;
+      } else if (selection.start < end && selection.end > start) {
+        return true;
+      }
+    }
+    return !composing.isCollapsed &&
+        composing.start < end &&
+        composing.end > start;
+  }
+
   TextStyle _marker(int start, int end) {
     if ((selection.start < end && selection.end > start) ||
         (composing.start < end && composing.end > start)) {
@@ -215,6 +325,18 @@ class _MarkdownSpans {
     // Retain offsets even when the caret leaves formatted text. Moving back
     // into it restores the editable syntax at the normal font size.
     return const TextStyle(fontSize: 0.01, color: Color(0x00000000));
+  }
+
+  void _addText(int start, int end, String replacement, TextStyle? style) {
+    if (end <= start) return;
+    assert(replacement.length == end - start);
+    if (composing.isCollapsed ||
+        composing.end <= start ||
+        composing.start >= end) {
+      spans.add(TextSpan(text: replacement, style: style));
+      return;
+    }
+    _add(start, end, style);
   }
 
   void _add(int start, int end, TextStyle? style) {

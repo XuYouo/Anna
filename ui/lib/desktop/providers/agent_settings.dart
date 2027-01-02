@@ -429,7 +429,8 @@ class _AgentLaunchEditorState extends State<_AgentLaunchEditor> {
           child: const Text('保存'),
         ),
       ],
-      child: ListView(
+      bodyBuilder: (context, contentPadding) => ListView(
+        padding: contentPadding.copyWith(bottom: 24),
         children: [
           WorkbenchField(
             name,

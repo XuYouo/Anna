@@ -151,24 +151,35 @@ class _AgentRegistryPageState extends State<AgentRegistryPage> {
             child: Text(loading || installing != null ? '取消' : '返回'),
           ),
         ],
-        child: Column(
+        bodyBuilder: (context, contentPadding) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            WorkbenchField(
-              search,
-              '搜索名称或包名',
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-            ),
-            const NodeTransferProgress(),
-            if (progress != null)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(
-                  progress!,
-                  style: TextStyle(color: palette.accentPrimary, fontSize: 12),
-                ),
+            Padding(
+              padding: contentPadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  WorkbenchField(
+                    search,
+                    '搜索名称或包名',
+                    autofocus: true,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  const NodeTransferProgress(),
+                  if (progress != null)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        progress!,
+                        style: TextStyle(
+                          color: palette.accentPrimary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                ],
               ),
+            ),
             Expanded(
               child: filtered.isEmpty
                   ? Center(
@@ -185,6 +196,7 @@ class _AgentRegistryPageState extends State<AgentRegistryPage> {
                       ),
                     )
                   : ListView.separated(
+                      padding: contentPadding,
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) =>
                           Divider(height: 1, color: palette.borderSubtle),

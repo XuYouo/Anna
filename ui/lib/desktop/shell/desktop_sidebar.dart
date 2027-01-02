@@ -1505,6 +1505,7 @@ class _ConversationRowState extends State<_ConversationRow> {
             size: 24,
             iconSize: 14,
             foregroundColor: palette.textSecondary,
+            surfaceOpacity: 0,
             onPressed: () {
               final box = buttonContext.findRenderObject() as RenderBox?;
               if (box == null || !box.hasSize) return;
@@ -1619,37 +1620,42 @@ class _ThemeMenu extends StatelessWidget {
 
   const _ThemeMenu({required this.themeMode, required this.onChanged});
 
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.omniPalette;
-    return PopupMenuButton<ThemeMode>(
-      key: const ValueKey('sidebar-theme-menu'),
-      tooltip: '切换浅色 / 深色主题',
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 148),
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 4),
-      onSelected: onChanged,
-      itemBuilder: (context) => [
+  Future<void> _openMenu(BuildContext anchorContext) async {
+    final anchor = glassPopupAnchorFromContext(anchorContext);
+    if (anchor == null) return;
+    final selected = await showOmniMenu<ThemeMode>(
+      context: anchorContext,
+      sourceContext: anchorContext,
+      anchor: anchor,
+      width: 176,
+      preferBelow: false,
+      items: [
         _themeItem(ThemeMode.light, LucideIcons.sun, '浅色'),
         _themeItem(ThemeMode.dark, LucideIcons.moon, '深色'),
         _themeItem(ThemeMode.system, LucideIcons.monitor, '跟随系统'),
       ],
-      child: SizedBox(
-        width: 30,
-        height: 30,
-        child: Center(
-          child: Icon(
-            switch (themeMode) {
-              ThemeMode.light => LucideIcons.sun,
-              ThemeMode.dark => LucideIcons.moon,
-              ThemeMode.system => LucideIcons.monitor,
-            },
-            size: 15,
-            color: palette.textSecondary,
-          ),
-        ),
-      ),
+    );
+    if (selected != null) {
+      onChanged(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.omniPalette;
+    return OmniCircleButton.popup(
+      key: const ValueKey('sidebar-theme-menu'),
+      tooltip: '切换浅色 / 深色主题',
+      icon: switch (themeMode) {
+        ThemeMode.light => LucideIcons.sun,
+        ThemeMode.dark => LucideIcons.moon,
+        ThemeMode.system => LucideIcons.monitor,
+      },
+      size: 26,
+      iconSize: 15,
+      foregroundColor: palette.textSecondary,
+      surfaceOpacity: 0,
+      onOpen: (sourceContext) => unawaited(_openMenu(sourceContext)),
     );
   }
 
@@ -1661,7 +1667,12 @@ class _ThemeMenu extends StatelessWidget {
     return OmniPopupMenuItem<ThemeMode>(
       value: mode,
       selected: mode == themeMode,
-      child: _menuRowContent(icon, label),
+      child: Row(
+        children: [
+          Expanded(child: _menuRowContent(icon, label)),
+          if (mode == themeMode) const Icon(LucideIcons.check, size: 14),
+        ],
+      ),
     );
   }
 }

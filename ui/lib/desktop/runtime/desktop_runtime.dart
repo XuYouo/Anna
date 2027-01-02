@@ -319,6 +319,7 @@ class DesktopRuntime extends ChangeNotifier {
     DesktopPermissionRequest request, {
     Map<String, dynamic>? content,
     bool declined = false,
+    bool allowCustomChoices = false,
   }) {
     final session = _requireSession(conversationId);
     final question = request.question;
@@ -327,7 +328,10 @@ class DesktopRuntime extends ChangeNotifier {
     }
     final response = content != null
         ? acp.CreateElicitationResponse.accept(
-            content: question.validate(content),
+            content: question.validate(
+              content,
+              allowCustomChoices: allowCustomChoices,
+            ),
           )
         : declined
         ? acp.CreateElicitationResponse.decline()

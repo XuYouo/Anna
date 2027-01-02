@@ -253,12 +253,13 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
     );
   }
 
-  Widget _agentRequestBar(
+  List<(String, DesktopPermissionRequest)> _pendingRequestsFor(
     DesktopConversationRecord root,
     List<_AgentRowData> agents, {
     DesktopNativeThread? only,
+    bool? questionsOnly,
   }) {
-    final requests = [
+    return [
       for (final id in {
         root.id,
         if (only == null) ...agents.map((e) => e.owner.id),
@@ -266,15 +267,32 @@ extension _SubagentPanel on DesktopWorkbenchPageState {
         for (final request
             in controller.runtime.lookup(id)?.pendingPermissions ??
                 const <DesktopPermissionRequest>[])
-          if (only == null ||
-              agents.any(
-                (a) =>
-                    a.owner.id == id &&
-                    identical(a.native, only) &&
-                    a.owns(request),
-              ))
+          if ((only == null ||
+                  agents.any(
+                    (a) =>
+                        a.owner.id == id &&
+                        identical(a.native, only) &&
+                        a.owns(request),
+                  )) &&
+              (questionsOnly == null ||
+                  (request.question != null) == questionsOnly))
             (id, request),
     ];
+  }
+
+  Widget _agentRequestBar(
+    DesktopConversationRecord root,
+    List<_AgentRowData> agents, {
+    DesktopNativeThread? only,
+  }) {
+    // Interactive chat panes dock ask-question requests directly above the
+    // composer; keep DesktopQuestionBar only in read-only subagent views.
+    final requests = _pendingRequestsFor(
+      root,
+      agents,
+      only: only,
+      questionsOnly: only == null ? false : null,
+    );
     if (requests.isEmpty) return const SizedBox.shrink();
     final selected = _requestSelection[root.id];
     final current =

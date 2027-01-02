@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
@@ -10,7 +12,8 @@ class DesktopDetailPane extends StatelessWidget {
   const DesktopDetailPane({
     super.key,
     required this.title,
-    required this.child,
+    this.child,
+    this.bodyBuilder,
     this.subtitle,
     this.actions = const [],
     this.error,
@@ -19,11 +22,20 @@ class DesktopDetailPane extends StatelessWidget {
     this.insetTrafficLights = false,
     this.maxWidth = 884,
     this.backgroundColor,
-  });
+  }) : assert(
+         (child != null) ^ (bodyBuilder != null),
+         'Provide either child or bodyBuilder.',
+       );
   final String title;
   final String? subtitle;
   final List<Widget> actions;
-  final Widget child;
+  final Widget? child;
+
+  /// Builds a full-width body that receives the horizontal [EdgeInsets] needed
+  /// to align content with the centered header while keeping scrollbars flush
+  /// with the window edge.
+  final Widget Function(BuildContext context, EdgeInsets contentPadding)?
+  bodyBuilder;
   final String? error;
   final bool busy;
   final Widget? leading;
@@ -81,6 +93,17 @@ class DesktopDetailPane extends StatelessWidget {
                 : box.maxWidth < 840
                 ? 32.0
                 : 46.0;
+            final contentWidth = math.min(
+              math.max(0.0, box.maxWidth - inset * 2),
+              maxWidth,
+            );
+            final horizontalPad = math.max(
+              inset,
+              (box.maxWidth - contentWidth) / 2,
+            );
+            final contentPadding = EdgeInsets.symmetric(
+              horizontal: horizontalPad,
+            );
             final actionBar = Wrap(
               spacing: 6,
               runSpacing: 4,
@@ -122,65 +145,61 @@ class DesktopDetailPane extends StatelessWidget {
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: inset),
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: maxWidth),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SizedBox(height: box.maxHeight < 680 ? 6 : 20),
-                            Row(
-                              children: [
-                                Expanded(child: heading),
-                                if (!narrow) actionBar,
-                              ],
-                            ),
-                            if (subtitle != null) ...[
-                              const SizedBox(height: 5),
-                              Text(
-                                subtitle!,
-                                style: TextStyle(
-                                  color: palette.textSecondary,
-                                  fontSize: 13.5,
-                                  height: 1.48,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                              ),
-                            ],
-                            if (narrow && actions.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: actionBar,
-                              ),
-                            if (error != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 9),
-                                child: SelectableText(
-                                  error!,
-                                  maxLines: 3,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            SizedBox(height: box.maxHeight < 680 ? 12 : 22),
-                            SizedBox(
-                              height: 2,
-                              child: busy
-                                  ? const LinearProgressIndicator(minHeight: 2)
-                                  : null,
-                            ),
-                            Expanded(child: child),
-                          ],
-                        ),
+                Padding(
+                  padding: contentPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(height: box.maxHeight < 680 ? 6 : 20),
+                      Row(
+                        children: [
+                          Expanded(child: heading),
+                          if (!narrow) actionBar,
+                        ],
                       ),
-                    ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          subtitle!,
+                          style: TextStyle(
+                            color: palette.textSecondary,
+                            fontSize: 13.5,
+                            height: 1.48,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                      if (narrow && actions.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: actionBar,
+                        ),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 9),
+                          child: SelectableText(
+                            error!,
+                            maxLines: 3,
+                            style: TextStyle(
+                              color: theme.colorScheme.error,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      SizedBox(height: box.maxHeight < 680 ? 12 : 22),
+                      SizedBox(
+                        height: 2,
+                        child: busy
+                            ? const LinearProgressIndicator(minHeight: 2)
+                            : null,
+                      ),
+                    ],
                   ),
+                ),
+                Expanded(
+                  child: bodyBuilder != null
+                      ? bodyBuilder!(context, contentPadding)
+                      : Padding(padding: contentPadding, child: child!),
                 ),
               ],
             );

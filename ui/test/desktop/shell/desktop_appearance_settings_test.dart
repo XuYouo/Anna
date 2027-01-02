@@ -13,6 +13,8 @@ import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_theme.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/shell/desktop_background_settings.dart';
+import 'package:ui/desktop/shell/desktop_detail.dart';
+import 'package:ui/desktop/shell/desktop_settings_page.dart';
 import 'package:ui/desktop/shell/desktop_workbench_page.dart';
 import 'package:ui/l10n/generated/app_localizations.dart';
 import 'package:ui/l10n/legacy_text_localizer.dart';
@@ -21,6 +23,7 @@ import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/liquid_glass_controller.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/widgets/app_background_widgets.dart';
+import 'package:ui/widgets/navigation/page_transition.dart';
 import 'package:ui/widgets/omni_slider.dart';
 
 import 'fake_desktop_runtime.dart';
@@ -601,4 +604,91 @@ void main() {
       expect(color.computeLuminance(), lessThan(0.15));
     }
   });
+
+  testWidgets(
+    '打开设置无右滑动画、保持左侧栏透明效果，且各设置主页面滚动条贴齐窗口右沿',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      tester.view.physicalSize = const Size(1680, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = DesktopLocalStore(MemoryDesktopKeyValueBackend());
+      await store.savePreferences(
+        const DesktopPreferences(sidebarTranslucent: true),
+      );
+      final controller = DesktopWorkbenchController(
+        store: store,
+        runtime: FakeDesktopRuntime(),
+      );
+      addTearDown(controller.dispose);
+      await controller.init(restoreSelectedSession: false);
+
+      await tester.pumpWidget(buildApp(controller));
+      await _pumpFrames(tester);
+
+      // Click Settings and assert immediate cut with zero slide animation.
+      await tester.tap(find.byKey(const ValueKey('sidebar-settings-button')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('desktop-settings-page')), findsOneWidget);
+      expect(find.byType(SharedXPageTransition), findsNothing);
+      final settingsRoute = ModalRoute.of(
+        tester.element(find.byKey(const ValueKey('desktop-settings-page'))),
+      )! as PageRoute<dynamic>;
+      expect(settingsRoute.transitionDuration, Duration.zero);
+      expect(settingsRoute.reverseTransitionDuration, Duration.zero);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('desktop-settings-page'))),
+        Offset.zero,
+      );
+
+      // Translucent sidebar stays genuinely transparent (no opaque route backdrop).
+      final settingsScaffold = tester.widget<Scaffold>(
+        find.byKey(const ValueKey('desktop-settings-page')),
+      );
+      expect(settingsScaffold.backgroundColor, Colors.transparent);
+      final sidebarBox = tester.widget<ColoredBox>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('desktop-settings-page')),
+              matching: find.byType(ColoredBox),
+            )
+            .first,
+      );
+      expect(sidebarBox.color, Colors.transparent);
+      expect(DesktopWindowChrome.instance.activeSidebarWidth, greaterThan(180));
+
+      // Verify every Settings main section places its main scrollbar flush to the window right edge.
+      for (final section in DesktopSettingsSection.values) {
+        await tester.tap(find.byKey(ValueKey('settings-${section.name}')));
+        await _pumpFrames(tester, 4);
+        final detail = find.byType(DesktopDetailPane);
+        expect(detail, findsOneWidget, reason: section.name);
+        final scrollbars = find.descendant(
+          of: detail,
+          matching: find.byType(Scrollbar),
+        );
+        expect(scrollbars, findsWidgets, reason: section.name);
+        final rightmostScrollbar = tester
+            .widgetList<Scrollbar>(scrollbars)
+            .indexed
+            .map((e) => tester.getRect(scrollbars.at(e.$1)).right)
+            .reduce((a, b) => a > b ? a : b);
+        expect(
+          rightmostScrollbar,
+          closeTo(1680, 1),
+          reason: '${section.name} scrollbar should align with window right edge',
+        );
+      }
+
+      // Closing Settings also cuts back immediately.
+      await tester.tap(find.byKey(const ValueKey('settings-close-button')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('desktop-settings-page')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

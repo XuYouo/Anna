@@ -475,7 +475,8 @@ void main() {
           '> 说明\n- 列表\n```dart\n**保留**\n```\n拼音';
       await tester.enterText(field, text);
       await tester.pump();
-      expect(rendered().toPlainText(), text);
+      expect(rendered().toPlainText().length, text.length);
+      expect(editor.text, text);
       expect(draft.value, text);
       TextStyle spanStyle(String part) => rendered().children!
           .whereType<TextSpan>()
@@ -486,11 +487,25 @@ void main() {
       expect(spanStyle('事项').fontStyle, FontStyle.italic);
       expect(spanStyle('旧').decoration, TextDecoration.lineThrough);
       expect(spanStyle('链接').decoration, TextDecoration.underline);
+      expect(spanStyle('•').fontWeight, FontWeight.w700);
       expect(spanStyle('**保留**').fontFamily, spanStyle('代码').fontFamily);
       expect(spanStyle('**').color, Colors.transparent);
       editor.selection = TextSelection.collapsed(offset: text.indexOf('办'));
       await tester.pump();
       expect(spanStyle('**').color, isNot(Colors.transparent));
+      // Moving caret onto `-` reveals literal `- ` syntax; leaving restores `•`.
+      editor.selection = TextSelection.collapsed(offset: text.indexOf('- 列表'));
+      await tester.pump();
+      expect(
+        rendered().children!.whereType<TextSpan>().any((s) => s.text == '- '),
+        isTrue,
+      );
+      editor.selection = TextSelection.collapsed(offset: text.indexOf('列表'));
+      await tester.pump();
+      expect(
+        rendered().children!.whereType<TextSpan>().any((s) => s.text == '•'),
+        isTrue,
+      );
       editor.value = TextEditingValue(
         text: text,
         selection: const TextSelection.collapsed(offset: text.length),
@@ -513,6 +528,48 @@ void main() {
       editor.clearComposing();
       await tester.pump();
       expect(rendered().text, text);
+    });
+
+    testWidgets('无序列表、嵌套列表与任务列表实时渲染且保持偏移和原文一致', (tester) async {
+      final draft = ValueNotifier('');
+      await pumpComposer(tester, draft: draft);
+      final field = find.byKey(const ValueKey('desktop-composer-field'));
+      final editor = tester.widget<TextField>(field).controller!;
+      final editable = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      TextSpan rendered() =>
+          tester.state<EditableTextState>(editable).buildTextSpan();
+
+      const source = '- 第一项\n  - 嵌套项\n- [ ] 待办任务\n- [x] 已完成任务';
+      await tester.enterText(field, source);
+      await tester.pump();
+
+      final span = rendered();
+      expect(span.toPlainText().length, source.length);
+      expect(editor.text, source);
+      expect(draft.value, source);
+
+      final parts = span.children!.whereType<TextSpan>().toList();
+      expect(parts.any((s) => s.text == '•'), isTrue);
+      expect(parts.any((s) => s.text == '◦'), isTrue);
+      expect(parts.any((s) => s.text == '☐'), isTrue);
+      expect(parts.any((s) => s.text == '☑'), isTrue);
+      expect(
+        parts.firstWhere((s) => s.text == '已完成任务').style?.decoration,
+        TextDecoration.lineThrough,
+      );
+
+      // Moving caret onto the task marker reveals raw `- [x] ` syntax for editing.
+      editor.selection = TextSelection.collapsed(
+        offset: source.indexOf('- [x]') + 2,
+      );
+      await tester.pump();
+      final editingParts = rendered().children!.whereType<TextSpan>().toList();
+      expect(editingParts.any((s) => s.text == '- [x] '), isTrue);
+      expect(editingParts.any((s) => s.text == '☑'), isFalse);
+      expect(rendered().toPlainText().length, source.length);
     });
 
     testWidgets('未闭合、转义、文件名和嵌套强调在编辑时保持可用', (tester) async {

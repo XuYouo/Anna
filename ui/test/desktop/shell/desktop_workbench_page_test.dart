@@ -491,8 +491,24 @@ void main() {
     await pumpFrames(tester);
     await tester.tap(find.text('无项目'));
     await pumpFrames(tester, frames: 20);
-    expect(find.byType(DesktopRightPaneNewTab), findsNothing);
+    expect(
+      find.byKey(const ValueKey('chat-app-bar-workspace-button')),
+      findsOneWidget,
+    );
     expect(find.byType(WorkspacePanel), findsNothing);
+    expect(find.byType(DesktopRightPaneNewTab), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-open-directory')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-terminal')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('right-pane-new-tab-search')),
+      findsNothing,
+    );
     expect(c.newChatCwd, isNull);
     expect(runtime.openCalls, isEmpty);
     expect(c.conversations, isEmpty);
