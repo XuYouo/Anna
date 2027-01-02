@@ -6,18 +6,48 @@ import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/app_background_widgets.dart';
+import 'package:ui/widgets/desktop_content_frame.dart';
 
 import 'chat_pane_layout.dart';
 import 'chat_pane_resize_handle.dart';
 
 const double chatTabletHorizontalPadding = 4;
+const String kChatHdPadLeftPaneWidthStorageKey = 'chat_hd_pad_left_pane_width';
+
+/// Shared notifier keeping the main workbench (`ChatTabletLayout`) and
+/// secondary full-window desktop routes (such as `DesktopSettingsPage`) in sync
+/// on the user's preferred left sidebar width.
+class ChatLeftPaneWidthSync {
+  ChatLeftPaneWidthSync._();
+
+  static final ValueNotifier<double?> preferredWidth = ValueNotifier<double?>(
+    null,
+  );
+
+  static double? loadFromStorage() {
+    final stored = StorageService.getDouble(kChatHdPadLeftPaneWidthStorageKey);
+    if (preferredWidth.value != stored) {
+      preferredWidth.value = stored;
+    }
+    return stored;
+  }
+
+  static void update(double? width, {bool persist = false}) {
+    if (preferredWidth.value != width) {
+      preferredWidth.value = width;
+    }
+    if (persist && width != null) {
+      unawaited(
+        StorageService.setDouble(kChatHdPadLeftPaneWidthStorageKey, width),
+      );
+    }
+  }
+}
 
 /// The same persistent panes, focus isolation and divider gestures on Android
 /// and the LAN client. Each host supplies its own conversation and file access.
 mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
   void dismissPaneFocus();
-  static const String _hdPadLeftPaneWidthStorageKey =
-      'chat_hd_pad_left_pane_width';
   static const String _hdPadRightPaneWidthStorageKey =
       'chat_hd_pad_right_pane_width';
   final HdPadPaneLayoutResolver _hdPadPaneLayoutResolver =
@@ -31,26 +61,49 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
   double? _hdPadPaneDragStartWidth;
   double _hdPadPaneDragDelta = 0;
   bool _hdPadDesktopChrome = false;
+  bool _listeningLeftWidthSync = false;
   static const double _kHdPadDesktopDividerWidth = 1;
   static const double _kHdPadDesktopDividerHitWidth = 9;
   static const double _kHdPadPaneCollapseWidthRatio = 0.12;
   static const double _kHdPadPaneCollapseMinWidthFactor = 0.72;
+
+  void _handleSyncedLeftWidthChanged() {
+    final synced = ChatLeftPaneWidthSync.preferredWidth.value;
+    if (_hdPadLeftPaneWidth == synced || !mounted) return;
+    setState(() {
+      _hdPadLeftPaneWidth = synced;
+    });
+  }
+
   void loadHdPadPanePreferences({double? defaultRightWidth}) {
-    _hdPadLeftPaneWidth = StorageService.getDouble(
-      _hdPadLeftPaneWidthStorageKey,
-    );
+    _hdPadLeftPaneWidth = ChatLeftPaneWidthSync.loadFromStorage();
     _hdPadRightPaneWidth =
         StorageService.getDouble(_hdPadRightPaneWidthStorageKey) ??
         defaultRightWidth;
+    if (!_listeningLeftWidthSync) {
+      ChatLeftPaneWidthSync.preferredWidth.addListener(
+        _handleSyncedLeftWidthChanged,
+      );
+      _listeningLeftWidthSync = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_listeningLeftWidthSync) {
+      ChatLeftPaneWidthSync.preferredWidth.removeListener(
+        _handleSyncedLeftWidthChanged,
+      );
+      _listeningLeftWidthSync = false;
+    }
+    super.dispose();
   }
 
   void persistHdPadPanePreferences() {
     final leftWidth = _hdPadLeftPaneWidth;
     final rightWidth = _hdPadRightPaneWidth;
     if (leftWidth != null) {
-      unawaited(
-        StorageService.setDouble(_hdPadLeftPaneWidthStorageKey, leftWidth),
-      );
+      ChatLeftPaneWidthSync.update(leftWidth, persist: true);
     }
     if (rightWidth != null) {
       unawaited(
@@ -135,6 +188,7 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
     bool backgroundActive = false,
     bool desktopChrome = false,
     bool translucentSidebar = false,
+    Color? sidebarBackdropColor,
     ValueChanged<double>? onLeftPaneWidthChanged,
   }) {
     _hdPadDesktopChrome = desktopChrome;
@@ -218,6 +272,8 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
           paneWidth: layout.leftWidth,
           viewportWidth: availableWidth,
           desktopStyle: desktopChrome,
+          paintIdleLine: !desktopChrome,
+          activeVerticalInset: desktopChrome ? kDesktopContentCornerRadius : 0,
           onCollapse: toggleHdPadLeftPaneCollapsed,
           onDragStart: () {
             setState(() {
@@ -241,6 +297,9 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
                 _hdPadLeftPaneWidth = nextWidth;
               }
             });
+            if (!shouldCollapse) {
+              ChatLeftPaneWidthSync.update(nextWidth);
+            }
             if (shouldCollapse) {
               persistHdPadPanePreferences();
             }
@@ -297,95 +356,137 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
           },
         );
 
-        final panesRow = Row(
-          children: [
-            AnimatedContainer(
-              duration: paneDuration,
-              curve: paneCurve,
-              width: layout.leftWidth,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  minWidth: leftContentWidth,
-                  maxWidth: leftContentWidth,
-                  child: SizedBox(
-                    width: leftContentWidth,
-                    child: _ChatPaneVisibility(
-                      hidden: leftHidden,
-                      child: AnimatedSlide(
-                        duration: paneDuration,
-                        curve: Curves.easeInOutCubic,
-                        offset: leftHidden
-                            ? const Offset(-0.08, 0)
-                            : Offset.zero,
-                        child: ClipRect(child: conversations(leftHidden)),
-                      ),
-                    ),
+        final leftPaneWidget = AnimatedContainer(
+          duration: paneDuration,
+          curve: paneCurve,
+          width: layout.leftWidth,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.centerLeft,
+              minWidth: leftContentWidth,
+              maxWidth: leftContentWidth,
+              child: SizedBox(
+                width: leftContentWidth,
+                child: _ChatPaneVisibility(
+                  hidden: leftHidden,
+                  child: AnimatedSlide(
+                    duration: paneDuration,
+                    curve: Curves.easeInOutCubic,
+                    offset: leftHidden
+                        ? const Offset(-0.08, 0)
+                        : Offset.zero,
+                    child: ClipRect(child: conversations(leftHidden)),
                   ),
                 ),
               ),
             ),
-            AnimatedContainer(
-              duration: paneDuration,
-              curve: paneCurve,
-              width: leftHidden ? 0 : effectiveDividerWidth,
-              child: leftHidden || desktopChrome
-                  ? const SizedBox.shrink()
-                  : buildLeftHandle(),
-            ),
-            AnimatedContainer(
-              duration: paneDuration,
-              curve: paneCurve,
-              width: layout.centerWidth,
-              child: ClipRect(
-                child: LayoutBuilder(
-                  builder: (context, paneConstraints) {
-                    return chat(
-                      context,
-                      paneConstraints,
-                      leftHidden,
-                      rightHidden,
-                    );
-                  },
-                ),
-              ),
-            ),
-            AnimatedContainer(
-              duration: paneDuration,
-              curve: paneCurve,
-              width: rightHidden ? 0 : effectiveDividerWidth,
-              child: rightHidden || desktopChrome
-                  ? const SizedBox.shrink()
-                  : buildRightHandle(),
-            ),
-            AnimatedContainer(
-              duration: paneDuration,
-              curve: paneCurve,
-              width: layout.rightWidth,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.centerRight,
-                  minWidth: rightContentWidth,
-                  maxWidth: rightContentWidth,
-                  child: SizedBox(
-                    width: rightContentWidth,
-                    child: _ChatPaneVisibility(
-                      hidden: rightHidden,
-                      child: AnimatedSlide(
-                        duration: paneDuration,
-                        curve: Curves.easeInOutCubic,
-                        offset: rightHidden
-                            ? const Offset(0.08, 0)
-                            : Offset.zero,
-                        child: ClipRect(child: workspace()),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         );
+
+        final rightPaneWidget = AnimatedContainer(
+          duration: paneDuration,
+          curve: paneCurve,
+          width: layout.rightWidth,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.centerRight,
+              minWidth: rightContentWidth,
+              maxWidth: rightContentWidth,
+              child: SizedBox(
+                width: rightContentWidth,
+                child: _ChatPaneVisibility(
+                  hidden: rightHidden,
+                  child: AnimatedSlide(
+                    duration: paneDuration,
+                    curve: Curves.easeInOutCubic,
+                    offset: rightHidden
+                        ? const Offset(0.08, 0)
+                        : Offset.zero,
+                    child: ClipRect(child: workspace()),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final panesRow = desktopChrome
+            ? Row(
+                children: [
+                  leftPaneWidget,
+                  Expanded(
+                    child: DesktopContentFrame(
+                      key: const ValueKey('desktop-workbench-content-frame'),
+                      roundLeftCorners: !leftHidden,
+                      cornerBackdropColor: sidebarBackdropColor,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ClipRect(
+                              child: LayoutBuilder(
+                                builder: (context, paneConstraints) {
+                                  return chat(
+                                    context,
+                                    paneConstraints,
+                                    leftHidden,
+                                    rightHidden,
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          AnimatedContainer(
+                            duration: paneDuration,
+                            curve: paneCurve,
+                            width: rightHidden ? 0 : effectiveDividerWidth,
+                            child: const SizedBox.shrink(),
+                          ),
+                          rightPaneWidget,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  leftPaneWidget,
+                  AnimatedContainer(
+                    duration: paneDuration,
+                    curve: paneCurve,
+                    width: leftHidden ? 0 : effectiveDividerWidth,
+                    child: leftHidden
+                        ? const SizedBox.shrink()
+                        : buildLeftHandle(),
+                  ),
+                  AnimatedContainer(
+                    duration: paneDuration,
+                    curve: paneCurve,
+                    width: layout.centerWidth,
+                    child: ClipRect(
+                      child: LayoutBuilder(
+                        builder: (context, paneConstraints) {
+                          return chat(
+                            context,
+                            paneConstraints,
+                            leftHidden,
+                            rightHidden,
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: paneDuration,
+                    curve: paneCurve,
+                    width: rightHidden ? 0 : effectiveDividerWidth,
+                    child: rightHidden
+                        ? const SizedBox.shrink()
+                        : buildRightHandle(),
+                  ),
+                  rightPaneWidget,
+                ],
+              );
 
         final Color canvasColor;
         if (desktopChrome && (translucentSidebar || backgroundActive)) {
@@ -418,9 +519,7 @@ mixin ChatTabletLayout<T extends StatefulWidget> on State<T> {
                           left: math.max(
                             0.0,
                             layout.leftWidth -
-                                (_kHdPadDesktopDividerHitWidth -
-                                        _kHdPadDesktopDividerWidth) /
-                                    2,
+                                _kHdPadDesktopDividerHitWidth / 2,
                           ),
                           top: 0,
                           bottom: 0,

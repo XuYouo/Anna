@@ -8,6 +8,7 @@ import 'package:ui/desktop/desktop_host_channel.dart';
 import 'package:ui/desktop/shell/composer_paste.dart';
 import 'package:ui/desktop/shell/desktop_file_drop.dart';
 import 'package:ui/theme/theme_context.dart';
+import 'package:ui/widgets/desktop_content_frame.dart';
 
 /// Shared desktop integrated titlebar / toolbar height across left sidebar,
 /// main chat header, and right workspace header.
@@ -243,18 +244,24 @@ class DesktopWindowChrome extends ChangeNotifier {
   }
 
   Future<void> _pushSidebarEffectToNative(bool enabled, double width) async {
+    // Extend the native macOS vibrancy strip underneath the rounded left
+    // corners of the opaque content surface so both top-left and bottom-left
+    // outer corner wedges blend seamlessly with the translucent sidebar.
+    final nativeWidth = enabled && width > 0.5
+        ? width + kDesktopContentCornerRadius
+        : 0.0;
     if (_lastSyncedSidebarEnabled == enabled &&
         _lastSyncedSidebarWidth != null &&
-        (_lastSyncedSidebarWidth! - width).abs() < 0.5) {
+        (_lastSyncedSidebarWidth! - nativeWidth).abs() < 0.5) {
       return;
     }
     _lastSyncedSidebarEnabled = enabled;
-    _lastSyncedSidebarWidth = width;
+    _lastSyncedSidebarWidth = nativeWidth;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
     try {
       await desktopHostChannel.invokeMethod<void>(
         'setSidebarEffect',
-        <String, Object>{'enabled': enabled, 'width': width},
+        <String, Object>{'enabled': enabled, 'width': nativeWidth},
       );
     } on MissingPluginException {
       // Ignore in widget tests / non-native hosts.

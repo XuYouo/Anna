@@ -882,12 +882,11 @@ class _NewConversationSplitButton extends StatelessWidget {
   Future<void> _showPresetMenu(BuildContext anchorContext) async {
     final anchor = glassPopupAnchorFromContext(anchorContext);
     if (anchor == null) return;
-    final palette = anchorContext.omniPalette;
     final selected = await showOmniMenu<AgentCliPreset>(
       context: anchorContext,
       sourceContext: anchorContext,
       anchor: anchor,
-      width: 240,
+      width: 210,
       items: [
         for (final preset in presets)
           OmniPopupMenuItem<AgentCliPreset>(
@@ -898,28 +897,10 @@ class _NewConversationSplitButton extends StatelessWidget {
                 AgentBrandIcon(agentId: preset.id, size: 17),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        preset.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        preset.id.startsWith('provider-')
-                            ? preset.description
-                            : preset.shortCommandLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.25,
-                          color: palette.textTertiary,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    preset.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],

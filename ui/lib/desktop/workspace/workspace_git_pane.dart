@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -1028,30 +1029,17 @@ class _WorkspaceGitPaneState extends State<WorkspaceGitPane> {
                 height: 1.35,
                 color: palette.textPrimary,
               ),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: palette.surfaceSecondary,
+              decoration: desktopInputDecoration(
+                context,
                 hintText: stagedCount > 0
                     ? '提交说明（⌘Enter 提交已暂存的 $stagedCount 项）'
                     : '提交说明（⌘Enter 提交）',
-                hintStyle: TextStyle(fontSize: 12, color: palette.textTertiary),
+                borderRadius: 10,
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 8,
                 ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.borderSubtle),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.borderSubtle),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.brandPrimary),
-                ),
+                fontSize: 12,
               ),
               onChanged: (_) => setState(() {}),
             ),

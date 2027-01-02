@@ -336,6 +336,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(OmniMenuSurface), findsOneWidget);
     expect(find.byType(OmniMenuItem), findsWidgets);
+    for (final preset in kDefaultAgentCliPresets) {
+      expect(find.text(preset.name), findsWidgets);
+      expect(find.text(preset.shortCommandLabel), findsNothing);
+    }
     await tester.tap(find.byKey(const ValueKey('preset-option-codex')));
     await tester.pumpAndSettle();
     expect(selectedPreset?.id, 'codex');

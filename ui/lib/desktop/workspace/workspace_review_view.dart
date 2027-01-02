@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
-import 'package:ui/widgets/conversations/home_drawer_search_field.dart';
 import 'package:ui/theme/theme_context.dart';
 
 import 'workspace_git.dart';
@@ -382,13 +382,15 @@ class _WorkspaceReviewViewState extends State<WorkspaceReviewView> {
                         const SizedBox(width: 16),
                         SizedBox(
                           width: 200,
-                          child: HomeDrawerSearchField(
+                          child: DesktopSearchField(
                             controller: _filter,
                             focusNode: _search,
-                            isSearching: false,
-                            textColor: palette.textPrimary,
                             hintText: '查找差异  ⌘F',
-                            compact: true,
+                            height: 32,
+                            fontSize: 12.5,
+                            iconSize: 14,
+                            horizontalPadding: 10,
+                            unfocusOnTapOutside: true,
                           ),
                         ),
                       ],

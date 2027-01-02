@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
@@ -543,46 +544,19 @@ class _WorkspacePanelState extends State<WorkspacePanel>
             if (!editorOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-                child: TextField(
+                child: DesktopSearchField(
+                  fieldKey: const ValueKey('workspace-files-search'),
                   controller: bootstrap.searchFieldController,
+                  hintText: '搜索文件名…',
+                  height: 34,
+                  fontSize: 12.5,
+                  iconSize: 14.5,
+                  horizontalPadding: 12,
                   onChanged: bootstrap.search.setQuery,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    prefixIcon: const Icon(Icons.search, size: 16),
-                    suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: bootstrap.searchFieldController,
-                      builder: (context, value, _) {
-                        if (value.text.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
-                        return IconButton(
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 14,
-                          icon: Icon(
-                            Icons.clear,
-                            size: 14,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                          onPressed: () {
-                            bootstrap.searchFieldController.clear();
-                            bootstrap.search.setQuery('');
-                          },
-                        );
-                      },
-                    ),
-                    hintText: '搜索文件名…',
-                    hintStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    border: const OutlineInputBorder(),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                  ),
+                  onClear: () {
+                    bootstrap.searchFieldController.clear();
+                    bootstrap.search.setQuery('');
+                  },
                 ),
               ),
             Expanded(

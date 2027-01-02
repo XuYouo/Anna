@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/dispatch/worktree_service.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -561,7 +562,7 @@ class _DispatchDialogState extends State<DispatchDialog> {
           minLines: 2,
           maxLines: 4,
           onChanged: _onCommonPromptChanged,
-          decoration: _inputDecoration(palette, hintText: '输入所有智能体默认执行的任务描述'),
+          decoration: _inputDecoration(hintText: '输入所有智能体默认执行的任务描述'),
         ),
       ],
     );
@@ -691,7 +692,6 @@ class _DispatchDialogState extends State<DispatchDialog> {
                     _customPromptIndices.add(index);
                   },
                   decoration: _inputDecoration(
-                    palette,
                     labelText: '该智能体的任务',
                     hintText: '输入派发给该智能体的任务描述',
                   ),
@@ -740,32 +740,17 @@ class _DispatchDialogState extends State<DispatchDialog> {
     );
   }
 
-  InputDecoration _inputDecoration(
-    OmniThemePalette palette, {
+  InputDecoration _inputDecoration({
     String? labelText,
     String? hintText,
   }) {
-    return InputDecoration(
+    return desktopInputDecoration(
+      context,
       labelText: labelText,
       hintText: hintText,
-      isDense: true,
-      filled: true,
-      fillColor: palette.surfacePrimary,
-      labelStyle: TextStyle(fontSize: 12, color: palette.textSecondary),
-      hintStyle: TextStyle(fontSize: 12.5, color: palette.textTertiary),
+      borderRadius: 10,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: palette.borderSubtle),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: palette.borderSubtle),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: palette.brandPrimary, width: 1.4),
-      ),
+      fontSize: 12.5,
     );
   }
 

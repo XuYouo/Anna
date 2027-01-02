@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/omni_glass.dart';
 import 'package:ui/widgets/settings_detail_sheet.dart';
@@ -123,23 +124,17 @@ class WorkbenchField extends StatelessWidget {
           color: palette.textPrimary,
           height: 1.42,
         ),
-        decoration: InputDecoration(
+        decoration: desktopInputDecoration(
+          context,
           labelText: label,
           hintText: hint,
           suffixIcon: suffix,
-          labelStyle: TextStyle(fontSize: 13, color: palette.textSecondary),
-          hintStyle: TextStyle(fontSize: 13, color: palette.textTertiary),
+          borderRadius: 12,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 13,
           ),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: palette.borderSubtle),
-          ),
-          isDense: true,
-          filled: false,
+          fontSize: 13,
         ),
       ),
     );

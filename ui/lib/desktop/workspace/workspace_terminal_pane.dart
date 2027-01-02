@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/theme/theme_context.dart';
 
 import 'workspace_terminal.dart';
@@ -262,40 +263,26 @@ class _WorkspaceTerminalPaneState extends State<WorkspaceTerminalPane> {
                 color: palette.textPrimary,
                 height: 1.2,
               ),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: palette.surfaceSecondary,
+              decoration: desktopInputDecoration(
+                context,
                 hintText: '输入命令,回车执行',
-                hintStyle: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: palette.textTertiary),
+                borderRadius: 10,
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 8,
                 ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.borderSubtle),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.borderSubtle),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: palette.brandPrimary),
-                ),
+                fontSize: 12,
                 prefixIcon: Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(
                     Icons.chevron_right,
                     size: 16,
-                    color: palette.brandPrimary,
+                    color: palette.textSecondary,
                   ),
                 ),
                 prefixIconConstraints: const BoxConstraints(
-                  minWidth: 24,
-                  minHeight: 0,
+                  minWidth: 26,
+                  minHeight: 26,
                 ),
               ),
             ),

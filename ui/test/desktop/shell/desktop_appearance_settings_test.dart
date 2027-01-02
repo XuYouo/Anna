@@ -23,6 +23,7 @@ import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/liquid_glass_controller.dart';
 import 'package:ui/theme/omni_theme_palette.dart';
 import 'package:ui/widgets/app_background_widgets.dart';
+import 'package:ui/widgets/desktop_content_frame.dart';
 import 'package:ui/widgets/navigation/page_transition.dart';
 import 'package:ui/widgets/omni_slider.dart';
 
@@ -688,6 +689,114 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const ValueKey('desktop-settings-page')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    '工作台与设置页内容区带圆角交界，且设置页左侧栏宽度追随主窗口并双向拖拽同步',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = await makeController();
+      controller.setSidebarTranslucent(true);
+      await tester.pumpWidget(buildApp(controller));
+      await _pumpFrames(tester);
+
+      // Workbench wraps content area with rounded left corners when sidebar is open.
+      final wbFrameFinder = find.byKey(
+        const ValueKey('desktop-workbench-content-frame'),
+      );
+      expect(wbFrameFinder, findsOneWidget);
+      expect(
+        tester.widget<DesktopContentFrame>(wbFrameFinder).roundLeftCorners,
+        isTrue,
+      );
+
+      final initialSidebarWidth = tester
+          .getSize(find.byKey(const ValueKey('desktop-sidebar')))
+          .width;
+      expect(initialSidebarWidth, closeTo(260, 1));
+      // Native macOS vibrancy extends past the sidebar by the content corner radius.
+      expect(
+        (sidebarEffectCalls.last['width'] as num).toDouble(),
+        closeTo(initialSidebarWidth + kDesktopContentCornerRadius, 1),
+      );
+
+      // Drag the main workbench sidebar wider using mouse pointer.
+      // Note: WidgetTester.drag consumes kDragSlopDefault (20px) before firing
+      // horizontal drag updates, so a 68px gesture shifts width by +48px.
+      await tester.drag(
+        find.byKey(const ValueKey('chat-conversation-resize-handle')),
+        const Offset(68, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _pumpFrames(tester, 8);
+      final resizedWorkbenchWidth = tester
+          .getSize(find.byKey(const ValueKey('desktop-sidebar')))
+          .width;
+      expect(resizedWorkbenchWidth, closeTo(initialSidebarWidth + 48, 2));
+
+      // Open Settings: sidebar matches main workbench width and has rounded content frame.
+      await tester.tap(find.byKey(const ValueKey('sidebar-settings-button')));
+      await _pumpFrames(tester, 4);
+      final settingsSidebarFinder = find.byKey(
+        const ValueKey('settings-sidebar-container'),
+      );
+      final settingsFrameFinder = find.byKey(
+        const ValueKey('desktop-settings-content-frame'),
+      );
+      expect(settingsSidebarFinder, findsOneWidget);
+      expect(settingsFrameFinder, findsOneWidget);
+      expect(
+        tester.widget<DesktopContentFrame>(settingsFrameFinder).roundLeftCorners,
+        isTrue,
+      );
+      expect(
+        tester.getSize(settingsSidebarFinder).width,
+        closeTo(resizedWorkbenchWidth, 1),
+      );
+
+      // Drag the resize handle inside Settings narrower by -36px (-56px with slop).
+      await tester.drag(
+        find.byKey(const ValueKey('settings-sidebar-resize-handle')),
+        const Offset(-56, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _pumpFrames(tester, 6);
+      final resizedSettingsWidth = tester.getSize(settingsSidebarFinder).width;
+      expect(resizedSettingsWidth, closeTo(resizedWorkbenchWidth - 36, 2));
+      expect(
+        StorageService.getDouble('chat_hd_pad_left_pane_width'),
+        closeTo(resizedSettingsWidth, 2),
+      );
+      expect(
+        (sidebarEffectCalls.last['width'] as num).toDouble(),
+        closeTo(resizedSettingsWidth + kDesktopContentCornerRadius, 1),
+      );
+
+      // Return to main workbench: workbench sidebar immediately matches Settings width.
+      await tester.tap(find.byKey(const ValueKey('settings-close-button')));
+      await _pumpFrames(tester, 6);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('desktop-sidebar'))).width,
+        closeTo(resizedSettingsWidth, 1),
+      );
+
+      // Collapsing the workbench sidebar flattens left corners and hides vibrancy strip.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await _pumpFrames(tester, 10);
+      expect(
+        tester.widget<DesktopContentFrame>(wbFrameFinder).roundLeftCorners,
+        isFalse,
+      );
+      expect((sidebarEffectCalls.last['width'] as num).toDouble(), 0.0);
       expect(tester.takeException(), isNull);
     },
   );

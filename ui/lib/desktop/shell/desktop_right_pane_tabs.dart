@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:ui/desktop/desktop_models.dart';
 import 'package:ui/desktop/desktop_window_chrome.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/workspace/workspace_fs.dart';
 import 'package:ui/desktop/workspace/workspace_search.dart';
 import 'package:ui/theme/theme_context.dart';
@@ -526,15 +527,8 @@ class _DesktopRightPaneNewTabState extends State<DesktopRightPaneNewTab> {
   final FocusNode _searchFocusNode = FocusNode();
   WorkspaceSearchController? _search;
   bool _loadingFs = false;
-  bool _searchHovered = false;
   String? _fsError;
   int _fsToken = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _searchFocusNode.addListener(_onSearchChanged);
-  }
 
   @override
   void didUpdateWidget(covariant DesktopRightPaneNewTab oldWidget) {
@@ -602,7 +596,6 @@ class _DesktopRightPaneNewTabState extends State<DesktopRightPaneNewTab> {
     _fsToken++;
     _search?.removeListener(_onSearchChanged);
     _search?.dispose();
-    _searchFocusNode.removeListener(_onSearchChanged);
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -613,166 +606,26 @@ class _DesktopRightPaneNewTabState extends State<DesktopRightPaneNewTab> {
     required List<WorkspaceSearchResult> results,
     required bool hasQuery,
   }) {
-    final palette = context.omniPalette;
-    final isDark = context.isDarkTheme;
-    final focused = _searchFocusNode.hasFocus;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 140);
-
-    final Color fillColor;
-    final Color borderColor;
-    final List<BoxShadow>? shadows;
-    if (isDark) {
-      fillColor = focused
-          ? Color.lerp(palette.surfacePrimary, palette.surfaceSecondary, 0.55)!
-          : _searchHovered
-          ? palette.surfaceSecondary
-          : palette.surfaceSecondary.withValues(alpha: 0.76);
-      borderColor = focused
-          ? palette.borderStrong.withValues(alpha: 0.92)
-          : _searchHovered
-          ? palette.borderStrong.withValues(alpha: 0.58)
-          : palette.borderSubtle.withValues(alpha: 0.52);
-      shadows = focused
-          ? [
-              BoxShadow(
-                color: palette.textPrimary.withValues(alpha: 0.055),
-                blurRadius: 0,
-                spreadRadius: 2,
-              ),
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.24),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ]
-          : null;
-    } else {
-      fillColor = focused
-          ? palette.surfacePrimary
-          : _searchHovered
-          ? palette.surfaceSecondary
-          : palette.surfaceSecondary.withValues(alpha: 0.74);
-      borderColor = focused
-          ? palette.borderStrong.withValues(alpha: 0.95)
-          : _searchHovered
-          ? palette.borderStrong.withValues(alpha: 0.65)
-          : palette.borderSubtle.withValues(alpha: 0.85);
-      shadows = focused
-          ? [
-              BoxShadow(
-                color: palette.textPrimary.withValues(alpha: 0.04),
-                blurRadius: 0,
-                spreadRadius: 2,
-              ),
-              BoxShadow(
-                color: palette.shadowColor.withValues(alpha: 0.09),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ]
-          : [
-              BoxShadow(
-                color: palette.shadowColor.withValues(alpha: 0.03),
-                blurRadius: 6,
-                offset: const Offset(0, 1),
-              ),
-            ];
-    }
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.text,
-      onEnter: (_) => setState(() => _searchHovered = true),
-      onExit: (_) => setState(() => _searchHovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _searchFocusNode.requestFocus,
-        child: AnimatedContainer(
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          height: 42,
-          decoration: BoxDecoration(
-            color: fillColor,
-            borderRadius: BorderRadius.circular(21),
-            border: Border.all(
-              color: borderColor,
-              width: focused ? 1.0 : 0.8,
-            ),
-            boxShadow: shadows,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Row(
-            children: [
-              Icon(
-                LucideIcons.search,
-                size: 15.5,
-                color: (focused || hasQuery)
-                    ? palette.textSecondary
-                    : palette.textTertiary,
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: TextField(
-                  key: const ValueKey('right-pane-new-tab-search'),
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  onChanged: (value) => unawaited(_handleQueryChanged(value)),
-                  onSubmitted: (_) {
-                    final openFile = widget.onOpenFile;
-                    if (openFile != null && results.isNotEmpty) {
-                      openFile(results.first.relativePath);
-                    }
-                  },
-                  cursorWidth: 1.5,
-                  cursorColor: palette.accentPrimary,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.35,
-                    color: palette.textPrimary,
-                  ),
-                  decoration: InputDecoration(
-                    filled: false,
-                    fillColor: Colors.transparent,
-                    hoverColor: Colors.transparent,
-                    isDense: true,
-                    isCollapsed: true,
-                    contentPadding: EdgeInsets.zero,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    hintText: '搜索工作区文件…',
-                    hintStyle: TextStyle(
-                      fontSize: 13.5,
-                      height: 1.35,
-                      color: palette.textTertiary,
-                    ),
-                  ),
-                ),
-              ),
-              if (hasQuery) ...[
-                const SizedBox(width: 6),
-                DesktopToolbarIconButton(
-                  tooltip: '清空搜索',
-                  icon: LucideIcons.x,
-                  size: 24,
-                  iconSize: 13.5,
-                  borderRadius: 12,
-                  foregroundColor: palette.textTertiary,
-                  onPressed: () {
-                    _searchController.clear();
-                    unawaited(_handleQueryChanged(''));
-                    _searchFocusNode.requestFocus();
-                  },
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return DesktopSearchField(
+      fieldKey: const ValueKey('right-pane-new-tab-search'),
+      controller: _searchController,
+      focusNode: _searchFocusNode,
+      hintText: '搜索工作区文件…',
+      height: 42,
+      fontSize: 13.5,
+      iconSize: 15.5,
+      horizontalPadding: 14,
+      onChanged: (value) => unawaited(_handleQueryChanged(value)),
+      onSubmitted: (_) {
+        final openFile = widget.onOpenFile;
+        if (openFile != null && results.isNotEmpty) {
+          openFile(results.first.relativePath);
+        }
+      },
+      onClear: () {
+        _searchController.clear();
+        unawaited(_handleQueryChanged(''));
+      },
     );
   }
 

@@ -1113,6 +1113,11 @@ class DesktopWorkbenchPageState extends State<DesktopWorkbenchPage>
               backgroundActive: backgroundActive,
               desktopChrome: true,
               translucentSidebar: translucentSidebar,
+              sidebarBackdropColor: desktopSidebarColor(
+                context,
+                translucent: translucentSidebar,
+                backgroundActive: backgroundActive,
+              ),
               onLeftPaneWidthChanged: (width) => unawaited(
                 DesktopWindowChrome.instance.syncSidebarEffect(
                   enabled: translucentSidebar,

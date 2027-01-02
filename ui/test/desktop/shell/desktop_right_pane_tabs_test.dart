@@ -10,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_storage.dart';
 import 'package:ui/desktop/desktop_theme.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/shell/desktop_right_pane_tabs.dart';
+import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/desktop/shell/desktop_workbench_page.dart';
 import 'package:ui/desktop/workspace/interactive_terminal.dart';
 import 'package:ui/desktop/workspace/workspace_panel.dart';
@@ -746,6 +748,105 @@ void main() {
     expect(tester.getRect(tab1), initialRect1);
     expect(tester.getRect(tab2), initialRect2);
     expect(tester.getRect(tab3), initialRect3);
+
+    expect(tester.takeException(), isNull);
+  });
+
+  workbenchTest('桌面搜索框与输入框与新标签页卡片同色，且聚焦时不改变外观样式', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final project = Directory.systemTemp.createTempSync('desktop-input-style-');
+    addTearDown(() {
+      if (project.existsSync()) project.deleteSync(recursive: true);
+    });
+    File('${project.path}/demo.dart').writeAsStringSync('void main() {}');
+
+    final formController = TextEditingController();
+    addTearDown(formController.dispose);
+
+    await tester.pumpWidget(
+      wrapPage(
+        Scaffold(
+          body: Column(
+            children: [
+              Expanded(
+                child: DesktopRightPaneNewTab(
+                  cwd: project.path,
+                  onOpenFiles: () {},
+                  onOpenGit: () {},
+                  onOpenTerminal: () {},
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: WorkbenchField(
+                  formController,
+                  '示例字段',
+                  hint: '请输入内容',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    // Verify new-tab search bar matches the "文件" action card's fill and border.
+    final cardContainer = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: find.byKey(const ValueKey('right-pane-new-tab-files')),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    final cardDecoration = cardContainer.decoration! as BoxDecoration;
+
+    final searchContainerFinder = find.descendant(
+      of: find.byType(DesktopSearchField),
+      matching: find.byType(Container),
+    );
+    final idleSearchDecoration =
+        tester.widget<Container>(searchContainerFinder).decoration!
+            as BoxDecoration;
+    expect(idleSearchDecoration.color, cardDecoration.color);
+    expect(idleSearchDecoration.border, cardDecoration.border);
+    expect(idleSearchDecoration.boxShadow, isNull);
+
+    // Focusing the search bar leaves its fill, border, and shadows completely unchanged.
+    await tester.tap(find.byKey(const ValueKey('right-pane-new-tab-search')));
+    await _pumpFrames(tester, frames: 4);
+    final focusedSearchDecoration =
+        tester.widget<Container>(searchContainerFinder).decoration!
+            as BoxDecoration;
+    expect(focusedSearchDecoration.color, idleSearchDecoration.color);
+    expect(focusedSearchDecoration.border, idleSearchDecoration.border);
+    expect(focusedSearchDecoration.boxShadow, isNull);
+
+    // Verify WorkbenchField and desktopThemeData keep identical fill/border on focus.
+    final workbenchTextField = tester.widget<TextField>(
+      find.descendant(
+        of: find.byType(WorkbenchField),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(workbenchTextField.decoration?.fillColor, cardDecoration.color);
+    expect(
+      workbenchTextField.decoration?.focusedBorder,
+      workbenchTextField.decoration?.enabledBorder,
+    );
+
+    for (final brightness in Brightness.values) {
+      final theme = desktopThemeData(brightness);
+      expect(
+        theme.inputDecorationTheme.focusedBorder,
+        theme.inputDecorationTheme.enabledBorder,
+      );
+      expect(theme.inputDecorationTheme.hoverColor, Colors.transparent);
+    }
 
     expect(tester.takeException(), isNull);
   });

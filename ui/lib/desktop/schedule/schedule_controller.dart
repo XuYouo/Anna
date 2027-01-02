@@ -27,10 +27,11 @@ extension DesktopSchedules on DesktopWorkbenchController {
         .firstOrNull?['enabled'];
     final enabled = saved is bool ? saved : true;
     _backgroundSchedules = enabled;
-    _trackBackground(
+    unawaited(
       DesktopWindowChrome.instance.setBackgroundSchedules(enabled).catchError((
         Object e,
       ) {
+        if (_disposed) return;
         _backgroundSchedules = !enabled;
         _changed();
         onNotice?.call('窗口关闭后继续运行设置未能恢复');

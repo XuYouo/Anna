@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ui/chat/layout/chat_pane_layout.dart';
+import 'package:ui/chat/layout/chat_pane_resize_handle.dart';
+import 'package:ui/chat/layout/chat_tablet_layout.dart';
 import 'package:ui/desktop/conversations/thread_controls.dart';
 import 'package:ui/desktop/desktop_controller.dart';
 import 'package:ui/desktop/desktop_models.dart';
@@ -11,17 +15,20 @@ import 'package:ui/desktop/desktop_window_chrome.dart';
 import 'package:ui/desktop/providers/provider_page.dart';
 import 'package:ui/desktop/shell/desktop_background_settings.dart';
 import 'package:ui/desktop/shell/desktop_detail.dart';
+import 'package:ui/desktop/shell/desktop_input_field.dart';
 import 'package:ui/desktop/shell/desktop_navigation.dart';
 import 'package:ui/desktop/shell/desktop_notifications.dart';
 import 'package:ui/desktop/shell/desktop_sidebar.dart';
 import 'package:ui/desktop/shell/workbench_sheet.dart';
 import 'package:ui/widgets/app_icon_setting.dart';
-import 'package:ui/widgets/conversations/home_drawer_search_field.dart';
 import 'package:ui/widgets/conversations/home_quick_prompt_icon.dart';
+import 'package:ui/l10n/legacy_text_localizer.dart';
 import 'package:ui/services/app_background_service.dart';
 import 'package:ui/services/home_greeting_settings_service.dart';
+import 'package:ui/services/storage_service.dart';
 import 'package:ui/theme/theme_context.dart';
 import 'package:ui/widgets/agent_brand_icon.dart';
+import 'package:ui/widgets/desktop_content_frame.dart';
 import 'package:ui/widgets/omni_segmented_slider.dart';
 import 'package:ui/widgets/omni_slider.dart';
 import 'package:ui/widgets/settings_ui.dart';
@@ -102,7 +109,42 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   late String? _selectedAgent = widget.initialPresetId;
   bool _registry = false;
   bool _leaving = false;
+  double? _sidebarDragStartWidth;
+  double _sidebarDragDelta = 0;
+  double? _lastViewportWidth;
+  static const double _kResizeHandleHitWidth = 9.0;
   DesktopWorkbenchController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    ChatLeftPaneWidthSync.loadFromStorage();
+  }
+
+  (double width, double minWidth, double maxWidth) _resolveSidebarMetrics(
+    double viewportWidth,
+  ) {
+    final maxAllowed = math.max(
+      202.0,
+      math.min(
+        HdPadPaneLayoutResolver.maxLeftWidth,
+        viewportWidth - HdPadPaneLayoutResolver.minCenterWidth,
+      ),
+    );
+    final minAllowed = math.min(
+      HdPadPaneLayoutResolver.minLeftWidth,
+      maxAllowed,
+    );
+    final preferred =
+        ChatLeftPaneWidthSync.preferredWidth.value ??
+        StorageService.getDouble(kChatHdPadLeftPaneWidthStorageKey) ??
+        HdPadPaneLayoutResolver.defaultLeftWidth;
+    return (
+      preferred.clamp(minAllowed, maxAllowed).toDouble(),
+      minAllowed,
+      maxAllowed,
+    );
+  }
   static const _workspace = [
     DesktopSettingsSection.general,
     DesktopSettingsSection.appearance,
@@ -254,14 +296,16 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 13, 10, 3),
-            child: HomeDrawerSearchField(
+            child: DesktopSearchField(
               key: const ValueKey('settings-search'),
               controller: _query,
               focusNode: _search,
-              isSearching: false,
-              textColor: palette.textPrimary,
               hintText: '搜索设置',
-              compact: true,
+              height: 34,
+              fontSize: 13,
+              iconSize: 14.5,
+              horizontalPadding: 11,
+              unfocusOnTapOutside: true,
             ),
           ),
           Expanded(
@@ -357,10 +401,19 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([c, AppBackgroundService.notifier]),
+    listenable: Listenable.merge([
+      c,
+      AppBackgroundService.notifier,
+      ChatLeftPaneWidthSync.preferredWidth,
+    ]),
     builder: (context, _) {
       final backgroundActive = AppBackgroundService.current.isActive;
       final translucentSidebar = c.sidebarTranslucent;
+      final sidebarBackdropColor = desktopSidebarColor(
+        context,
+        translucent: translucentSidebar,
+        backgroundActive: backgroundActive,
+      );
       return FocusScope(
         node: _scope,
         autofocus: true,
@@ -372,7 +425,13 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
               : context.omniPalette.pageBackground,
           body: LayoutBuilder(
             builder: (context, box) {
-              final sidebarWidth = (box.maxWidth * .224).clamp(202.0, 260.0);
+              if (_lastViewportWidth != box.maxWidth) {
+                _lastViewportWidth = box.maxWidth;
+                _sidebarDragStartWidth = null;
+                _sidebarDragDelta = 0;
+              }
+              final (sidebarWidth, minSidebarWidth, maxSidebarWidth) =
+                  _resolveSidebarMetrics(box.maxWidth);
               unawaited(
                 DesktopWindowChrome.instance.syncSidebarEffect(
                   enabled: translucentSidebar,
@@ -380,22 +439,87 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                   width: sidebarWidth,
                 ),
               );
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              return Stack(
+                fit: StackFit.expand,
                 children: [
-                  SizedBox(
-                    width: sidebarWidth,
-                    child: _side(
-                      translucent: translucentSidebar,
-                      backgroundActive: backgroundActive,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        key: const ValueKey('settings-sidebar-container'),
+                        width: sidebarWidth,
+                        child: _side(
+                          translucent: translucentSidebar,
+                          backgroundActive: backgroundActive,
+                        ),
+                      ),
+                      Expanded(
+                        child: DesktopContentFrame(
+                          key: const ValueKey('desktop-settings-content-frame'),
+                          roundLeftCorners: true,
+                          cornerBackdropColor: sidebarBackdropColor,
+                          child: _body(),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Positioned(
+                    left: math.max(
+                      0.0,
+                      sidebarWidth - _kResizeHandleHitWidth / 2,
+                    ),
+                    top: 0,
+                    bottom: 0,
+                    width: _kResizeHandleHitWidth,
+                    child: ChatPaneResizeHandle(
+                      key: const ValueKey('settings-sidebar-resize-handle'),
+                      label: LegacyTextLocalizer.isEnglish
+                          ? 'Settings sidebar width'
+                          : '设置侧栏宽度',
+                      hint: LegacyTextLocalizer.isEnglish
+                          ? 'Drag or use arrow keys to resize. Double-tap to reset width.'
+                          : '拖动或按左右方向键调整，双击恢复默认宽度',
+                      width: _kResizeHandleHitWidth,
+                      paneWidth: sidebarWidth,
+                      viewportWidth: box.maxWidth,
+                      desktopStyle: true,
+                      paintIdleLine: false,
+                      activeVerticalInset: kDesktopContentCornerRadius,
+                      onCollapse: () {
+                        ChatLeftPaneWidthSync.update(
+                          HdPadPaneLayoutResolver.defaultLeftWidth,
+                          persist: true,
+                        );
+                      },
+                      onDragStart: () {
+                        _sidebarDragStartWidth = sidebarWidth;
+                        _sidebarDragDelta = 0;
+                      },
+                      onDragUpdate: (delta) {
+                        _sidebarDragDelta += delta;
+                        final nextWidth =
+                            ((_sidebarDragStartWidth ?? sidebarWidth) +
+                                    _sidebarDragDelta)
+                                .clamp(minSidebarWidth, maxSidebarWidth)
+                                .toDouble();
+                        ChatLeftPaneWidthSync.update(nextWidth);
+                      },
+                      onDragEnd: () {
+                        final current =
+                            ChatLeftPaneWidthSync.preferredWidth.value;
+                        _sidebarDragStartWidth = null;
+                        _sidebarDragDelta = 0;
+                        if (current != null) {
+                          ChatLeftPaneWidthSync.update(
+                            current
+                                .clamp(minSidebarWidth, maxSidebarWidth)
+                                .toDouble(),
+                            persist: true,
+                          );
+                        }
+                      },
                     ),
                   ),
-                  VerticalDivider(
-                    width: 1,
-                    thickness: .65,
-                    color: context.omniPalette.borderSubtle,
-                  ),
-                  Expanded(child: _body()),
                 ],
               );
             },

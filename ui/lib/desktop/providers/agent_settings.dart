@@ -767,16 +767,15 @@ class _AgentModelListState extends State<_AgentModelList> {
             ),
           ),
         if (models.length > 10)
-          TextField(
-            key: const ValueKey('settings-model-filter'),
-            onChanged: (s) => setState(() => query = s.trim().toLowerCase()),
-            style: const TextStyle(fontSize: 13),
-            decoration: const InputDecoration(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: DesktopSearchField(
+              fieldKey: const ValueKey('settings-model-filter'),
               hintText: '搜索名称或模型 ID',
-              isDense: true,
-              border: InputBorder.none,
-              prefixIcon: Icon(LucideIcons.search, size: 15),
-              prefixIconConstraints: BoxConstraints(minWidth: 30),
+              height: 34,
+              fontSize: 13,
+              iconSize: 14.5,
+              onChanged: (s) => setState(() => query = s.trim().toLowerCase()),
             ),
           ),
         if (visible.isEmpty && query.isNotEmpty)

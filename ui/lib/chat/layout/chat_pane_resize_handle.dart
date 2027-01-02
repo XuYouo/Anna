@@ -18,6 +18,8 @@ class ChatPaneResizeHandle extends StatefulWidget {
     this.leadingPane = true,
     this.viewportWidth,
     this.desktopStyle = false,
+    this.paintIdleLine = true,
+    this.activeVerticalInset = 0,
   });
 
   final String label;
@@ -31,6 +33,8 @@ class ChatPaneResizeHandle extends StatefulWidget {
   final bool leadingPane;
   final double? viewportWidth;
   final bool desktopStyle;
+  final bool paintIdleLine;
+  final double activeVerticalInset;
 
   @override
   State<ChatPaneResizeHandle> createState() => _ChatPaneResizeHandleState();
@@ -118,13 +122,28 @@ class _ChatPaneResizeHandleState extends State<ChatPaneResizeHandle> {
               width: widget.width,
               child: widget.desktopStyle
                   ? Center(
-                      child: AnimatedContainer(
-                        duration: duration,
-                        curve: Curves.easeOutCubic,
-                        width: active ? 2.5 : 1.0,
-                        color: active
-                            ? palette.accentPrimary.withValues(alpha: 0.72)
-                            : palette.borderSubtle.withValues(alpha: 0.85),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: active ? widget.activeVerticalInset : 0,
+                        ),
+                        child: AnimatedContainer(
+                          duration: duration,
+                          curve: Curves.easeOutCubic,
+                          width: active
+                              ? 2.5
+                              : (widget.paintIdleLine ? 1.0 : 0.0),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? palette.accentPrimary.withValues(alpha: 0.72)
+                                : widget.paintIdleLine
+                                ? palette.borderSubtle.withValues(alpha: 0.85)
+                                : Colors.transparent,
+                            borderRadius:
+                                active && widget.activeVerticalInset > 0
+                                ? BorderRadius.circular(2)
+                                : null,
+                          ),
+                        ),
                       ),
                     )
                   : Stack(
