@@ -305,6 +305,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
               fontSize: 13,
               iconSize: 14.5,
               horizontalPadding: 11,
+              translucentSurface: translucent,
               unfocusOnTapOutside: true,
             ),
           ),

@@ -142,6 +142,7 @@ class DesktopSearchField extends StatefulWidget {
     this.fontSize = 13,
     this.iconSize = 15,
     this.horizontalPadding = 12,
+    this.translucentSurface = false,
     this.unfocusOnTapOutside = false,
     this.clearTooltip = '清空搜索',
   });
@@ -157,6 +158,11 @@ class DesktopSearchField extends StatefulWidget {
   final double fontSize;
   final double iconSize;
   final double horizontalPadding;
+
+  /// When true (e.g. inside a translucent macOS vibrancy sidebar), uses a
+  /// subtle translucent ink veil instead of an opaque surface fill so the
+  /// sidebar material shows through cleanly.
+  final bool translucentSurface;
   final bool unfocusOnTapOutside;
   final String clearTooltip;
 
@@ -216,8 +222,15 @@ class _DesktopSearchFieldState extends State<DesktopSearchField> {
   @override
   Widget build(BuildContext context) {
     final palette = context.omniPalette;
+    final isDark = context.isDarkTheme;
     final hasQuery = _controller.text.isNotEmpty;
     final radius = widget.height / 2;
+    final fillColor = widget.translucentSurface
+        ? palette.textPrimary.withValues(alpha: isDark ? 0.065 : 0.055)
+        : desktopInputFillColor(context);
+    final borderColor = widget.translucentSurface
+        ? palette.textPrimary.withValues(alpha: isDark ? 0.09 : 0.085)
+        : desktopInputBorderColor(context);
 
     Widget shell = MouseRegion(
       cursor: SystemMouseCursors.text,
@@ -227,10 +240,10 @@ class _DesktopSearchFieldState extends State<DesktopSearchField> {
         child: Container(
           height: widget.height,
           decoration: BoxDecoration(
-            color: desktopInputFillColor(context),
+            color: fillColor,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
-              color: desktopInputBorderColor(context),
+              color: borderColor,
               width: kDesktopInputBorderWidth,
             ),
           ),

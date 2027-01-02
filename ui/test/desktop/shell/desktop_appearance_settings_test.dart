@@ -659,6 +659,16 @@ void main() {
             .first,
       );
       expect(sidebarBox.color, Colors.transparent);
+      final searchContainer = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('settings-search')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final searchDecoration = searchContainer.decoration! as BoxDecoration;
+      expect(searchDecoration.color!.a, lessThan(0.2));
       expect(DesktopWindowChrome.instance.activeSidebarWidth, greaterThan(180));
 
       // Verify every Settings main section places its main scrollbar flush to the window right edge.
